@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 /// (key, environment variable, what it does, default shown to people)
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
+        "sandbox",
+        "PACWIZ_SANDBOX",
+        "model code runs sandboxed: auto (when the system has one), require, off",
+        "auto",
+    ),
+    (
         "repo_roots",
         "PACWIZ_REPO_ROOTS",
         "folders `pacwiz repos` searches for copies of repositories, separated by :",
@@ -228,9 +234,10 @@ pub fn doctor(home: &Path) -> String {
             .map(|l| l.trim().chars().take(60).collect())
     };
     let mut out = format!(
-        "pacwiz {}  (labs, skills and settings in {})\n\n",
+        "pacwiz {}  (labs, skills and settings in {})\n{}\n\n",
         env!("CARGO_PKG_VERSION"),
-        home.display()
+        home.display(),
+        crate::sandbox::describe()
     );
     let rows: &[(&str, &str, &str, &str)] = &[
         (

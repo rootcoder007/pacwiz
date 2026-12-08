@@ -85,7 +85,7 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
   1. R-only: conflicts with "every language"; fixed by core + thin clients.
   2. No stated problem: fixed by section 1 and the crimlab acceptance test.
   3. "Better than every other package" was asserted; now it is a benchmark that can fail.
-  4. Separate process presented as safe: it is not a sandbox; ladder + honest record.
+  4. Model code runs in an OS sandbox (Seatbelt, bubblewrap): writes to the lab only, credentials hidden, no API keys; PACWIZ_SANDBOX=require refuses without one.
   5. peira: "two tools (find, run)" is right; keep it. Thousands of tools hurt retrieval.
   6. peira: Jev typed decisions: gptr already ships typed decision models with probabilities;
      not novel, keep only as risk gate, benchmark against gptr.

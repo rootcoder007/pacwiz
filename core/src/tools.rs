@@ -43,6 +43,19 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
 
 /// Run one tool call. Returns (text for the model, is_error).
 pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
+    // everything this call runs or installs is sandboxed: the lab (and with --here the current
+    // folder and package libraries) is writable, credentials are hidden, API keys are not passed
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let _sandbox = crate::sandbox::Guard::new(crate::sandbox::policy(
+        &home,
+        &lab.dir,
+        lab.here,
+        &cwd,
+        &crate::lab::home(),
+    ));
     let s = |k: &str| {
         args.get(k)
             .and_then(Value::as_str)

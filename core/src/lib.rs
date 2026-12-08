@@ -10,6 +10,7 @@ pub mod pkgs;
 pub mod poly;
 pub mod prov;
 pub mod repos;
+pub mod sandbox;
 pub mod secrets;
 pub mod setup;
 pub mod skills;
