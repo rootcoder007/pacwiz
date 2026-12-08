@@ -24,7 +24,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - name: bubblewrap, for the sandbox test (it skips itself where user namespaces are blocked)
-        if: runner.os == Linux
+        if: runner.os == 'Linux'
         run: sudo apt-get install -y -qq bubblewrap
       - name: format, lint, test, build
         working-directory: core
