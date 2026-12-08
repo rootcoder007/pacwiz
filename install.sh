@@ -106,7 +106,8 @@ if curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
 elif have cargo && have git; then
   say "  ${D}No release for $asset yet, so jarwiz is built from source (under a minute).${O}"
   step "Fetching the source" "$tmp/clone.log" 0 -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
-  total=$(grep -c '^\[\[package\]\]' "$tmp/src/core/Cargo.lock" 2>/dev/null || echo 0)
+  # crates this machine will compile (the lock file also lists other platforms' crates)
+  total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
   step "Building jarwiz" "$tmp/build.log" "$total" -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
   install -m 0755 "$tmp/src/core/target/quick/jarwiz" "$BIN_DIR/jarwiz"
 else
