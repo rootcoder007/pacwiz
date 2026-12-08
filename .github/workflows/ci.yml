@@ -25,7 +25,11 @@ jobs:
           components: clippy, rustfmt
       - name: bubblewrap, for the sandbox test (it skips itself where user namespaces are blocked)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y -qq bubblewrap
+        # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor; allow them, as a
+        # desktop that installs bubblewrap does
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: format, lint, test, build
         working-directory: core
         shell: bash
@@ -34,6 +38,9 @@ jobs:
           cargo clippy --release -- -D warnings
           cargo test --release
           cargo build --release
+      - name: sites and keys through the sandbox's proxy (real network)
+        if: runner.os != 'Windows'
+        run: sh core/tests/egress.sh core/target/release/pacwiz
       - uses: actions/upload-artifact@v4
         with:
           name: pacwiz-${{ matrix.os }}

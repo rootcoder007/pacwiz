@@ -278,28 +278,34 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 }
             }
             Line::Unknown(c) => eprintln!("  no command /{c}; /help lists them"),
-            Line::Ask(q) => match agent::que(
-                &p,
-                &mut l,
-                &crate::session::with_context(&hist, q),
-                steps,
-                false,
-            ) {
-                Ok(r) => {
-                    println!("{}", r.answer.trim());
-                    crate::session::append(home, &l.dir, q, r.answer.trim());
-                    hist.push((q.to_string(), r.answer.trim().to_string()));
-                    eprintln!(
-                        "\n  [{} steps, {} tokens in, {} out, {:.1} s] {}\n",
-                        r.steps,
-                        r.tin,
-                        r.tout,
-                        r.secs,
-                        status(&p, &l)
-                    );
+            Line::Ask(q) => {
+                // Ctrl-C stops this question, not pacwiz
+                let int = agent::Interrupt::arm();
+                let got = agent::que(
+                    &p,
+                    &mut l,
+                    &crate::session::with_context(&hist, q),
+                    steps,
+                    false,
+                );
+                drop(int);
+                match got {
+                    Ok(r) => {
+                        println!("{}", r.answer.trim());
+                        crate::session::append(home, &l.dir, q, r.answer.trim());
+                        hist.push((q.to_string(), r.answer.trim().to_string()));
+                        eprintln!(
+                            "\n  [{} steps, {} tokens in, {} out, {:.1} s] {}\n",
+                            r.steps,
+                            r.tin,
+                            r.tout,
+                            r.secs,
+                            status(&p, &l)
+                        );
+                    }
+                    Err(e) => eprintln!("  {e}\n"),
                 }
-                Err(e) => eprintln!("  {e}\n"),
-            },
+            }
         }
     }
 }

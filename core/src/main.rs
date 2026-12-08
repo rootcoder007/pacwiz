@@ -21,6 +21,8 @@ usage:
   pacwiz bridge tools | SESSION_ID [--lab DIR]     Claude Managed Agents: the custom tool definitions, or
                                                    run a session's tool calls here until it ends
   pacwiz memory [clear]                            the notes the model keeps between sessions
+  pacwiz mcp [list | add NAME [-e K=V] -- CMD ARGS | rm NAME]
+                                                   other MCP servers whose tools the model may use
   pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
   pacwiz run [FILE|-]                              run R code in a new lab
   pacwiz replay LAB                                re-run a lab, report what changed
@@ -136,6 +138,11 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
         // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
         Some("__sandbox") => return sandbox_launch(),
+        // pacwiz mcp add NAME -e K=V -- COMMAND ARGS: its arguments are another program's too
+        Some("mcp") => {
+            println!("{}", pacwiz::mcpc::cli(&lab::home(), &args[1..])?);
+            return Ok(ExitCode::SUCCESS);
+        }
         // pacwiz __relay SOCK -- PROGRAM ARGS...: inside the Linux sandbox, to the proxy (egress.rs)
         #[cfg(unix)]
         Some("__relay") => {

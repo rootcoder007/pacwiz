@@ -9,6 +9,7 @@ pub mod egress;
 pub mod gh;
 pub mod lab;
 pub mod mcp;
+pub mod mcpc;
 pub mod ollama;
 pub mod pkgs;
 pub mod poly;

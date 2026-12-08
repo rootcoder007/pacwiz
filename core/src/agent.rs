@@ -4,8 +4,99 @@ use crate::lab::Lab;
 use crate::prov::{Kind, Prov};
 use crate::tools;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Set by Ctrl-C while a question runs in the interactive screen: the loop stops after the step
+/// in progress (the code that step runs gets the Ctrl-C too) and the session goes on.
+pub static STOP: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    // 0 for a question the user asked, 1 inside a subtask (which cannot start another)
+    static DEPTH: Cell<u8> = const { Cell::new(0) };
+}
+
+/// Ctrl-C stops the question instead of pacwiz, while this is alive.
+pub struct Interrupt;
+impl Interrupt {
+    pub fn arm() -> Interrupt {
+        STOP.store(false, Ordering::SeqCst);
+        ctrl_c(true);
+        Interrupt
+    }
+}
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        ctrl_c(false);
+    }
+}
+
+#[cfg(unix)]
+fn ctrl_c(on: bool) {
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+    }
+    extern "C" fn stop(_: i32) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe; 0 is SIG_DFL
+    unsafe {
+        signal(
+            2,
+            if on {
+                stop as extern "C" fn(i32) as usize
+            } else {
+                0
+            },
+        );
+    }
+}
+
+#[cfg(windows)]
+fn ctrl_c(on: bool) {
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    unsafe extern "system" fn stop(kind: u32) -> i32 {
+        if kind == 0 {
+            STOP.store(true, Ordering::SeqCst);
+            1
+        } else {
+            0
+        }
+    }
+    // SAFETY: registers or removes a handler that only stores to an atomic
+    unsafe {
+        SetConsoleCtrlHandler(Some(stop), i32::from(on));
+    }
+}
+
+/// The subtask tool: a question handed to a fresh model loop in a lab of its own.
+fn subtask_def() -> Value {
+    json!({"name": "subtask",
+           "description": "Hand one self-contained part of the work to a helper: a fresh model loop with the same tools, in a lab of its own, that returns its answer and code. Use it for a check that should not see your reasoning (e.g. recompute a number another way) or a side question; the helper cannot start helpers of its own.",
+           "schema": {"type": "object", "properties": {"question": {"type": "string", "description": "everything the helper needs: it sees nothing else"}}, "required": ["question"]}})
+}
+
+/// POST the record of a finished question to the webhook setting's address (https, or http on
+/// this machine). Best effort: a failure is a note, never an error.
+fn webhook(rec: &Value) {
+    let Ok(url) = std::env::var("PACWIZ_WEBHOOK") else {
+        return;
+    };
+    let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1");
+    if !(url.starts_with("https://") || local) {
+        eprintln!("  note: the webhook must be an https address (or http on localhost); not sent");
+        return;
+    }
+    let r = ureq::post(&url)
+        .timeout(Duration::from_secs(10))
+        .set("User-Agent", concat!("pacwiz/", env!("CARGO_PKG_VERSION")))
+        .send_json(json!({"event": "question.done", "record": rec}));
+    if let Err(e) = r {
+        eprintln!("  note: webhook {url}: {e}");
+    }
+}
 
 pub const SYSTEM: &str = "You are pacwiz, a careful research assistant that answers questions by running real code.\n\
 Tools: find searches for packages (R, npm, PyPI, crates.io, RubyGems, Maven); help reads an installed package's documentation; run executes R, Python, Node, Rust, Go, Ruby or Java code in a new process \
@@ -69,6 +160,10 @@ pub fn que(
         let sys = system();
         let mut res = Res::default();
         loop {
+            if STOP.load(Ordering::SeqCst) {
+                res.answer = format!("[stopped: you pressed Ctrl-C]\n{}", res.answer);
+                break;
+            }
             if res.steps >= max_steps {
                 res.answer = format!(
                     "[stopped after {max_steps} steps without a final answer]\n{}",
@@ -78,7 +173,11 @@ pub fn que(
             }
             res.steps += 1;
             // the tools follow what the user allowed so far (the permission tool can add some)
-            let defs = tools::defs(lab.allow_install, lab.allow_update);
+            let mut defs = tools::defs(lab.allow_install, lab.allow_update);
+            defs.extend(crate::mcpc::defs());
+            if DEPTH.with(Cell::get) == 0 {
+                defs.push(subtask_def());
+            }
             let t = prov.step(&sys, &defs, &mut msgs)?;
             res.tin += t.tin;
             res.tout += t.tout;
@@ -89,7 +188,11 @@ pub fn que(
             let mut out = vec![];
             for c in t.calls {
                 let t1 = Instant::now();
-                let (txt, err) = tools::call(lab, &c.name, &c.args);
+                let (txt, err) = if c.name == "subtask" && DEPTH.with(Cell::get) == 0 {
+                    subtask(prov, lab, &c.args, max_steps, quiet)
+                } else {
+                    tools::call(lab, &c.name, &c.args)
+                };
                 if !quiet {
                     eprintln!(
                         "  {} {:<7} {:>6.1} s  {}",
@@ -119,7 +222,50 @@ pub fn que(
         lab.dir.join("que.json"),
         serde_json::to_string_pretty(&rec).unwrap_or_default(),
     );
+    if DEPTH.with(Cell::get) == 0 {
+        webhook(&rec);
+    }
     Ok(res)
+}
+
+/// Run a subtask in a new lab with the same permissions; its answer (and where to find its
+/// record) is the tool result.
+fn subtask(prov: &Prov, lab: &Lab, args: &Value, max_steps: usize, quiet: bool) -> (String, bool) {
+    let q = args["question"].as_str().unwrap_or("").trim();
+    if q.is_empty() {
+        return ("subtask needs a question".into(), true);
+    }
+    let mut sub = match Lab::new(&crate::lab::home(), lab.allow_install) {
+        Ok(l) => l,
+        Err(e) => return (format!("no lab for the subtask: {e}"), true),
+    };
+    sub.allow_net = lab.allow_net;
+    sub.allow_update = lab.allow_update;
+    sub.here = lab.here;
+    sub.interactive = lab.interactive;
+    sub.live = lab.live;
+    if !quiet {
+        eprintln!(
+            "  > subtask in lab {}: {}",
+            sub.id(),
+            q.chars().take(70).collect::<String>()
+        );
+    }
+    DEPTH.with(|d| d.set(1));
+    let r = que(prov, &mut sub, q, max_steps.div_ceil(2), quiet);
+    DEPTH.with(|d| d.set(0));
+    match r {
+        Ok(r) => (
+            format!(
+                "{}\n[subtask lab {}, {} steps]",
+                r.answer.trim(),
+                sub.id(),
+                r.steps
+            ),
+            false,
+        ),
+        Err(e) => (format!("the subtask failed: {e}"), true),
+    }
 }
 
 fn brief(a: &Value) -> String {
