@@ -22,6 +22,8 @@ pub struct Policy {
     pub hide: Vec<PathBuf>,
     /// network for this call: installs always, model-written code only when the user allowed it
     pub net: bool,
+    /// no network, but the sites in the hosts setting through pacwiz's proxy (egress.rs)
+    pub proxy: bool,
 }
 
 thread_local! {
@@ -126,7 +128,13 @@ pub fn policy(
     }
     let mut hide: Vec<PathBuf> = HIDE.iter().map(|h| home.join(h)).collect();
     hide.push(pacwiz_home.join("keys.env"));
-    Policy { write, hide, net }
+    let proxy = !net && crate::egress::wanted();
+    Policy {
+        write,
+        hide,
+        net,
+        proxy,
+    }
 }
 
 /// Set (or clear) the policy for the tool call in progress; cleared when the guard drops.
@@ -191,7 +199,7 @@ fn lit(p: &Path) -> String {
 
 /// The Seatbelt profile: everything allowed, then writes denied except the policy's folders,
 /// then reads of the hidden paths denied (later rules win).
-pub fn seatbelt(p: &Policy) -> String {
+pub fn seatbelt(p: &Policy, proxy: Option<u16>) -> String {
     let mut s =
         String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
     s.push_str("  (literal \"/dev/null\") (literal \"/dev/zero\") (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\")\n");
@@ -210,6 +218,12 @@ pub fn seatbelt(p: &Policy) -> String {
     if !p.net {
         // local sockets only: no remote address can be reached
         s.push_str("(deny network*)\n(allow network* (local unix))\n");
+        if let Some(port) = proxy {
+            // the proxy on this machine, which lets through only the allowed sites
+            s.push_str(&format!(
+                "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+            ));
+        }
     }
     s
 }
@@ -265,11 +279,19 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     };
     let m = mode();
     let k = if m == "off" { None } else { kind() };
+    // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
+    let proxy = if pol.proxy && k != Some("appcontainer") {
+        crate::egress::start()
+            .map_err(|e| eprintln!("  note: the proxy for allowed sites did not start: {e}"))
+            .ok()
+    } else {
+        None
+    };
     let mut out = match k {
         Some("seatbelt") => {
             let mut c = Command::new("/usr/bin/sandbox-exec");
             c.arg("-p")
-                .arg(seatbelt(&pol))
+                .arg(seatbelt(&pol, proxy.map(|p| p.port)))
                 .arg(cmd.get_program())
                 .args(cmd.get_args());
             c
@@ -289,9 +311,14 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         }
         Some(_) => {
             let mut c = Command::new("bwrap");
-            c.args(bwrap_args(&pol, cmd.get_current_dir()))
-                .arg(cmd.get_program())
-                .args(cmd.get_args());
+            c.args(bwrap_args(&pol, cmd.get_current_dir()));
+            if let Some(p) = proxy {
+                // a network of its own has only loopback: the relay inside carries connections
+                // to the proxy's socket
+                let me = std::env::current_exe().map_err(|e| e.to_string())?;
+                c.arg(me).arg("__relay").arg(&p.sock).arg("--");
+            }
+            c.arg(cmd.get_program()).args(cmd.get_args());
             c
         }
         None => {
@@ -312,6 +339,11 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     copy_env_dir(cmd, &mut out);
     for v in SECRET_ENV {
         out.env_remove(v);
+    }
+    if let Some(p) = proxy {
+        for (k, v) in crate::egress::env(&format!("http://127.0.0.1:{}", p.port)) {
+            out.env(k, v);
+        }
     }
     Ok(out)
 }
@@ -357,7 +389,7 @@ mod tests {
         );
         assert!(p.hide.iter().any(|h| h.ends_with(".ssh")));
         assert!(p.hide.iter().any(|h| h.ends_with("keys.env")));
-        let s = seatbelt(&p);
+        let s = seatbelt(&p, None);
         assert!(s.contains("(deny file-write*)") && s.contains("/home/u/.ssh"));
         assert!(
             s.find("(deny file-write*)") < s.find("(allow file-write*"),
@@ -376,7 +408,7 @@ mod tests {
         );
         assert!(here.write.iter().any(|w| w == Path::new("/home/u/w")));
         assert!(
-            !seatbelt(&here).contains("(deny network*)")
+            !seatbelt(&here, None).contains("(deny network*)")
                 && !bwrap_args(&here, None).contains(&"--unshare-net".into())
         );
         assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");

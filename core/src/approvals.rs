@@ -176,7 +176,7 @@ fn show(name: &str, args: &Value) -> String {
 
 /// Appends one decision to the lab's decisions.jsonl: what was asked, the answer, and what
 /// gave it (no risk found, approvals off, the check model, or you). Best effort.
-fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
+pub fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
     use std::io::Write;
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -242,7 +242,40 @@ fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static
 
 /// permission: the model asks for network, installs, --here or updates. A yes turns it on
 /// for the rest of this lab's session.
-pub fn request(lab: &mut Lab, what: &str, why: &str) -> (String, bool) {
+pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, bool) {
+    if what == "host" {
+        let h = host.trim();
+        if h.is_empty() || h.contains(['/', ' ', ':']) {
+            return ("give the host name, like data.census.gov".into(), true);
+        }
+        if lab.allow_net || crate::egress::allowed(h) {
+            return (format!("{h} can already be reached"), false);
+        }
+        if cfg!(windows) {
+            return (
+                "single sites need Linux or macOS; ask for net instead".into(),
+                true,
+            );
+        }
+        let yes = mode() == "off" || {
+            eprintln!("\n  the model asks to reach {h}: {why}");
+            crate::sys::ask("  allow it for this session?")
+        };
+        let by = if mode() == "off" {
+            "approvals off"
+        } else {
+            "you"
+        };
+        log(lab, &format!("permission host {h}: {why}"), yes, by, "");
+        if !yes {
+            return (format!("not allowed. Tell the user why you need {h}; they can add it with `pacwiz config set hosts {h}`."), true);
+        }
+        crate::egress::allow(h);
+        return (
+            format!("{h} can be reached for the rest of this session"),
+            false,
+        );
+    }
     let (on, label) = match what {
         "net" => (lab.allow_net, "network access for its code"),
         "install" => (lab.allow_install, "to install packages"),
@@ -303,9 +336,10 @@ pub fn request(lab: &mut Lab, what: &str, why: &str) -> (String, bool) {
 pub fn def(lab_allows_all: bool) -> Option<Value> {
     (!lab_allows_all).then(|| {
         json!({"name": "permission",
-               "description": "Ask the user for a permission you do not have: net (network for your code, e.g. to download data), install (add packages), here (work in the user's own R/Python setup and folder), update (apply updates). Give a short reason. If they say yes it holds for the rest of the session and the matching tools appear.",
+               "description": "Ask the user for a permission you do not have: host (one site your code needs, e.g. where data lives; prefer this to net), net (any site), install (add packages), here (work in the user's own R/Python setup and folder), update (apply updates). Give a short reason. If they say yes it holds for the rest of the session and the matching tools appear.",
                "schema": {"type": "object", "properties": {
-                   "what": {"type": "string", "enum": ["net", "install", "here", "update"]},
+                   "what": {"type": "string", "enum": ["net", "host", "install", "here", "update"]},
+                   "host": {"type": "string", "description": "with what=host: the one site, like data.census.gov"},
                    "why": {"type": "string"}}, "required": ["what", "why"]}})
     })
 }
