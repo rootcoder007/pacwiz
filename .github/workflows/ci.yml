@@ -52,6 +52,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
+          check-latest: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -77,6 +78,8 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -count=1 -v ./...
+          # known vulnerabilities in the Go standard library and modules this client reaches
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: typescript
         working-directory: clients/ts
         shell: bash

@@ -42,6 +42,45 @@ bar() {
   while [ "${j}" -lt "${3}" ]; do e="${e}━"; j=$((j + 1)); done
   printf '%s%s%s%s%s' "${A}" "${f}" "${D}" "${e}" "${O}"
 }
+# the pacwiz mark (Hermes Trismegistus raising a neural network), 36 x 20 braille cells; the red
+# path is between { and }. It is engraved a row at a time as the first download or build moves on.
+plate() {
+  cat <<'PLATE'
+  ⢀⠤⠒⠉⣏⣙⠍⠒⠤⡀
+ ⣠⢳⣶⠔⣺⠟⠻⣗⢐⣴⡟⢄
+⢀⡧{⢰⣚}⣿⣽⠻⢿⣻⣽{⣓⡒}⢼⠄
+ ⡗{⠜⣫⣿⣺⣷⣶⣟⣿⣛⠭}⢲⠃              ⢀⣠⠲⡂
+ ⠱⡼⠿⠌⢽⣦⣴⡯⠡⠿⢧⠎             ⢠⢜⢏⣮⡾⡑
+  ⠈⠲⣄⣀⣏⣩⣂⣠⠖⠁             ⣠⢷⡑⣝⣿⢘⠨⠠
+      ⠙⠋⠁             ⢠⢚⢿⠸⠖⡥⡯⢎⡪⠨⠨
+       ⢀              ⢔⢕⡿⢡⣿⢩⠛⣂⠹⡆⢅
+     ⢰⣗⢕⢆⢠           ⠐⢼⣾⣿⣯⣏⠪⡓⡔⡁⢭⠐
+     ⠛⣖⢅⡇⢌           ⢌⣅⣿⡡⡩⣱⢼⢐⠰⠨⡰⠨
+     ⢀⠇⣮⠆⠅          ⣨⣸⣝⣛⠾⣿⠗⡼⡕⡈⣂⢪⠨
+    ⢔⢎⣊⡭⢈          ⢀⢮⢾⣽⣾⡳⡴⠺⡅⢺⢰⠐⡨⡢
+ ⠠⣨⠬⣺⡝⡋⣄⠅         ⡐⡐⣈⢟⡝⡩⠨⠠⣡⣽⢐⠰⡅⡂⠥⠡
+ ⠈⠅⡑⣭⣰⡨⡐⠆      ⢠⢴⢝⣎⠬⡸⢎⢇⢻⣿⣯⣿⣿⢂⡥⡳⡱⡅⣅⠆
+   ⠸⢸⣿⣟⠄⠅⡀ ⢀⣄⡴⢻⣼⣶⣙⡏⣗⡭⡿⡝⣯⡫⡟⡍⠗⡹⡾⡝⡮⢽⠐⡈⡊
+   ⠈⣎⣿⣾⠡⡡⢱⢨⢣⡳⣓⣳⡽⣞⣯⣽⣦⡝⣿⣝⠅⡫⣪⢝⢆⢛⢐⢨⢇⠗⠨⡐⠨
+   ⠈⢮⢣⣿⣎⠢⠂⠕⠜⢷⣵⡯⡶⣿⢆⢼⡿⣕⢕⣗⡅⣧⠨⡇⡇⣅⠢⢸⢢⢣⢑⠔⠡
+     ⠈⠙⠪⠨⡈⠾⡁⠇⢷⣞⣽⣯⣼⢯⣳⣵⢣⠗⡇⡳⠱⡡⡣⡣⠨⢸⢸⠨⡂⡣⠡
+         ⠈⢰⡩⠨⠠⡕⣏⡾⣾⣣⣳⢧⣣⠫⡕⢜⢪⢪⢸⢮⢈⠰⡱⢅⢃⠥⡁
+          ⢅⡪⠨⣮⢶⢎⡳⡟⣭⢾⣇⡽⣧⠏⣼⢜⢼⡂⣯⢢⢈⢾⠁⡆⢕⠔
+PLATE
+}
+ENGRAVE=0
+if [ "${TTY}" = 1 ]; then
+  r=$(stty size 2>/dev/null < /dev/tty | cut -d' ' -f1)
+  case ${r} in '' | *[!0-9]*) r=0 ;; esac
+  [ "${r}" -ge 32 ] && ENGRAVE=1
+fi
+ROWS=20
+cut_row() { plate | sed -n "${1}p" | tr -d '{}'; }
+# light the path: back up over the plate and draw it again with the red in place
+light() {
+  printf '\033[%dA' "${ROWS}"
+  plate | sed "s/{/${A}/g; s/}/${I}/g" | while IFS= read -r l; do printf '\r\033[2K  %s%s%s\n' "${I}" "${l}" "${O}"; done
+}
 mb() { printf '%d.%d MB' $((${1} / 1048576)) $((${1} % 1048576 * 10 / 1048576)); }
 # step TITLE LOG TOTAL KIND FILE -- command...
 #   KIND crates: TOTAL crates, counted from cargo's "Compiling" lines in LOG
@@ -52,6 +91,8 @@ step() {
   t0=$(now)
   "$@" > "${log}" 2>&1 &
   pid=$!
+  drawn=0; eng=0
+  [ "${ENGRAVE}" = 1 ] && [ "${kind}" != none ] && eng=1 && ENGRAVE=0
   if [ "${TTY}" = 1 ]; then
     k=0; w=$(cols); bw=$((w - 62)); [ "${bw}" -gt 36 ] && bw=36; [ "${bw}" -lt 10 ] && bw=10
     printf '\033[?25l'
@@ -71,6 +112,13 @@ step() {
           ;;
         *) info='' ;;
       esac
+      if [ "${eng}" = 1 ]; then
+        want=$((pct * ROWS / 100))
+        while [ "${drawn}" -lt "${want}" ] && [ "${drawn}" -lt "${ROWS}" ]; do
+          drawn=$((drawn + 1))
+          printf '\r\033[2K  %s%s%s\n' "${I}" "$(cut_row "${drawn}")" "${O}"
+        done
+      fi
       if [ "${kind}" = none ]; then
         printf '\r\033[2K  %s%s%s %s  %s%ss%s' "${A}" "$(spin_char "${k}")" "${O}" "${title}" "${D}" "${el}" "${O}"
       else
@@ -82,6 +130,14 @@ step() {
     printf '\r\033[2K\033[?25h'
   fi
   if wait "${pid}"; then
+    if [ "${eng}" = 1 ]; then
+      while [ "${drawn}" -lt "${ROWS}" ]; do
+        drawn=$((drawn + 1))
+        printf '\r\033[2K  %s%s%s\n' "${I}" "$(cut_row "${drawn}")" "${O}"
+      done
+      light
+      ENGRAVED=1
+    fi
     say "  ${A}✓${O} ${title} ${D}($(($(now) - t0))s)${O}"
   else
     say "  ${A}✗${O} ${title}"
@@ -161,8 +217,8 @@ if [ $on_path = 0 ]; then
 fi
 say ""
 
-# the banner: the program draws it (animated on a terminal)
-"$BIN_DIR/pacwiz" banner
-[ $on_path = 1 ] || say "
-Installed. Open a new terminal, then run:
-  pacwiz"
+# the words (the plate is already engraved above), or the whole banner when it was not
+if [ "${ENGRAVED:-0}" = 1 ]; then "$BIN_DIR/pacwiz" banner words; else "$BIN_DIR/pacwiz" banner; fi
+say "
+Next: ${I}pacwiz setup${O} picks a model (and tells you where to get one), then ${I}pacwiz${O} to ask."
+[ $on_path = 1 ] || say "Open a new terminal first, so ${BIN_DIR} is on your PATH."

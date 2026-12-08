@@ -35,5 +35,39 @@ if (-not ($user -split ';' | Where-Object { $_ -eq $dir })) {
   Write-Host "Added $dir to your PATH"
 }
 Write-Host ''
-& (Join-Path $dir 'pacwiz.exe') banner
-Write-Host "`nInstalled. Open a new terminal, then run:`n  pacwiz"
+# the pacwiz mark (Hermes Trismegistus raising a neural network), engraved a row at a time; the red
+# path is between { and }. Colour only where the console understands it.
+$plate = @'
+  ⢀⠤⠒⠉⣏⣙⠍⠒⠤⡀
+ ⣠⢳⣶⠔⣺⠟⠻⣗⢐⣴⡟⢄
+⢀⡧{⢰⣚}⣿⣽⠻⢿⣻⣽{⣓⡒}⢼⠄
+ ⡗{⠜⣫⣿⣺⣷⣶⣟⣿⣛⠭}⢲⠃              ⢀⣠⠲⡂
+ ⠱⡼⠿⠌⢽⣦⣴⡯⠡⠿⢧⠎             ⢠⢜⢏⣮⡾⡑
+  ⠈⠲⣄⣀⣏⣩⣂⣠⠖⠁             ⣠⢷⡑⣝⣿⢘⠨⠠
+      ⠙⠋⠁             ⢠⢚⢿⠸⠖⡥⡯⢎⡪⠨⠨
+       ⢀              ⢔⢕⡿⢡⣿⢩⠛⣂⠹⡆⢅
+     ⢰⣗⢕⢆⢠           ⠐⢼⣾⣿⣯⣏⠪⡓⡔⡁⢭⠐
+     ⠛⣖⢅⡇⢌           ⢌⣅⣿⡡⡩⣱⢼⢐⠰⠨⡰⠨
+     ⢀⠇⣮⠆⠅          ⣨⣸⣝⣛⠾⣿⠗⡼⡕⡈⣂⢪⠨
+    ⢔⢎⣊⡭⢈          ⢀⢮⢾⣽⣾⡳⡴⠺⡅⢺⢰⠐⡨⡢
+ ⠠⣨⠬⣺⡝⡋⣄⠅         ⡐⡐⣈⢟⡝⡩⠨⠠⣡⣽⢐⠰⡅⡂⠥⠡
+ ⠈⠅⡑⣭⣰⡨⡐⠆      ⢠⢴⢝⣎⠬⡸⢎⢇⢻⣿⣯⣿⣿⢂⡥⡳⡱⡅⣅⠆
+   ⠸⢸⣿⣟⠄⠅⡀ ⢀⣄⡴⢻⣼⣶⣙⡏⣗⡭⡿⡝⣯⡫⡟⡍⠗⡹⡾⡝⡮⢽⠐⡈⡊
+   ⠈⣎⣿⣾⠡⡡⢱⢨⢣⡳⣓⣳⡽⣞⣯⣽⣦⡝⣿⣝⠅⡫⣪⢝⢆⢛⢐⢨⢇⠗⠨⡐⠨
+   ⠈⢮⢣⣿⣎⠢⠂⠕⠜⢷⣵⡯⡶⣿⢆⢼⡿⣕⢕⣗⡅⣧⠨⡇⡇⣅⠢⢸⢢⢣⢑⠔⠡
+     ⠈⠙⠪⠨⡈⠾⡁⠇⢷⣞⣽⣯⣼⢯⣳⣵⢣⠗⡇⡳⠱⡡⡣⡣⠨⢸⢸⠨⡂⡣⠡
+         ⠈⢰⡩⠨⠠⡕⣏⡾⣾⣣⣳⢧⣣⠫⡕⢜⢪⢪⢸⢮⢈⠰⡱⢅⢃⠥⡁
+          ⢅⡪⠨⣮⢶⢎⡳⡟⣭⢾⣇⡽⣧⠏⣼⢜⢼⡂⣯⢢⢈⢾⠁⡆⢕⠔
+'@
+$vt = $Host.UI.SupportsVirtualTerminal -and -not $env:NO_COLOR
+$e = [char]27
+foreach ($row in ($plate -split "`n")) {
+  $row = $row.TrimEnd("`r")
+  if ($vt) { $row = "$e[38;2;232;214;170m" + $row.Replace('{', "$e[38;2;224;83;58m").Replace('}', "$e[38;2;232;214;170m") + "$e[0m" }
+  else { $row = $row.Replace('{', '').Replace('}', '') }
+  Write-Host "  $row"
+  Start-Sleep -Milliseconds 25
+}
+& (Join-Path $dir 'pacwiz.exe') banner words
+Write-Host "`nNext: pacwiz setup picks a model (and tells you where to get one), then pacwiz to ask."
+Write-Host "Open a new terminal first, so pacwiz is on your PATH."

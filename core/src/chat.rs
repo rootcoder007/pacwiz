@@ -1,0 +1,200 @@
+//! `pacwiz` on its own in a terminal: the banner, a line on what is set up, then questions one
+//! after another in the same lab (so what one question installed, the next can use), and a few
+//! slash commands. No model yet: it offers `pacwiz setup` first.
+
+use crate::{agent, banner, lab, prov, repos, setup, skills, sys, tools, up};
+use std::io::{BufRead, Write};
+use std::path::Path;
+
+pub const HELP: &str = "  /model [NAME]   show or switch the model (e.g. /model ollama:qwen3.5:4b)
+  /install        let the model install packages into the lab (on or off)
+  /here           answer in your own R/Python and this folder (on or off)
+  /new            start a fresh lab
+  /up             what is out of date on this machine
+  /repos          copies of this repository, and which one is real
+  /skills         skills the model can read
+  /setup          choose a model, keys, folders
+  /quit           leave (or Ctrl-D)";
+
+/// What a typed line means.
+#[derive(Debug, PartialEq)]
+pub enum Line<'a> {
+    Empty,
+    Quit,
+    Help,
+    Model(Option<&'a str>),
+    Install,
+    Here,
+    New,
+    Up,
+    Repos,
+    Skills,
+    Setup,
+    Unknown(&'a str),
+    Ask(&'a str),
+}
+
+pub fn parse(s: &str) -> Line<'_> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Line::Empty;
+    }
+    let Some(c) = s.strip_prefix('/') else {
+        return Line::Ask(s);
+    };
+    let (cmd, arg) = c.split_once(' ').map_or((c, ""), |(a, b)| (a, b.trim()));
+    match cmd {
+        "quit" | "exit" | "q" => Line::Quit,
+        "help" | "?" => Line::Help,
+        "model" => Line::Model(Some(arg).filter(|a| !a.is_empty())),
+        "install" => Line::Install,
+        "here" => Line::Here,
+        "new" => Line::New,
+        "up" => Line::Up,
+        "repos" => Line::Repos,
+        "skills" => Line::Skills,
+        "setup" => Line::Setup,
+        _ => Line::Unknown(cmd),
+    }
+}
+
+fn status(p: &prov::Prov, l: &lab::Lab) -> String {
+    format!(
+        "model {} · lab {} · install {} · here {}",
+        p.label(),
+        l.id(),
+        if l.allow_install { "on" } else { "off" },
+        if l.here { "on" } else { "off" }
+    )
+}
+
+pub fn run(home: &Path, steps: usize) -> Result<(), String> {
+    let mut p = match prov::Prov::parse(None) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("pacwiz: {e}");
+            if !sys::ask("No model is set up. Set one up now?") {
+                return Ok(());
+            }
+            setup::run(home)?;
+            prov::Prov::parse(None)?
+        }
+    };
+    banner::show();
+    let mut l = lab::Lab::new(
+        home,
+        std::env::var("PACWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
+    )
+    .map_err(|e| e.to_string())?;
+    l.live = true;
+    l.interactive = sys::interactive();
+    l.here = std::env::var("PACWIZ_HERE").is_ok_and(|v| v == "1");
+    let names: Vec<String> = tools::defs(l.allow_install, l.allow_update)
+        .iter()
+        .filter_map(|d| d["name"].as_str().map(String::from))
+        .collect();
+    let sk = skills::list(home);
+    eprintln!();
+    eprintln!("  {}", status(&p, &l));
+    eprintln!("  tools  {}", names.join(", "));
+    eprintln!(
+        "  skills {}{}",
+        sk.len(),
+        if sk.is_empty() {
+            " (add some with `pacwiz skill add`)"
+        } else {
+            ""
+        }
+    );
+    eprintln!("  Type a question. /help for commands, /quit to leave.\n");
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    loop {
+        eprint!("› ");
+        let _ = std::io::stderr().flush();
+        let Some(Ok(text)) = lines.next() else {
+            eprintln!();
+            return Ok(());
+        };
+        match parse(&text) {
+            Line::Empty => {}
+            Line::Quit => return Ok(()),
+            Line::Help => eprintln!("{HELP}"),
+            Line::Model(None) => eprintln!("  {}", status(&p, &l)),
+            Line::Model(Some(m)) => match prov::Prov::parse(Some(m)) {
+                Ok(n) => {
+                    p = n;
+                    eprintln!("  {}", status(&p, &l));
+                }
+                Err(e) => eprintln!("  {e}"),
+            },
+            Line::Install => {
+                l.allow_install = !l.allow_install;
+                eprintln!("  {}", status(&p, &l));
+            }
+            Line::Here => {
+                l.here = !l.here;
+                eprintln!("  {}", status(&p, &l));
+            }
+            Line::New => {
+                let (inst, here) = (l.allow_install, l.here);
+                l = lab::Lab::new(home, inst).map_err(|e| e.to_string())?;
+                l.live = true;
+                l.interactive = sys::interactive();
+                l.here = here;
+                eprintln!("  {}", status(&p, &l));
+            }
+            Line::Up => eprint!("{}", up::report(&up::check(&[])).0),
+            Line::Repos => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let g = repos::group(home, &repos::scan(&repos::roots(&cwd), 3));
+                eprint!("{}", repos::report(&g, false).0);
+            }
+            Line::Skills => {
+                for s in &sk {
+                    eprintln!("  {:<28} {}", s.name, s.description);
+                }
+            }
+            Line::Setup => {
+                if let Err(e) = setup::run(home) {
+                    eprintln!("  {e}");
+                }
+                if let Ok(n) = prov::Prov::parse(None) {
+                    p = n;
+                }
+            }
+            Line::Unknown(c) => eprintln!("  no command /{c}; /help lists them"),
+            Line::Ask(q) => match agent::que(&p, &mut l, q, steps, false) {
+                Ok(r) => {
+                    println!("{}", r.answer.trim());
+                    eprintln!(
+                        "\n  [{} steps, {} tokens in, {} out, {:.1} s] {}\n",
+                        r.steps,
+                        r.tin,
+                        r.tout,
+                        r.secs,
+                        status(&p, &l)
+                    );
+                }
+                Err(e) => eprintln!("  {e}\n"),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_parse() {
+        assert_eq!(parse("  "), Line::Empty);
+        assert_eq!(parse("/q"), Line::Quit);
+        assert_eq!(parse("/model"), Line::Model(None));
+        assert_eq!(parse("/model  ollama:x "), Line::Model(Some("ollama:x")));
+        assert_eq!(parse("/nope"), Line::Unknown("nope"));
+        assert_eq!(parse("what is 2+2?"), Line::Ask("what is 2+2?"));
+        // a question may contain a slash; only a leading one is a command
+        assert_eq!(parse("is a/b fine?"), Line::Ask("is a/b fine?"));
+    }
+}
