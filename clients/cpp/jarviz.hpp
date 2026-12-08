@@ -188,7 +188,8 @@ struct Parser {
 
 inline void quote(std::string& o, const std::string& s) {
     o += '"';
-    for (unsigned char c : s) {
+    for (char ch : s) {
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
         else if (c == '\n') o += "\\n";
         else if (c == '\r') o += "\\r";
