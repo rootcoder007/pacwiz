@@ -140,10 +140,7 @@ impl Changes {
 
     /// "2 staged, 1 changed, 4 untracked", the parts that are not zero.
     pub fn describe(&self) -> String {
-        if self.slow {
-            return "changes not counted (git status took over 10 s)".into();
-        }
-        let p: Vec<String> = [
+        let mut p: Vec<String> = [
             (self.conflicts, "in conflict"),
             (self.staged, "staged"),
             (self.unstaged, "changed"),
@@ -153,31 +150,57 @@ impl Changes {
         .filter(|(n, _)| *n > 0)
         .map(|(n, w)| format!("{n} {w}"))
         .collect();
+        if self.slow {
+            p.push("untracked files not counted (the disk was slow; run again)".into());
+        }
         p.join(", ")
     }
 }
 
-/// Changed and untracked files, from `git status`, with a time limit: a copy whose status takes
-/// longer (a huge untracked tree) counts as changed, so nothing treats it as spare.
-fn status(dir: &Path) -> (usize, Changes) {
-    let mut c = Command::new("git");
-    c.args(["-c", "core.fsmonitor=false", "-C"])
+/// Changed and untracked files, from `git status`. Git's untracked cache is on (it lives in the
+/// index; git writes it there when no other git command holds the index), so the second look at
+/// a big tree is fast. A first look on a cold disk can still take long: past `limit` the
+/// tracked files (staged, changed, conflicts) are counted alone, which is always quick, and the
+/// untracked ones are marked as not counted. Such a copy is still treated as changed.
+fn status_in(dir: &Path, limit: std::time::Duration) -> (usize, Changes) {
+    let run = |untracked: &str, limit| {
+        let mut c = Command::new("git");
+        c.args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=true",
+            "-C",
+        ])
         .arg(dir)
-        .args(["status", "--porcelain"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0");
-    // ponytail: 10 s, then "changed"; a per-repo untracked cache would make it exact and fast
-    match crate::lab::exec(&mut c, std::time::Duration::from_secs(10)) {
-        Ok(o) if o.timed_out => (
-            1,
-            Changes {
+        .args(["status", "--porcelain", untracked])
+        .env("GIT_TERMINAL_PROMPT", "0");
+        crate::lab::exec(&mut c, limit)
+    };
+    match run("-unormal", limit) {
+        Ok(o) if !o.timed_out && o.status == 0 => {
+            (Changes::files(&o.stdout), Changes::parse(&o.stdout))
+        }
+        Ok(o) if o.timed_out => {
+            let t = run("-uno", std::time::Duration::from_secs(30));
+            let out = t
+                .ok()
+                .filter(|t| !t.timed_out && t.status == 0)
+                .map(|t| t.stdout)
+                .unwrap_or_default();
+            let c = Changes {
                 slow: true,
-                ..Changes::default()
-            },
-        ),
-        Ok(o) if o.status == 0 => (Changes::files(&o.stdout), Changes::parse(&o.stdout)),
+                ..Changes::parse(&out)
+            };
+            // one more than what was counted: whatever is untracked is not known
+            (Changes::files(&out) + 1, c)
+        }
         _ => (0, Changes::default()),
     }
+}
+
+fn status(dir: &Path) -> (usize, Changes) {
+    status_in(dir, std::time::Duration::from_secs(10))
 }
 
 /// Read many copies with a shared queue: as many workers as the machine has cores (two per core,
@@ -199,7 +222,18 @@ fn read_all(dirs: &[PathBuf], cache: &serde_json::Map<String, Value>) -> Vec<Cop
             });
         }
     });
-    out.into_inner().unwrap().into_iter().flatten().collect()
+    let mut v: Vec<Copy> = out.into_inner().unwrap().into_iter().flatten().collect();
+    // copies whose status ran out of time get one more try with a longer limit, together, now
+    // that the rest is done and the first try has warmed the disk cache
+    std::thread::scope(|s| {
+        for c in v.iter_mut().filter(|c| c.changes.slow) {
+            s.spawn(move || {
+                let (d, ch) = status_in(&c.path, std::time::Duration::from_secs(60));
+                (c.dirty, c.changes) = (d, ch);
+            });
+        }
+    });
+    v
 }
 
 /// The worktrees of a full clone, wherever they are (`git worktree list`).
@@ -1032,12 +1066,15 @@ mod tests {
             c.describe(),
             "2 in conflict, 2 staged, 2 changed, 1 untracked"
         );
-        assert!(Changes {
+        let slow = Changes {
             slow: true,
+            staged: 1,
             ..Changes::default()
-        }
-        .describe()
-        .contains("over 10 s"));
+        };
+        assert_eq!(
+            slow.describe(),
+            "1 staged, untracked files not counted (the disk was slow; run again)"
+        );
     }
 
     #[test]
