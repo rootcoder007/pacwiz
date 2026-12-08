@@ -1,37 +1,37 @@
-use jarwiz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
+use pacwiz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "jarwiz: let any AI model try packages in a throwaway library, with a replayable record
+const USAGE: &str = "pacwiz: let any AI model try packages in a throwaway library, with a replayable record
 
 usage:
-  jarwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--data FILE]
+  pacwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--data FILE]
              [--steps N] [--json] [-q] QUESTION
                                                    --here: your own R/Python, this folder, installs where packages
                                                    usually live; --data: a file to analyse
-  jarwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
-  jarwiz run [FILE|-]                              run R code in a new lab
-  jarwiz replay LAB                                re-run a lab, report what changed
-  jarwiz labs                                      list labs
-  jarwiz add PKG...                                install where packages usually live, with dependencies:
+  pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
+  pacwiz run [FILE|-]                              run R code in a new lab
+  pacwiz replay LAB                                re-run a lab, report what changed
+  pacwiz labs                                      list labs
+  pacwiz add PKG...                                install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
                                                    go:, gem:, maven:group:artifact:version
-  jarwiz skill add SOURCE | list | show NAME | rm NAME
+  pacwiz skill add SOURCE | list | show NAME | rm NAME
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
-  jarwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
-  jarwiz model                                     show which model would be used
-  jarwiz models                                    every model jarwiz can use here (Ollama local + cloud, APIs)
-  jarwiz config [list | get K | set K V | unset K]  settings, saved for every run (see `jarwiz config`)
-  jarwiz doctor                                    what jarwiz can use on this machine
-  jarwiz version
+  pacwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
+  pacwiz model                                     show which model would be used
+  pacwiz models                                    every model pacwiz can use here (Ollama local + cloud, APIs)
+  pacwiz config [list | get K | set K V | unset K]  settings, saved for every run (see `pacwiz config`)
+  pacwiz doctor                                    what pacwiz can use on this machine
+  pacwiz version
 
 MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
-       default: JARWIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
+       default: PACWIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
        Claude Code on PATH, a local Ollama model
-env:   JARWIZ_HOME (labs folder), JARWIZ_RSCRIPT, JARWIZ_CRAN, JARWIZ_TIMEOUT (seconds per R call)";
+env:   PACWIZ_HOME (labs folder), PACWIZ_RSCRIPT, PACWIZ_CRAN, PACWIZ_TIMEOUT (seconds per R call)";
 
 fn lab_path(arg: &str) -> PathBuf {
     let p = PathBuf::from(arg);
@@ -59,8 +59,8 @@ struct Opts {
 fn opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         model: None,
-        allow_install: std::env::var("JARWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
-        steps: std::env::var("JARWIZ_STEPS")
+        allow_install: std::env::var("PACWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
+        steps: std::env::var("PACWIZ_STEPS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(25),
@@ -68,8 +68,8 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         quiet: false,
         lab: None,
         apply: false,
-        here: std::env::var("JARWIZ_HERE").is_ok_and(|v| v == "1"),
-        allow_update: std::env::var("JARWIZ_ALLOW_UPDATE").is_ok_and(|v| v == "1"),
+        here: std::env::var("PACWIZ_HERE").is_ok_and(|v| v == "1"),
+        allow_update: std::env::var("PACWIZ_ALLOW_UPDATE").is_ok_and(|v| v == "1"),
         data: None,
         rest: vec![],
     };
@@ -99,7 +99,7 @@ fn main() -> ExitCode {
     match go(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("jarwiz: {e}");
+            eprintln!("pacwiz: {e}");
             ExitCode::from(2)
         }
     }
@@ -131,7 +131,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_update = o.allow_update;
             if !o.quiet {
                 eprintln!(
-                    "jarwiz {} | model {} | lab {}{}",
+                    "pacwiz {} | model {} | lab {}{}",
                     env!("CARGO_PKG_VERSION"),
                     p.label(),
                     lab.id(),
@@ -154,9 +154,9 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 eprintln!("  note: code runs as you, in a separate process (no sandbox yet)");
                 match up::days_since(&h) {
                     Some(d) if d < 7 => {}
-                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `jarwiz up`"),
+                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `pacwiz up`"),
                     None => {
-                        eprintln!("  tip: run `jarwiz up` to see outdated packages on this machine")
+                        eprintln!("  tip: run `pacwiz up` to see outdated packages on this machine")
                     }
                 }
             }
@@ -238,7 +238,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 }
                 _ => {
                     return Err(
-                        "usage: jarwiz skill add SOURCE | list | show NAME | rm NAME".into(),
+                        "usage: pacwiz skill add SOURCE | list | show NAME | rm NAME".into(),
                     )
                 }
             }
@@ -282,7 +282,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 print!("{txt}");
                 println!(
-                    "run `jarwiz up --apply` to update (root-only managers are printed, not run)"
+                    "run `pacwiz up --apply` to update (root-only managers are printed, not run)"
                 );
             }
             Ok(ExitCode::SUCCESS)
@@ -329,7 +329,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
-            println!("jarwiz {}", env!("CARGO_PKG_VERSION"));
+            println!("pacwiz {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
         "help" | "--help" | "-h" => {
@@ -418,9 +418,9 @@ fn models() -> String {
 
 /// Install where packages usually live (pkgs::add), offering missing system libraries.
 fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
-    let mut out = jarwiz::pkgs::add(pkgs, true);
+    let mut out = pacwiz::pkgs::add(pkgs, true);
     if !out.ok() && sys::offer(&format!("{}\n{}", out.stdout, out.stderr)) {
-        out = jarwiz::pkgs::add(pkgs, true);
+        out = pacwiz::pkgs::add(pkgs, true);
     }
     // the compiler and installer logs stay in the record; show R's result table when there is one
     let table = out

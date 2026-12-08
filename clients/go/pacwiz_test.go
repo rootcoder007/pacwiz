@@ -1,4 +1,4 @@
-package jarwiz
+package pacwiz
 
 import (
 	"os"
@@ -9,10 +9,10 @@ import (
 
 // Conformance: the same checks every client runs (see clients/README.md).
 func TestConformance(t *testing.T) {
-	t.Setenv("JARWIZ_HOME", t.TempDir())
+	t.Setenv("PACWIZ_HOME", t.TempDir())
 	c, err := Start(false)
 	if err != nil {
-		t.Skip("jarwiz not available:", err)
+		t.Skip("pacwiz not available:", err)
 	}
 	defer c.Close()
 	tools, err := c.Tools()
@@ -38,13 +38,13 @@ func TestConformance(t *testing.T) {
 }
 
 func TestQueMock(t *testing.T) {
-	t.Setenv("JARWIZ_HOME", t.TempDir())
+	t.Setenv("PACWIZ_HOME", t.TempDir())
 	f := filepath.Join(t.TempDir(), "mock.json")
 	os.WriteFile(f, []byte(`[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]`), 0o644)
-	t.Setenv("JARWIZ_MOCK", f)
+	t.Setenv("PACWIZ_MOCK", f)
 	a, err := Que("x", "mock", false)
 	if err != nil {
-		t.Skip("jarwiz not available:", err)
+		t.Skip("pacwiz not available:", err)
 	}
 	if a.Answer != "done" || a.Steps != 2 {
 		t.Fatalf("que = %+v", a)

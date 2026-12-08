@@ -1,16 +1,16 @@
 {
-  "name": "jarwiz",
+  "name": "pacwiz",
   "version": "0.1.0",
-  "description": "TypeScript client for the jarwiz program",
+  "description": "TypeScript client for the pacwiz program",
   "license": "UNLICENSED",
   "type": "module",
-  "main": "jarwiz.ts",
+  "main": "pacwiz.ts",
   "engines": {
     "node": ">=22.6"
   },
   "scripts": {
-    "test": "node --test --experimental-strip-types jarwiz.test.ts",
-    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node jarwiz.ts jarwiz.test.ts"
+    "test": "node --test --experimental-strip-types pacwiz.test.ts",
+    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node pacwiz.ts pacwiz.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

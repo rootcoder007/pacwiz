@@ -1,8 +1,8 @@
-//! Installing where packages usually live (jarwiz add, and que --here): each ecosystem's own
+//! Installing where packages usually live (pacwiz add, and que --here): each ecosystem's own
 //! user-level place, never a system location and never root.
 //!   R: the first writable R library (R_LIBS_USER is created if needed), your normal R settings
 //!   pypi: the active virtualenv or conda environment; else pip --user (refused, with the way out,
-//!         when the Python is managed by the system: PEP 668; jarwiz never forces past that)
+//!         when the Python is managed by the system: PEP 668; pacwiz never forces past that)
 //!   npm: npm install -g (your npm prefix)
 //!   crates: cargo install (programs, into ~/.cargo/bin)
 //!   go: go install (programs, into ~/go/bin)
@@ -103,7 +103,7 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
                 Err(e) => fail(e),
                 Ok(code) => {
                     let f =
-                        std::env::temp_dir().join(format!("jarwiz-add-{}.R", crate::lab::now_id()));
+                        std::env::temp_dir().join(format!("pacwiz-add-{}.R", crate::lab::now_id()));
                     if let Err(e) = std::fs::write(&f, code) {
                         fail(e.to_string())
                     } else {
@@ -133,7 +133,7 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
                 c.arg("--").args(list);
                 let mut o = run(c, live);
                 if o.stderr.contains("externally-managed-environment") {
-                    o.stderr.push_str("\nThis Python is managed by your system, so jarwiz will not install into it. Activate a virtual environment (python3 -m venv .venv && . .venv/bin/activate, or uv venv) and run jarwiz add again.");
+                    o.stderr.push_str("\nThis Python is managed by your system, so pacwiz will not install into it. Activate a virtual environment (python3 -m venv .venv && . .venv/bin/activate, or uv venv) and run pacwiz add again.");
                 }
                 o
             }
@@ -159,7 +159,7 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
                 if o.stderr.contains("there is nothing to install")
                     || o.stderr.contains("no binaries")
                 {
-                    o.stderr.push_str("\nThat crate is a library, not a program: use it inside a question (jarwiz que), where the lab's cargo project gets it.");
+                    o.stderr.push_str("\nThat crate is a library, not a program: use it inside a question (pacwiz que), where the lab's cargo project gets it.");
                 }
                 o
             }

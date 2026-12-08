@@ -19,11 +19,11 @@ jobs:
     timeout-minutes: 120
     env:
       # prebuilt Linux binaries for R packages (Posit Package Manager)
-      JARWIZ_CRAN: https://packagemanager.posit.co/cran/__linux__/noble/latest
+      PACWIZ_CRAN: https://packagemanager.posit.co/cran/__linux__/noble/latest
       BENCH_CRAN: https://packagemanager.posit.co/cran/__linux__/noble/latest
-      JARWIZ_HOME: ${{ github.workspace }}/.jzhome
-      JARWIZ_NO_PROMPT: "1"
-      JARWIZ_TIMEOUT: "5400"
+      PACWIZ_HOME: ${{ github.workspace }}/.jzhome
+      PACWIZ_NO_PROMPT: "1"
+      PACWIZ_TIMEOUT: "5400"
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -43,7 +43,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: system libraries the reference packages need
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libuv1-dev libgdal-dev libgeos-dev libproj-dev libudunits2-dev libgit2-dev libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev libharfbuzz-dev libfribidi-dev
-      - name: build jarwiz
+      - name: build pacwiz
         working-directory: core
         run: cargo build --release
       - name: R tools for the benchmark scripts
@@ -51,13 +51,13 @@ jobs:
       - name: R peers (load time, size)
         run: Rscript bench/peers.R "$RUNNER_TEMP/peerlib"
       - name: PyPI, npm, crates.io, Go peers and every client
-        run: python3 -I bench/eco.py core/target/release/jarwiz
+        run: python3 -I bench/eco.py core/target/release/pacwiz
       - name: crimlab acceptance (rebuild its reference values)
         run: |
           git clone -q --depth 1 https://github.com/rootcoder007/crimlab "$RUNNER_TEMP/crimlab"
-          python3 -I bench/crimlab_ref.py core/target/release/jarwiz "$RUNNER_TEMP/crimlab" bench/out/crimlab_ref.json || echo "acceptance did not pass; BENCH.md records it"
+          python3 -I bench/crimlab_ref.py core/target/release/pacwiz "$RUNNER_TEMP/crimlab" bench/out/crimlab_ref.json || echo "acceptance did not pass; BENCH.md records it"
       - name: BENCH.md
-        run: Rscript bench/bench.R core/target/release/jarwiz
+        run: Rscript bench/bench.R core/target/release/pacwiz
       - uses: actions/upload-artifact@v4
         with:
           name: bench

@@ -1,8 +1,8 @@
-//! Rust client for the jarwiz program: starts `jarwiz serve` and talks MCP (JSON-RPC lines on
-//! stdin/stdout). The program is found through `JARWIZ_CORE`, else `jarwiz` on `PATH`.
+//! Rust client for the pacwiz program: starts `pacwiz serve` and talks MCP (JSON-RPC lines on
+//! stdin/stdout). The program is found through `PACWIZ_CORE`, else `pacwiz` on `PATH`.
 //!
 //! ```no_run
-//! let mut j = jarwiz::Client::start(false)?;
+//! let mut j = pacwiz::Client::start(false)?;
 //! println!("{}", j.run("summary(lm(mpg ~ wt, mtcars))")?.text);
 //! # Ok::<(), std::io::Error>(())
 //! ```
@@ -12,12 +12,12 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-/// The jarwiz program to run.
+/// The pacwiz program to run.
 pub fn bin() -> String {
-    std::env::var("JARWIZ_CORE")
+    std::env::var("PACWIZ_CORE")
         .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "jarwiz".into())
+        .unwrap_or_else(|| "pacwiz".into())
 }
 
 /// Text a tool returned and whether it reported an error.
@@ -31,7 +31,7 @@ fn other<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// One running `jarwiz serve` with its own lab. Stops it when dropped.
+/// One running `pacwiz serve` with its own lab. Stops it when dropped.
 pub struct Client {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -40,7 +40,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// Start `jarwiz serve` and complete the MCP handshake.
+    /// Start `pacwiz serve` and complete the MCP handshake.
     pub fn start(allow_install: bool) -> io::Result<Client> {
         let mut cmd = Command::new(bin());
         cmd.arg("serve");
@@ -73,7 +73,7 @@ impl Client {
         w.flush()?;
         let mut line = String::new();
         if self.stdout.read_line(&mut line)? == 0 {
-            return Err(other("jarwiz closed"));
+            return Err(other("pacwiz closed"));
         }
         let mut r: Value = serde_json::from_str(&line).map_err(other)?;
         if let Some(e) = r.get("error").filter(|e| !e.is_null()) {
@@ -128,7 +128,7 @@ impl Drop for Client {
     }
 }
 
-/// Ask a model a question (`model` None lets jarwiz choose). Returns the JSON answer object.
+/// Ask a model a question (`model` None lets pacwiz choose). Returns the JSON answer object.
 pub fn que(question: &str, model: Option<&str>, allow_install: bool) -> io::Result<Value> {
     let mut cmd = Command::new(bin());
     cmd.args(["que", "--json", "-q"]);
@@ -140,7 +140,7 @@ pub fn que(question: &str, model: Option<&str>, allow_install: bool) -> io::Resu
     }
     let out = cmd.arg(question).stderr(Stdio::inherit()).output()?;
     if !out.status.success() {
-        return Err(other("jarwiz que failed"));
+        return Err(other("pacwiz que failed"));
     }
     serde_json::from_slice(&out.stdout).map_err(other)
 }

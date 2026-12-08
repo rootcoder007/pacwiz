@@ -1,18 +1,18 @@
-//! The banner: the jarwiz mark, an engraved Hermes Trismegistus raising a sealed flask, drawn
+//! The banner: the pacwiz mark, an engraved Hermes Trismegistus raising a sealed flask, drawn
 //! in braille dots. On a terminal the plate is cut in row by row from the top, like a burin on
 //! copper, then the red work rises in the flask; then the name and how to start. Plain text for
-//! pipes, NO_COLOR and JARWIZ_NO_ANIM. The plate is traced from Johann Theodor de Bry's 1615
+//! pipes, NO_COLOR and PACWIZ_NO_ANIM. The plate is traced from Johann Theodor de Bry's 1615
 //! engraving (public domain); PLATE and REDS are generated from the trace (36 x 20 cells).
 
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
 const WORD: [&str; 6] = [
-    "     ██╗ █████╗ ██████╗ ██╗    ██╗██╗███████╗",
-    "     ██║██╔══██╗██╔══██╗██║    ██║██║╚══███╔╝",
-    "     ██║███████║██████╔╝██║ █╗ ██║██║  ███╔╝ ",
-    "██   ██║██╔══██║██╔══██╗██║███╗██║██║ ███╔╝  ",
-    "╚█████╔╝██║  ██║██║  ██║╚███╔███╔╝██║███████╗",
-    " ╚════╝ ╚═╝  ╚═╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚═╝╚══════╝",
+    "██████╗  █████╗  ██████╗██╗    ██╗██╗███████╗",
+    "██╔══██╗██╔══██╗██╔════╝██║    ██║██║╚══███╔╝",
+    "██████╔╝███████║██║     ██║ █╗ ██║██║  ███╔╝ ",
+    "██╔═══╝ ██╔══██║██║     ██║███╗██║██║ ███╔╝  ",
+    "██║     ██║  ██║╚██████╗╚███╔███╔╝██║███████╗",
+    "╚═╝     ╚═╝  ╚═╝ ╚═════╝ ╚══╝╚══╝ ╚═╝╚══════╝",
 ];
 
 const RED: &str = "\x1b[38;2;224;83;58m"; // #e0533a, the work in the flask
@@ -133,17 +133,17 @@ pub fn text(color: bool) -> String {
         " ".repeat(w.saturating_sub(width(tag)) / 2)
     ));
     s.push_str(&format!(
-        "  {i}jarwiz {}{o}  {d}installed · no telemetry{o}\n\n",
+        "  {i}pacwiz {}{o}  {d}installed · no telemetry{o}\n\n",
         env!("CARGO_PKG_VERSION")
     ));
     for (what, cmd) in [
-        ("what it can use", "jarwiz doctor"),
+        ("what it can use", "pacwiz doctor"),
         (
             "ask a question",
-            "jarwiz que \"Do lm() and glm() agree on mpg ~ wt in mtcars?\"",
+            "pacwiz que \"Do lm() and glm() agree on mpg ~ wt in mtcars?\"",
         ),
-        ("settings", "jarwiz config"),
-        ("every command", "jarwiz help"),
+        ("settings", "pacwiz config"),
+        ("every command", "pacwiz help"),
     ] {
         s.push_str(&format!("  {d}{what:<17}{o}{a}${o} {cmd}\n"));
     }
@@ -154,7 +154,7 @@ pub fn text(color: bool) -> String {
 pub fn show() {
     let mut so = std::io::stdout();
     let color = so.is_terminal() && std::env::var_os("NO_COLOR").is_none();
-    let anim = color && std::env::var_os("JARWIZ_NO_ANIM").is_none();
+    let anim = color && std::env::var_os("PACWIZ_NO_ANIM").is_none();
     if anim {
         let _ = write!(so, "\x1b[?25l"); // hide the cursor
         for t in 0..=LAST {

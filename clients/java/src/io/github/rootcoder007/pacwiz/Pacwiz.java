@@ -1,4 +1,4 @@
-package io.github.rootcoder007.jarwiz;
+package io.github.rootcoder007.pacwiz;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -12,10 +12,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Java client for the jarwiz program: starts {@code jarwiz serve} and talks MCP (JSON-RPC
+ * Java client for the pacwiz program: starts {@code pacwiz serve} and talks MCP (JSON-RPC
  * over stdin/stdout). Java 11+, no dependencies.
  */
-public final class Jarwiz implements AutoCloseable {
+public final class Pacwiz implements AutoCloseable {
 
     /** Text a tool returned and whether it reported an error. */
     public static final class Result {
@@ -38,14 +38,14 @@ public final class Jarwiz implements AutoCloseable {
     private final BufferedReader out;
     private int id;
 
-    /** The jarwiz program to run: $JARWIZ_CORE, else "jarwiz" on PATH. */
+    /** The pacwiz program to run: $PACWIZ_CORE, else "pacwiz" on PATH. */
     public static String bin() {
-        String b = System.getenv("JARWIZ_CORE");
-        return b == null || b.isEmpty() ? "jarwiz" : b;
+        String b = System.getenv("PACWIZ_CORE");
+        return b == null || b.isEmpty() ? "pacwiz" : b;
     }
 
-    /** Starts {@code jarwiz serve} and completes the MCP handshake. */
-    public Jarwiz(boolean allowInstall) throws IOException {
+    /** Starts {@code pacwiz serve} and completes the MCP handshake. */
+    public Pacwiz(boolean allowInstall) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(bin(), "serve"));
         if (allowInstall) cmd.add("--allow-install");
         proc = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
@@ -63,7 +63,7 @@ public final class Jarwiz implements AutoCloseable {
         in.write(Json.write(req) + "\n");
         in.flush();
         String line = out.readLine();
-        if (line == null) throw new IOException("jarwiz closed");
+        if (line == null) throw new IOException("pacwiz closed");
         Map<?, ?> r = (Map<?, ?>) Json.parse(line);
         if (r.get("error") != null) throw new IOException(String.valueOf(((Map<?, ?>) r.get("error")).get("message")));
         return r.get("result");
@@ -105,7 +105,7 @@ public final class Jarwiz implements AutoCloseable {
         }
     }
 
-    /** Asks a model a question (model null lets jarwiz choose); returns the parsed JSON answer. */
+    /** Asks a model a question (model null lets pacwiz choose); returns the parsed JSON answer. */
     public static Map<?, ?> que(String question, String model, boolean allowInstall) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(bin(), "que", "--json", "-q"));
         if (model != null) cmd.addAll(List.of("-m", model));
@@ -114,7 +114,7 @@ public final class Jarwiz implements AutoCloseable {
         Process p = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         String s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         try {
-            if (p.waitFor() != 0) throw new IOException("jarwiz que failed");
+            if (p.waitFor() != 0) throw new IOException("pacwiz que failed");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException(e);

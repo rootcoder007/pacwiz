@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "jarwiz"
+name = "pacwiz"
 version = "0.1.0"
-description = "Python client for the jarwiz program: let any AI model try packages in a throwaway library, with a replayable record"
+description = "Python client for the pacwiz program: let any AI model try packages in a throwaway library, with a replayable record"
 readme = "README.md"
 license = "LicenseRef-Proprietary"
 license-files = ["LICENSE"]
@@ -20,8 +20,8 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/rootcoder007/jarwiz"
-Issues = "https://github.com/rootcoder007/jarwiz/issues"
+Homepage = "https://github.com/rootcoder007/pacwiz"
+Issues = "https://github.com/rootcoder007/pacwiz/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/jarwiz"]
+packages = ["src/pacwiz"]
