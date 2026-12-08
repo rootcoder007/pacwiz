@@ -65,7 +65,7 @@ step() {
           info=$(printf '%3d%%  %s/%s  %s%-18s%s' "${pct}" "${done}" "${total}" "${D}" "${cur}" "${O}")
           ;;
         bytes)
-          done=$(wc -c < "${file}" 2>/dev/null | tr -d ' ' || echo 0); [ -n "${done}" ] || done=0
+          done=0; [ -f "${file}" ] && done=$(wc -c < "${file}" | tr -d ' ')
           pct=$((done * 100 / (total > 0 ? total : 1)))
           info=$(printf '%3d%%  %s / %s' "${pct}" "$(mb "${done}")" "$(mb "${total}")")
           ;;
