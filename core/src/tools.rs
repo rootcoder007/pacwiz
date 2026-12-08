@@ -20,10 +20,10 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
                "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
-           "description": "Read a skill: written know-how for a kind of task (from jarviz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
+           "description": "Read a skill: written know-how for a kind of task (from jarwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
            "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
     v.push(json!({"name": "updates",
-           "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarviz up --apply`.",
+           "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarwiz up --apply`.",
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_install {
         v.push(json!({"name": "install",
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn bad_calls_are_errors_not_panics() {
-        let home = std::env::temp_dir().join(format!("jarviz-test-tools-{}", crate::lab::now_id()));
+        let home = std::env::temp_dir().join(format!("jarwiz-test-tools-{}", crate::lab::now_id()));
         let mut lab = Lab::new(&home, false).unwrap();
         assert!(call(&mut lab, "nope", &json!({})).1);
         assert!(call(&mut lab, "run", &Value::Null).1);

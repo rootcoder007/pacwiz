@@ -1,6 +1,6 @@
 //! System packages: find the OS package manager, map missing C headers to its package names,
 //! ask the user in the terminal, and run the install with sudo attached to that terminal.
-//! jarviz never reads or stores a password: sudo asks for it directly, hidden.
+//! jarwiz never reads or stores a password: sudo asks for it directly, hidden.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::Command;
@@ -164,9 +164,9 @@ pub fn hints(log: &str) -> String {
     out.join("\n")
 }
 
-/// Can we talk to a person? (stderr is a terminal, and JARVIZ_NO_PROMPT is unset)
+/// Can we talk to a person? (stderr is a terminal, and JARWIZ_NO_PROMPT is unset)
 pub fn interactive() -> bool {
-    std::io::stderr().is_terminal() && std::env::var_os("JARVIZ_NO_PROMPT").is_none()
+    std::io::stderr().is_terminal() && std::env::var_os("JARWIZ_NO_PROMPT").is_none()
 }
 
 /// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe.
@@ -240,12 +240,12 @@ pub fn offer(log: &str) -> bool {
     }
     let cmd = install_cmd(&pm, &pkgs);
     let how = if cmd[0] == "sudo" {
-        " (sudo will ask for your password; jarviz never sees it)"
+        " (sudo will ask for your password; jarwiz never sees it)"
     } else {
         ""
     };
     if !ask(&format!(
-        "\n  jarviz: the build needs system package(s) {} from {}{how}. Install now?",
+        "\n  jarwiz: the build needs system package(s) {} from {}{how}. Install now?",
         pkgs.join(" "),
         pm.name
     )) {

@@ -231,7 +231,7 @@ fn py_exe(lab: &Lab) -> PathBuf {
 }
 
 fn python() -> String {
-    std::env::var("JARVIZ_PYTHON").unwrap_or_else(|_| {
+    std::env::var("JARWIZ_PYTHON").unwrap_or_else(|_| {
         if cfg!(windows) {
             "python".into()
         } else {
@@ -271,7 +271,7 @@ fn ensure_node(lab: &Lab) -> Result<(), String> {
     if !pj.exists() {
         fs::write(
             &pj,
-            r#"{"name":"jarviz-lab","private":true,"type":"module"}"#,
+            r#"{"name":"jarwiz-lab","private":true,"type":"module"}"#,
         )
         .map_err(|e| e.to_string())?;
     }
@@ -895,7 +895,7 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
         }
         "crates" => {
             let r: Value = ureq::get("https://crates.io/api/v1/crates")
-                .set("User-Agent", "jarviz")
+                .set("User-Agent", "jarwiz")
                 .query("q", q)
                 .query("per_page", "12")
                 .timeout(Duration::from_secs(20))
@@ -1078,7 +1078,7 @@ mod tests {
     }
 
     fn home(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("jarviz-test-poly-{tag}-{}", crate::lab::now_id()))
+        std::env::temp_dir().join(format!("jarwiz-test-poly-{tag}-{}", crate::lab::now_id()))
     }
 
     #[test]

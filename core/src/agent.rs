@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-pub const SYSTEM: &str = "You are jarviz, a careful research assistant that answers questions by running real code.\n\
+pub const SYSTEM: &str = "You are jarwiz, a careful research assistant that answers questions by running real code.\n\
 Tools: find searches for packages (R, npm, PyPI, crates.io, RubyGems, Maven); help reads an installed package's documentation; run executes R, Python, Node, Rust, Go, Ruby or Java code in a new process \
-(nothing persists between run calls, so load packages and data in every call); install, when offered, adds packages from any of those ecosystems to the lab; updates lists outdated software on this machine (the user applies updates with `jarviz up --apply`).\n\
+(nothing persists between run calls, so load packages and data in every call); install, when offered, adds packages from any of those ecosystems to the lab; updates lists outdated software on this machine (the user applies updates with `jarwiz up --apply`).\n\
 Method: read the help page before using an unfamiliar function. Compute numbers, never guess them. When comparing packages, \
 run each one on the same data and report the results side by side with package versions. Print only what you need.\n\
 Finish with the answer in plain words, then the final R code that reproduces it.";
@@ -127,12 +127,12 @@ fn que_claude(prov: &Prov, lab: &mut Lab, q: &str) -> Result<Res, String> {
     if lab.allow_install {
         args.push(json!("--allow-install"));
     }
-    let cfg = json!({"mcpServers": {"jarviz": {"command": exe.to_string_lossy(), "args": args}}});
+    let cfg = json!({"mcpServers": {"jarwiz": {"command": exe.to_string_lossy(), "args": args}}});
     let cfg_f = lab.dir.join("mcp.json");
     std::fs::write(&cfg_f, cfg.to_string()).map_err(|e| e.to_string())?;
     let allowed: Vec<String> = tools::defs(lab.allow_install)
         .iter()
-        .map(|d| format!("mcp__jarviz__{}", d["name"].as_str().unwrap_or("")))
+        .map(|d| format!("mcp__jarwiz__{}", d["name"].as_str().unwrap_or("")))
         .collect();
     let mut cmd = Command::new("claude");
     cmd.arg("-p")
@@ -189,11 +189,11 @@ mod tests {
 
     #[test]
     fn mock_loop_runs_tools_and_records() {
-        let home = std::env::temp_dir().join(format!("jarviz-test-agent-{}", crate::lab::now_id()));
+        let home = std::env::temp_dir().join(format!("jarwiz-test-agent-{}", crate::lab::now_id()));
         std::fs::create_dir_all(&home).unwrap();
         let script = home.join("mock.json");
         std::fs::write(&script, r#"[{"calls":[{"name":"run","args":{"code":"cat(6*7)"}}]},{"text":"The answer is 42."}]"#).unwrap();
-        std::env::set_var("JARVIZ_MOCK", &script);
+        std::env::set_var("JARWIZ_MOCK", &script);
         let p = Prov::parse(Some("mock")).unwrap();
         let mut lab = Lab::new(&home, false).unwrap();
         let r = que(&p, &mut lab, "6 times 7?", 5, true).unwrap();

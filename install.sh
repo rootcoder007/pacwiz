@@ -1,18 +1,72 @@
 #!/bin/sh
-# Install jarviz into ~/.local/bin (no sudo):
-#   curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarviz/main/install.sh | sh
-# Downloads the release for this system and checks its SHA-256. With no release for it, builds
-# from source when Rust is installed. Settings: JARVIZ_VERSION (default latest), JARVIZ_BIN_DIR.
+# Install jarwiz into ~/.local/bin (no sudo):
+#   curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.sh | sh
+# Downloads the release for this system and checks its SHA-256 (about a second). With no release
+# for it, builds from source when Rust and git are installed (under a minute), with a progress bar.
+# Settings: JARWIZ_VERSION (default latest), JARWIZ_BIN_DIR (default ~/.local/bin).
 set -eu
 
-REPO=rootcoder007/jarviz
-BIN_DIR=${JARVIZ_BIN_DIR:-$HOME/.local/bin}
-VERSION=${JARVIZ_VERSION:-latest}
+REPO=rootcoder007/jarwiz
+BIN_DIR=${JARWIZ_BIN_DIR:-$HOME/.local/bin}
+VERSION=${JARWIZ_VERSION:-latest}
 
+# ---- looks: colour and animation only on a terminal, never with NO_COLOR
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  TTY=1; A=$(printf '\033[38;5;203m'); I=$(printf '\033[38;5;230m'); D=$(printf '\033[2m'); O=$(printf '\033[0m')
+else
+  TTY=0; A=; I=; D=; O=
+fi
 say() { printf '%s\n' "$*"; }
-die() { printf 'jarviz install: %s\n' "$*" >&2; exit 1; }
+die() { printf '%s\n' "${A}jarwiz install:${O} $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+now() { date +%s; }
+spin_char() {
+  case $(($1 % 10)) in
+    0) c='⠋' ;; 1) c='⠙' ;; 2) c='⠹' ;; 3) c='⠸' ;; 4) c='⠼' ;; 5) c='⠴' ;; 6) c='⠦' ;; 7) c='⠧' ;; 8) c='⠇' ;; *) c='⠏' ;;
+  esac
+  printf '%s' "$c"
+}
+bar() { # done total width
+  tot=$2; [ "$tot" -gt 0 ] || tot=1
+  n=$(($1 * $3 / tot)); [ "$n" -gt "$3" ] && n=$3
+  i=0; s=''
+  while [ $i -lt "$n" ]; do s="$s█"; i=$((i + 1)); done
+  while [ $i -lt "$3" ]; do s="$s░"; i=$((i + 1)); done
+  printf '%s' "$s"
+}
+# step "Title" LOGFILE TOTAL -- command...: runs the command and animates while it runs.
+# With TOTAL > 0 the bar counts "Compiling" lines in the log (cargo prints one per crate).
+step() {
+  title=$1; log=$2; total=$3; shift 4
+  t0=$(now)
+  "$@" > "$log" 2>&1 &
+  pid=$!
+  if [ $TTY = 1 ]; then
+    k=0
+    printf '\033[?25l'
+    while kill -0 "$pid" 2>/dev/null; do
+      el=$(($(now) - t0))
+      if [ "$total" -gt 0 ]; then
+        done=$(grep -c '^ *Compiling ' "$log" 2>/dev/null || true)
+        printf '\r\033[2K  %s%s%s %s  %s%s%s %s/%s crates  %s%ss%s' "$A" "$(spin_char $k)" "$O" "$title" "$A" "$(bar "$done" "$total" 24)" "$O" "$done" "$total" "$D" "$el" "$O"
+      else
+        printf '\r\033[2K  %s%s%s %s  %s%ss%s' "$A" "$(spin_char $k)" "$O" "$title" "$D" "$el" "$O"
+      fi
+      k=$((k + 1))
+      sleep 0.1
+    done
+    printf '\r\033[2K\033[?25h'
+  fi
+  if wait "$pid"; then
+    say "  ${A}✓${O} $title ${D}($(($(now) - t0))s)${O}"
+  else
+    say "  ${A}✗${O} $title"
+    tail -n 15 "$log" >&2
+    exit 1
+  fi
+}
 
+# ---- what to fetch
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=macos ;;
@@ -23,7 +77,7 @@ case "$(uname -m)" in
   aarch64 | arm64) arch=aarch64 ;;
   *) die "no build for $(uname -m) yet" ;;
 esac
-asset="jarviz-$os-$arch"
+asset="jarwiz-$os-$arch"
 if [ "$VERSION" = latest ]; then
   url="https://github.com/$REPO/releases/latest/download/$asset"
 else
@@ -32,26 +86,33 @@ fi
 
 have curl || die "curl is needed"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'printf "\033[?25h" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM
 mkdir -p "$BIN_DIR"
-
 sha() { if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-say "Downloading $asset ..."
-if curl -fsSL -o "$tmp/jarviz" "$url" 2>/dev/null && curl -fsSL -o "$tmp/sum" "$url.sha256" 2>/dev/null; then
-  want=$(cut -d' ' -f1 < "$tmp/sum")
-  got=$(sha "$tmp/jarviz")
-  [ "$want" = "$got" ] || die "checksum mismatch: refusing to install"
-  install -m 0755 "$tmp/jarviz" "$BIN_DIR/jarviz"
+say ""
+say "  ${I}jarwiz${O} ${D}installer · $os $arch${O}"
+say ""
+start=$(now)
+
+if curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
+  # a release exists: about a second, with curl's own progress bar
+  say "  ${A}↓${O} Downloading $asset"
+  if [ $TTY = 1 ]; then curl -fL --progress-bar -o "$tmp/jarwiz" "$url"; else curl -fsSL -o "$tmp/jarwiz" "$url"; fi
+  curl -fsSL -o "$tmp/sum" "$url.sha256" || die "no checksum file for $asset"
+  [ "$(cut -d' ' -f1 < "$tmp/sum")" = "$(sha "$tmp/jarwiz")" ] || die "checksum mismatch: refusing to install"
+  say "  ${A}✓${O} Checksum verified"
+  install -m 0755 "$tmp/jarwiz" "$BIN_DIR/jarwiz"
 elif have cargo && have git; then
-  say "No release for $asset yet: building from source (a minute or two) ..."
-  git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
-  cargo build -q --release --manifest-path "$tmp/src/core/Cargo.toml"
-  install -m 0755 "$tmp/src/core/target/release/jarviz" "$BIN_DIR/jarviz"
+  say "  ${D}No release for $asset yet, so jarwiz is built from source (under a minute).${O}"
+  step "Fetching the source" "$tmp/clone.log" 0 -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
+  total=$(grep -c '^\[\[package\]\]' "$tmp/src/core/Cargo.lock" 2>/dev/null || echo 0)
+  step "Building jarwiz" "$tmp/build.log" "$total" -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
+  install -m 0755 "$tmp/src/core/target/quick/jarwiz" "$BIN_DIR/jarwiz"
 else
   die "no release for $asset yet, and building from source needs Rust (https://rustup.rs) and git"
 fi
-say "Installed $BIN_DIR/jarviz"
+say "  ${A}✓${O} Installed $BIN_DIR/jarwiz ${D}($(($(now) - start))s in all)${O}"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) on_path=1 ;;
@@ -61,14 +122,14 @@ if [ $on_path = 0 ]; then
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     [ -f "$rc" ] || continue
     # shellcheck disable=SC2016 # $PATH is meant literally: the shell expands it when the file runs
-    grep -qs "$BIN_DIR" "$rc" || printf '\nexport PATH="%s:$PATH"  # jarviz\n' "$BIN_DIR" >> "$rc"
-    say "Added $BIN_DIR to PATH in $rc"
+    grep -qs "$BIN_DIR" "$rc" || printf '\nexport PATH="%s:$PATH"  # jarwiz\n' "$BIN_DIR" >> "$rc"
+    say "  ${A}✓${O} Added $BIN_DIR to PATH in $rc"
   done
 fi
 say ""
 
 # the banner: the program draws it (animated on a terminal)
-"$BIN_DIR/jarviz" banner
+"$BIN_DIR/jarwiz" banner
 [ $on_path = 1 ] || say "
 Installed. Open a new terminal, then run:
-  jarviz"
+  jarwiz"

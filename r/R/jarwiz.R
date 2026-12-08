@@ -1,10 +1,10 @@
 core <- function() {
-  p <- getOption("jarviz.core", Sys.getenv("JARVIZ_CORE"))
+  p <- getOption("jarwiz.core", Sys.getenv("JARWIZ_CORE"))
   if (nzchar(p) && file.exists(p)) return(normalizePath(p))
-  p <- Sys.which("jarviz")
+  p <- Sys.which("jarwiz")
   if (nzchar(p)) return(unname(p))
-  p <- file.path(tools::R_user_dir("jarviz", "data"), "bin",
-                 if (.Platform$OS.type == "windows") "jarviz.exe" else "jarviz")
+  p <- file.path(tools::R_user_dir("jarwiz", "data"), "bin",
+                 if (.Platform$OS.type == "windows") "jarwiz.exe" else "jarwiz")
   if (file.exists(p)) return(p)
   ""
 }
@@ -12,27 +12,27 @@ core <- function() {
 core_path <- function() {
   p <- core()
   if (!nzchar(p)) {
-    stop("the jarviz program was not found. Run jarviz::install_core(), put it on PATH, ",
-         "or set options(jarviz.core = \"/path/to/jarviz\").", call. = FALSE)
+    stop("the jarwiz program was not found. Run jarwiz::install_core(), put it on PATH, ",
+         "or set options(jarwiz.core = \"/path/to/jarwiz\").", call. = FALSE)
   }
   p
 }
 
 home <- function() {
-  h <- Sys.getenv("JARVIZ_HOME")
-  if (nzchar(h)) h else tools::R_user_dir("jarviz", "data")
+  h <- Sys.getenv("JARWIZ_HOME")
+  if (nzchar(h)) h else tools::R_user_dir("jarwiz", "data")
 }
 
 call_core <- function(args, input = NULL) {
   out <- tempfile()
   err <- tempfile()
   on.exit(unlink(c(out, err)))
-  keep <- Sys.getenv(c("JARVIZ_HOME", "JARVIZ_RSCRIPT"), unset = NA)
+  keep <- Sys.getenv(c("JARWIZ_HOME", "JARWIZ_RSCRIPT"), unset = NA)
   on.exit(for (k in names(keep)) {
     if (is.na(keep[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, as.list(keep[k]))
   }, add = TRUE)
-  Sys.setenv(JARVIZ_HOME = home(),
-             JARVIZ_RSCRIPT = file.path(R.home("bin"), "Rscript"))
+  Sys.setenv(JARWIZ_HOME = home(),
+             JARWIZ_RSCRIPT = file.path(R.home("bin"), "Rscript"))
   inf <- NULL
   if (!is.null(input)) {
     inf <- tempfile()
@@ -54,10 +54,10 @@ que <- function(question, model = NULL, install = FALSE, steps = 25L) {
   r <- call_core(c(args, question))
   if (r$status != 0L) stop(r$stderr, call. = FALSE)
   res <- jsonlite::fromJSON(r$stdout)
-  structure(res, class = "jarviz_que")
+  structure(res, class = "jarwiz_que")
 }
 
-print.jarviz_que <- function(x, ...) {
+print.jarwiz_que <- function(x, ...) {
   cat(x$answer, "\n\n", sep = "")
   cat(sprintf("[%s | %d steps | %s tokens in, %s out | %.1f s | lab %s]\n",
               x$model, x$steps, x$tokens_in, x$tokens_out, x$secs, x$lab))
@@ -68,10 +68,10 @@ run <- function(code) {
   stopifnot(is.character(code))
   r <- call_core(c("run", "-q", "-"), input = code)
   structure(list(ok = r$status == 0L, output = r$stdout, messages = r$stderr),
-            class = "jarviz_run")
+            class = "jarwiz_run")
 }
 
-print.jarviz_run <- function(x, ...) {
+print.jarwiz_run <- function(x, ...) {
   if (nzchar(x$output)) cat(x$output, "\n", sep = "")
   if (nzchar(x$messages)) message(x$messages)
   invisible(x)
@@ -100,21 +100,21 @@ asset <- function() {
   m <- tolower(Sys.info()[["machine"]])
   arch <- if (m %in% c("arm64", "aarch64")) "aarch64" else if (m %in% c("x86_64", "amd64", "x86-64")) "x86_64" else m
   os <- switch(s, Linux = "linux", Darwin = "macos", Windows = "windows", tolower(s))
-  paste0("jarviz-", os, "-", arch, if (os == "windows") ".exe" else "")
+  paste0("jarwiz-", os, "-", arch, if (os == "windows") ".exe" else "")
 }
 
 install_core <- function(version = "latest", ask = interactive()) {
   a <- asset()
-  base <- "https://github.com/rootcoder007/jarviz/releases"
+  base <- "https://github.com/rootcoder007/jarwiz/releases"
   url <- if (identical(version, "latest")) paste0(base, "/latest/download/", a) else
     paste0(base, "/download/v", sub("^v", "", version), "/", a)
-  dir <- file.path(tools::R_user_dir("jarviz", "data"), "bin")
-  dest <- file.path(dir, if (grepl("windows", a)) "jarviz.exe" else "jarviz")
-  if (ask && !isTRUE(utils::askYesNo(sprintf("Download the jarviz program from\n  %s\nto\n  %s ?", url, dest)))) {
+  dir <- file.path(tools::R_user_dir("jarwiz", "data"), "bin")
+  dest <- file.path(dir, if (grepl("windows", a)) "jarwiz.exe" else "jarwiz")
+  if (ask && !isTRUE(utils::askYesNo(sprintf("Download the jarwiz program from\n  %s\nto\n  %s ?", url, dest)))) {
     return(invisible(FALSE))
   }
-  if (!ask && !interactive() && !isTRUE(getOption("jarviz.allow_download"))) {
-    stop("not downloading without asking: call install_core(ask = TRUE), or set options(jarviz.allow_download = TRUE)", call. = FALSE)
+  if (!ask && !interactive() && !isTRUE(getOption("jarwiz.allow_download"))) {
+    stop("not downloading without asking: call install_core(ask = TRUE), or set options(jarwiz.allow_download = TRUE)", call. = FALSE)
   }
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile()
@@ -128,6 +128,6 @@ install_core <- function(version = "latest", ask = interactive()) {
   }
   file.copy(tmp, dest, overwrite = TRUE)
   Sys.chmod(dest, "755")
-  message("jarviz program installed: ", dest)
+  message("jarwiz program installed: ", dest)
   invisible(dest)
 }

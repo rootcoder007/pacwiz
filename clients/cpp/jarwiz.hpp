@@ -1,8 +1,8 @@
-// jarviz.hpp: C++ client for the jarviz program. One header, C++17 or later (also C++20, C++23),
-// standard library plus the OS process API. Starts `jarviz serve` and talks MCP (JSON-RPC lines).
+// jarwiz.hpp: C++ client for the jarwiz program. One header, C++17 or later (also C++20, C++23),
+// standard library plus the OS process API. Starts `jarwiz serve` and talks MCP (JSON-RPC lines).
 // Licence: all rights reserved (see LICENSE).
-#ifndef JARVIZ_HPP
-#define JARVIZ_HPP
+#ifndef JARWIZ_HPP
+#define JARWIZ_HPP
 
 #include <cmath>
 #include <cstdint>
@@ -27,7 +27,7 @@
 #include <unistd.h>
 #endif
 
-namespace jarviz {
+namespace jarwiz {
 
 // ---------------------------------------------------------------- JSON
 struct Value;
@@ -243,8 +243,8 @@ inline std::string dump(const Value& x) {
 
 // ---------------------------------------------------------------- process
 inline std::string bin() {
-    const char* b = std::getenv("JARVIZ_CORE");
-    return b && *b ? b : "jarviz";
+    const char* b = std::getenv("JARWIZ_CORE");
+    return b && *b ? b : "jarwiz";
 }
 
 namespace detail {
@@ -304,7 +304,7 @@ class Proc {
     void send(const std::string& s) {
         DWORD n = 0;
         for (std::size_t off = 0; off < s.size(); off += n)
-            if (!WriteFile(in_, s.data() + off, static_cast<DWORD>(s.size() - off), &n, nullptr)) throw std::runtime_error("jarviz closed");
+            if (!WriteFile(in_, s.data() + off, static_cast<DWORD>(s.size() - off), &n, nullptr)) throw std::runtime_error("jarwiz closed");
     }
     void close_in() { if (in_) { CloseHandle(in_); in_ = nullptr; } }
     bool line(std::string& l) {
@@ -371,7 +371,7 @@ class Proc {
 #endif
         for (std::size_t off = 0; off < s.size();) {
             ssize_t n = ::send(fd_, s.data() + off, s.size() - off, fl);
-            if (n <= 0) throw std::runtime_error("jarviz closed");
+            if (n <= 0) throw std::runtime_error("jarwiz closed");
             off += static_cast<std::size_t>(n);
         }
     }
@@ -429,7 +429,7 @@ class Client {
         Object req{{"jsonrpc", "2.0"}, {"id", static_cast<double>(++id_)}, {"method", method}, {"params", std::move(params)}};
         p_.send(dump(Value(std::move(req))) + "\n");
         std::string l;
-        if (!p_.line(l)) throw std::runtime_error("jarviz closed (is `" + bin() + "` installed?)");
+        if (!p_.line(l)) throw std::runtime_error("jarwiz closed (is `" + bin() + "` installed?)");
         Value r = parse(l);
         if (!r["error"].is_null()) throw std::runtime_error(r["error"]["message"].str());
         return r["result"];
@@ -459,7 +459,7 @@ class Client {
     }
 };
 
-// Ask a model a question; model "" lets jarviz choose. Returns the JSON answer object.
+// Ask a model a question; model "" lets jarwiz choose. Returns the JSON answer object.
 inline Value que(const std::string& question, const std::string& model = "", bool allow_install = false) {
     std::vector<std::string> a{bin(), "que", "--json", "-q"};
     if (!model.empty()) { a.push_back("-m"); a.push_back(model); }
@@ -469,9 +469,9 @@ inline Value que(const std::string& question, const std::string& model = "", boo
     p.close_in();
     std::string l, all;
     while (p.line(l)) all += l;
-    if (p.wait() != 0) throw std::runtime_error("jarviz que failed");
+    if (p.wait() != 0) throw std::runtime_error("jarwiz que failed");
     return parse(all);
 }
 
-}  // namespace jarviz
+}  // namespace jarwiz
 #endif

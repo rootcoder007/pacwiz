@@ -1,3 +1,3 @@
-module github.com/rootcoder007/jarviz/clients/go
+module github.com/rootcoder007/jarwiz/clients/go
 
 go 1.21

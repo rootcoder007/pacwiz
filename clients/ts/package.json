@@ -1,16 +1,16 @@
 {
-  "name": "jarviz",
+  "name": "jarwiz",
   "version": "0.1.0",
-  "description": "TypeScript client for the jarviz program",
+  "description": "TypeScript client for the jarwiz program",
   "license": "UNLICENSED",
   "type": "module",
-  "main": "jarviz.ts",
+  "main": "jarwiz.ts",
   "engines": {
     "node": ">=22.6"
   },
   "scripts": {
-    "test": "node --test --experimental-strip-types jarviz.test.ts",
-    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node jarviz.ts jarviz.test.ts"
+    "test": "node --test --experimental-strip-types jarwiz.test.ts",
+    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node jarwiz.ts jarwiz.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

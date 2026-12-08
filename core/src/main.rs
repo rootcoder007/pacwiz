@@ -1,33 +1,33 @@
-use jarviz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
+use jarwiz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "jarviz: let any AI model try packages in a throwaway library, with a replayable record
+const USAGE: &str = "jarwiz: let any AI model try packages in a throwaway library, with a replayable record
 
 usage:
-  jarviz que [-m MODEL] [--allow-install] [--steps N] [--json] [-q] QUESTION
-  jarviz serve [--allow-install] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
-  jarviz run [FILE|-]                              run R code in a new lab
-  jarviz replay LAB                                re-run a lab, report what changed
-  jarviz labs                                      list labs
-  jarviz add PKG...                                install R packages into your own library, with dependencies:
+  jarwiz que [-m MODEL] [--allow-install] [--steps N] [--json] [-q] QUESTION
+  jarwiz serve [--allow-install] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
+  jarwiz run [FILE|-]                              run R code in a new lab
+  jarwiz replay LAB                                re-run a lab, report what changed
+  jarwiz labs                                      list labs
+  jarwiz add PKG...                                install R packages into your own library, with dependencies:
                                                    pkg (CRAN), user/pkg (r-universe), github:owner/repo[@ref]
-  jarviz skill add SOURCE | list | show NAME | rm NAME
+  jarwiz skill add SOURCE | list | show NAME | rm NAME
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
-  jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
-  jarviz model                                     show which model would be used
-  jarviz models                                    every model jarviz can use here (Ollama local + cloud, APIs)
-  jarviz config [list | get K | set K V | unset K]  settings, saved for every run (see `jarviz config`)
-  jarviz doctor                                    what jarviz can use on this machine
-  jarviz version
+  jarwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
+  jarwiz model                                     show which model would be used
+  jarwiz models                                    every model jarwiz can use here (Ollama local + cloud, APIs)
+  jarwiz config [list | get K | set K V | unset K]  settings, saved for every run (see `jarwiz config`)
+  jarwiz doctor                                    what jarwiz can use on this machine
+  jarwiz version
 
 MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
-       default: JARVIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
+       default: JARWIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
        Claude Code on PATH, a local Ollama model
-env:   JARVIZ_HOME (labs folder), JARVIZ_RSCRIPT, JARVIZ_CRAN, JARVIZ_TIMEOUT (seconds per R call)";
+env:   JARWIZ_HOME (labs folder), JARWIZ_RSCRIPT, JARWIZ_CRAN, JARWIZ_TIMEOUT (seconds per R call)";
 
 fn lab_path(arg: &str) -> PathBuf {
     let p = PathBuf::from(arg);
@@ -52,8 +52,8 @@ struct Opts {
 fn opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         model: None,
-        allow_install: std::env::var("JARVIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
-        steps: std::env::var("JARVIZ_STEPS")
+        allow_install: std::env::var("JARWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
+        steps: std::env::var("JARWIZ_STEPS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(25),
@@ -86,7 +86,7 @@ fn main() -> ExitCode {
     match go(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("jarviz: {e}");
+            eprintln!("jarwiz: {e}");
             ExitCode::from(2)
         }
     }
@@ -113,7 +113,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.interactive = !o.quiet && sys::interactive();
             if !o.quiet {
                 eprintln!(
-                    "jarviz {} | model {} | lab {}{}",
+                    "jarwiz {} | model {} | lab {}{}",
                     env!("CARGO_PKG_VERSION"),
                     p.label(),
                     lab.id(),
@@ -126,9 +126,9 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 eprintln!("  note: R code runs as you, in a separate process (no sandbox yet)");
                 match up::days_since(&h) {
                     Some(d) if d < 7 => {}
-                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `jarviz up`"),
+                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `jarwiz up`"),
                     None => {
-                        eprintln!("  tip: run `jarviz up` to see outdated packages on this machine")
+                        eprintln!("  tip: run `jarwiz up` to see outdated packages on this machine")
                     }
                 }
             }
@@ -207,7 +207,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 }
                 _ => {
                     return Err(
-                        "usage: jarviz skill add SOURCE | list | show NAME | rm NAME".into(),
+                        "usage: jarwiz skill add SOURCE | list | show NAME | rm NAME".into(),
                     )
                 }
             }
@@ -251,7 +251,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 print!("{txt}");
                 println!(
-                    "run `jarviz up --apply` to update (root-only managers are printed, not run)"
+                    "run `jarwiz up --apply` to update (root-only managers are printed, not run)"
                 );
             }
             Ok(ExitCode::SUCCESS)
@@ -298,7 +298,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
-            println!("jarviz {}", env!("CARGO_PKG_VERSION"));
+            println!("jarwiz {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
         "help" | "--help" | "-h" => {

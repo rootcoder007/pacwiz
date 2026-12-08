@@ -188,7 +188,7 @@ fn check_tools(m: Model, all: &[Model]) -> Result<Model, String> {
         .take(8)
         .collect();
     Err(format!(
-        "{} cannot call tools, which jarviz needs. Models here that can: {}",
+        "{} cannot call tools, which jarwiz needs. Models here that can: {}",
         m.name,
         alt.join(", ")
     ))
@@ -196,7 +196,7 @@ fn check_tools(m: Model, all: &[Model]) -> Result<Model, String> {
 
 /// Context to ask for: the model's own limit, capped (KV cache memory grows with it).
 pub fn num_ctx(m: &Model) -> u64 {
-    let cap = std::env::var("JARVIZ_NUM_CTX")
+    let cap = std::env::var("JARWIZ_NUM_CTX")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(32_768);

@@ -1,5 +1,5 @@
 // Conformance checks shared by every client, plus JSON edge cases. Exits 1 on failure.
-#include "jarviz.hpp"
+#include "jarwiz.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -11,7 +11,7 @@ static void check(bool ok, const std::string& what) {
 }
 
 int main() {
-    using namespace jarviz;
+    using namespace jarwiz;
     // JSON
     Value v = parse(R"({"a":[1,2.5,-3e2],"s":"\u00e9\ud83d\ude00\n\"","t":true,"n":null,"o":{}})");
     check(v["a"].arr().size() == 3 && v["a"].arr()[2].num() == -300, "json numbers");
@@ -44,7 +44,7 @@ int main() {
         r = c.run("cat('é ✓ \"q\" \\\\ \\n')");
         check(r.text == "é ✓ \"q\" \\", "unicode and escapes: " + r.text);
     }
-    if (std::getenv("JARVIZ_MOCK")) {
+    if (std::getenv("JARWIZ_MOCK")) {
         Value a = que("x", "mock");
         check(a["answer"].str() == "done" && a["steps"].num() == 2, "que mock");
     }

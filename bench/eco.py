@@ -1,11 +1,11 @@
 """Related packages in every ecosystem we can install from, measured the same way, plus every
-jarviz client. Writes bench/out/eco.json (BENCH.md is made from it by bench/bench.R).
+jarwiz client. Writes bench/out/eco.json (BENCH.md is made from it by bench/bench.R).
 
-  python3 -I bench/eco.py JARVIZ_BIN
+  python3 -I bench/eco.py JARWIZ_BIN
 
 PyPI and npm: each package in its own fresh environment; dependency count, installed size,
 median time to import it in a new process (5 runs). crates.io and Go: dependency count of the
-resolved graph (no build). jarviz clients: median time to start the client, connect, run one R
+resolved graph (no build). jarwiz clients: median time to start the client, connect, run one R
 call and stop (5 runs), and their own third-party dependency count.
 """
 import json, os, shutil, statistics, subprocess, sys, tempfile, time, pathlib
@@ -14,17 +14,17 @@ JZ = os.path.abspath(sys.argv[1])
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "bench" / "out" / "eco.json"
 W = pathlib.Path(tempfile.mkdtemp(prefix="jz-eco-"))
-env = dict(os.environ, JARVIZ_CORE=JZ, JARVIZ_HOME=str(W / "home"), JARVIZ_QUIET="1")
+env = dict(os.environ, JARWIZ_CORE=JZ, JARWIZ_HOME=str(W / "home"), JARWIZ_QUIET="1")
 
 PYPI = {  # name -> import name
-    "jarviz (Python client)": (str(ROOT / "clients" / "python"), "jarviz"),
+    "jarwiz (Python client)": (str(ROOT / "clients" / "python"), "jarwiz"),
     "mcp": ("mcp", "mcp"), "smolagents": ("smolagents", "smolagents"), "llm": ("llm", "llm"),
     "litellm": ("litellm", "litellm"), "pydantic-ai-slim": ("pydantic-ai-slim", "pydantic_ai"),
     "openai-agents": ("openai-agents", "agents"), "langchain-core": ("langchain-core", "langchain_core"),
     "ollama": ("ollama", "ollama"), "instructor": ("instructor", "instructor"),
 }
 NPM = {
-    "jarviz (TypeScript client)": None, "@modelcontextprotocol/sdk": "@modelcontextprotocol/sdk",
+    "jarwiz (TypeScript client)": None, "@modelcontextprotocol/sdk": "@modelcontextprotocol/sdk",
     "ai": "ai", "langchain": "langchain", "openai": "openai", "ollama": "ollama",
     "@mastra/core": "@mastra/core",
 }
@@ -75,9 +75,9 @@ def npm():
         d = W / ("npm-" + label.replace("/", "_").replace("@", "").replace(" ", "_"))
         d.mkdir()
         (d / "package.json").write_text('{"name":"x","version":"0.0.0","private":true}')
-        if spec is None:  # the jarviz client has no runtime dependencies: measure its own file
-            shutil.copy(ROOT / "clients" / "ts" / "jarviz.ts", d / "jarviz.ts")
-            t = med(5, lambda: run(["node", "--experimental-strip-types", "--no-warnings", "-e", "await import('./jarviz.ts')", "--input-type=module"], cwd=d))
+        if spec is None:  # the jarwiz client has no runtime dependencies: measure its own file
+            shutil.copy(ROOT / "clients" / "ts" / "jarwiz.ts", d / "jarwiz.ts")
+            t = med(5, lambda: run(["node", "--experimental-strip-types", "--no-warnings", "-e", "await import('./jarwiz.ts')", "--input-type=module"], cwd=d))
             rows.append({"package": label, "ok": True, "deps": 0, "size_mb": du(d), "import_ms": t}); continue
         r = run(["npm", "install", "--silent", "--no-audit", "--no-fund", spec], cwd=d)
         if r.returncode != 0:
@@ -92,9 +92,9 @@ def npm():
 
 def crates():
     rows = []
-    for c in ["jarviz (Rust client)"] + CRATES:
+    for c in ["jarwiz (Rust client)"] + CRATES:
         d = W / ("rs-" + c.split()[0])
-        if c.startswith("jarviz"):
+        if c.startswith("jarwiz"):
             shutil.copytree(ROOT / "clients" / "rust", d, ignore=shutil.ignore_patterns("target"))
         else:
             run(["cargo", "new", "-q", "--lib", str(d)])
@@ -109,7 +109,7 @@ def crates():
 
 
 def gomods():
-    rows = [{"package": "jarviz (Go client)", "ok": True, "deps": 0}]
+    rows = [{"package": "jarwiz (Go client)", "ok": True, "deps": 0}]
     for m in GOMODS:
         d = W / ("go-" + m.rsplit("/", 1)[-1]); d.mkdir()
         run(["go", "mod", "init", "x"], cwd=d)
@@ -125,7 +125,7 @@ def gomods():
 def maven():
     if not shutil.which("mvn"):
         return [{"package": "-", "ok": False, "error": ["mvn not installed on this machine"]}]
-    rows = [{"package": "jarviz (Java client)", "ok": True, "deps": 0}]
+    rows = [{"package": "jarwiz (Java client)", "ok": True, "deps": 0}]
     for ga in MAVEN:
         g, a = ga.split(":")
         try:
@@ -148,7 +148,7 @@ def maven():
 def gems():
     if not shutil.which("gem"):
         return [{"package": "-", "ok": False, "error": ["gem not installed on this machine"]}]
-    rows = [{"package": "jarviz (no Ruby client yet)", "ok": False, "error": ["-"]}]
+    rows = [{"package": "jarwiz (no Ruby client yet)", "ok": False, "error": ["-"]}]
     for gname in GEMS:
         d = W / ("gem-" + gname)
         r = run(["gem", "install", "--no-document", "--install-dir", str(d), gname])
@@ -167,31 +167,31 @@ def clients():
     """Start, connect, run cat(1), stop: the same job in every language."""
     c = ROOT / "clients"
     job = {
-        "Python": (["python3", "-c", "import sys; sys.path.insert(0,'src'); from jarviz import Jarviz\nwith Jarviz() as j: j.run('cat(1)')"], c / "python"),
+        "Python": (["python3", "-c", "import sys; sys.path.insert(0,'src'); from jarwiz import Jarwiz\nwith Jarwiz() as j: j.run('cat(1)')"], c / "python"),
         "TypeScript": (["node", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e",
-                        "import {Jarviz} from './jarviz.ts'; const j = await Jarviz.start(); await j.run('cat(1)'); await j.close();"], c / "ts"),
-        "R": (["Rscript", "-e", "jarviz::run('cat(1)')"], ROOT),  # R_LIBS set below
+                        "import {Jarwiz} from './jarwiz.ts'; const j = await Jarwiz.start(); await j.run('cat(1)'); await j.close();"], c / "ts"),
+        "R": (["Rscript", "-e", "jarwiz::run('cat(1)')"], ROOT),  # R_LIBS set below
     }
     build = {
         "C++": (["g++", "-std=c++17", "-O2", "-x", "c++", "-", "-o", str(W / "cppjz")], c / "cpp"),
-        "Java": (["javac", "--release", "11", "-d", str(W / "jbuild"), "src/io/github/rootcoder007/jarviz/Jarviz.java"], c / "java"),
+        "Java": (["javac", "--release", "11", "-d", str(W / "jbuild"), "src/io/github/rootcoder007/jarwiz/Jarwiz.java"], c / "java"),
     }
     out = []
     (W / "rlib").mkdir()
     run(["R", "CMD", "INSTALL", "--no-test-load", "-l", str(W / "rlib"), str(ROOT / "r")])
     env["R_LIBS"] = str(W / "rlib")
-    cpp_main = '#include "jarviz.hpp"\nint main(){ jarviz::Client c; return c.run("cat(1)").is_error; }\n'
+    cpp_main = '#include "jarwiz.hpp"\nint main(){ jarwiz::Client c; return c.run("cat(1)").is_error; }\n'
     r = run(build["C++"][0], cwd=build["C++"][1], input=cpp_main)
     if r.returncode == 0:
         job["C++"] = ([str(W / "cppjz")], W)
     if run(build["Java"][0], cwd=build["Java"][1]).returncode == 0:
-        (W / "jbuild" / "Main.java").write_text("public class Main { public static void main(String[] a) throws Exception { try (var j = new io.github.rootcoder007.jarviz.Jarviz(false)) { j.run(\"cat(1)\"); } } }")
+        (W / "jbuild" / "Main.java").write_text("public class Main { public static void main(String[] a) throws Exception { try (var j = new io.github.rootcoder007.jarwiz.Jarwiz(false)) { j.run(\"cat(1)\"); } } }")
         if run(["javac", "-cp", str(W / "jbuild"), "-d", str(W / "jbuild"), str(W / "jbuild" / "Main.java")]).returncode == 0:
             job["Java"] = (["java", "-cp", str(W / "jbuild"), "Main"], W)
     # Go: a small program using the client module from this checkout
     gd = W / "gomain"; gd.mkdir()
-    (gd / "go.mod").write_text(f"module m\n\ngo 1.21\n\nrequire github.com/rootcoder007/jarviz/clients/go v0.0.0\n\nreplace github.com/rootcoder007/jarviz/clients/go => {c / 'go'}\n")
-    (gd / "main.go").write_text('package main\n\nimport jz "github.com/rootcoder007/jarviz/clients/go"\n\nfunc main() {\n\tc, err := jz.Start(false)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tc.Run("cat(1)")\n\tc.Close()\n}\n')
+    (gd / "go.mod").write_text(f"module m\n\ngo 1.21\n\nrequire github.com/rootcoder007/jarwiz/clients/go v0.0.0\n\nreplace github.com/rootcoder007/jarwiz/clients/go => {c / 'go'}\n")
+    (gd / "main.go").write_text('package main\n\nimport jz "github.com/rootcoder007/jarwiz/clients/go"\n\nfunc main() {\n\tc, err := jz.Start(false)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tc.Run("cat(1)")\n\tc.Close()\n}\n')
     if run(["go", "build", "-o", str(W / "gojz"), "."], cwd=gd).returncode == 0:
         job["Go"] = ([str(W / "gojz")], W)
     # Rust: the client's own example

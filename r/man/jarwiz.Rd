@@ -1,12 +1,12 @@
-\name{jarviz}
-\alias{jarviz}
+\name{jarwiz}
+\alias{jarwiz}
 \alias{que}
 \alias{run}
 \alias{labs}
 \alias{replay}
 \alias{install_core}
-\alias{print.jarviz_que}
-\alias{print.jarviz_run}
+\alias{print.jarwiz_que}
+\alias{print.jarwiz_run}
 \title{Let an AI model try R packages in a throwaway library}
 \description{
 \code{que()} sends a question to a language model that can search for packages,
@@ -14,7 +14,7 @@ read their help pages, install them into a throwaway library and run R code in
 separate R processes. Every step is recorded in a lab folder.
 \code{run()} runs R code in a new lab without a model. \code{labs()} lists labs.
 \code{replay()} re-runs a lab and reports which outputs changed.
-\code{install_core()} downloads the jarviz program for this system from the
+\code{install_core()} downloads the jarwiz program for this system from the
 project's GitHub releases, after asking, and checks its SHA-256 checksum.
 }
 \usage{
@@ -37,7 +37,7 @@ into the lab's own library. Your own library is never changed.}
 \item{lab}{A lab id from \code{labs()}, or a lab folder.}
 \item{version}{Release to download, \code{"latest"} or a version such as \code{"0.1.0"}.}
 \item{ask}{Ask before downloading. Without asking, a download happens only when
-\code{options(jarviz.allow_download = TRUE)} is set.}
+\code{options(jarwiz.allow_download = TRUE)} is set.}
 }
 \value{
 \code{que()}: a list with the answer, model, lab id, steps, token counts, cost (when
@@ -47,9 +47,9 @@ known) and seconds. \code{run()}: a list with \code{ok}, \code{output} and
 the path of the installed program, or \code{FALSE} when declined.
 }
 \details{
-Labs live in \code{tools::R_user_dir("jarviz", "data")} unless the environment
-variable \code{JARVIZ_HOME} names another folder. The core program is found through
-\code{options(jarviz.core)}, the environment variable \code{JARVIZ_CORE}, the
+Labs live in \code{tools::R_user_dir("jarwiz", "data")} unless the environment
+variable \code{JARWIZ_HOME} names another folder. The core program is found through
+\code{options(jarwiz.core)}, the environment variable \code{JARWIZ_CORE}, the
 \code{PATH}, or the \code{bin} folder inside the labs folder.
 
 R code runs as you, in a separate process; it is not a security sandbox.

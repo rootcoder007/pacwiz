@@ -1,10 +1,10 @@
-"""Acceptance test 1: jarviz rebuilds crimlab's reference values with no hand edits.
+"""Acceptance test 1: jarwiz rebuilds crimlab's reference values with no hand edits.
 
-Drives `jarviz serve` over MCP (no model): install every package the generators in
+Drives `jarwiz serve` over MCP (no model): install every package the generators in
 dev/ref need into a fresh lab, run dev/ref/all.R, compare with dev/ref/cmp.R.
 Pass = cmp.R exits 0 (every value within the tolerance its test uses).
 
-usage: python3 -I bench/crimlab_ref.py JARVIZ_BIN CRIMLAB_ROOT OUT_JSON
+usage: python3 -I bench/crimlab_ref.py JARWIZ_BIN CRIMLAB_ROOT OUT_JSON
 """
 import json, re, subprocess, sys, time, pathlib
 

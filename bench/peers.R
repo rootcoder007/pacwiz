@@ -9,13 +9,13 @@ dir.create(lib, showWarnings = FALSE, recursive = TRUE)
 rs <- file.path(R.home("bin"), "Rscript")
 peers <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
             "rairai", "aisdk", "LLMRagent", "mini007", "tidyllm", "agenticr", "rtemis.llm")
-pkgs <- c("jsonlite", peers)   # jsonlite = the jarviz R client's only dependency
+pkgs <- c("jsonlite", peers)   # jsonlite = the jarwiz R client's only dependency
 repo <- Sys.getenv("BENCH_CRAN", "https://cloud.r-project.org")
 t_inst <- system.time(
   install.packages(setdiff(pkgs, rownames(installed.packages(lib))), lib = lib, repos = repo,
                    Ncpus = max(1L, parallel::detectCores() - 1L), quiet = TRUE)
 )[["elapsed"]]
-install.packages("r", lib = lib, repos = NULL, type = "source", quiet = TRUE)   # jarviz R client
+install.packages("r", lib = lib, repos = NULL, type = "source", quiet = TRUE)   # jarwiz R client
 db <- available.packages(repos = repo)
 base <- rownames(installed.packages(priority = "base"))
 size_mb <- function(p) {
@@ -36,8 +36,8 @@ load_ms <- function(p) {
 }
 bare <- median(vapply(1:5, function(i) system.time(system2(rs, c("--vanilla", "-e", "1"),
   stdout = FALSE))[["elapsed"]], 0)) * 1000
-m <- c("jarviz", peers)
-size_own <- function(p) if (!p %in% list.files(lib)) NA_real_ else if (p == "jarviz") size_mb("jsonlite") + round(sum(file.size(list.files(file.path(lib, "jarviz"), recursive = TRUE, full.names = TRUE))) / 2^20, 1) else size_mb(p)
+m <- c("jarwiz", peers)
+size_own <- function(p) if (!p %in% list.files(lib)) NA_real_ else if (p == "jarwiz") size_mb("jsonlite") + round(sum(file.size(list.files(file.path(lib, "jarwiz"), recursive = TRUE, full.names = TRUE))) / 2^20, 1) else size_mb(p)
 tab <- data.frame(package = m, installed = m %in% list.files(lib),
                   load_ms = vapply(m, load_ms, 0),
                   size_mb = vapply(m, size_own, 0), row.names = NULL)

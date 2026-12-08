@@ -1,4 +1,4 @@
-# jarviz (working name): design v2, 2026-12-08
+# jarwiz (working name): design v2, 2026-12-08
 
 Licence: all rights reserved (private) until VSR picks a release licence.
 Earlier drafts: v1 (this file, R-only) and the "peira" artifact. Both critiqued in section 9.
@@ -8,7 +8,7 @@ Checking a result across packages is slow manual work: find candidate packages, 
 without breaking your own library, learn each API, run the same analysis in each, compare,
 write down versions. VSR does this by hand today: crimlab tests read stored dev/ref values
 computed from related packages; bricklayer was checked against other implementations.
-jarviz does that loop for anyone, in any language, and keeps a replayable record:
+jarwiz does that loop for anyone, in any language, and keeps a replayable record:
   1. "Do fixest, plm and lm agree on this model?"         (cross-check)
   2. "Which package fits this fastest / most accurately?"  (choose)
   3. "Try package X on my data without touching my setup"  (explore safely)
@@ -17,7 +17,7 @@ jarviz does that loop for anyone, in any language, and keeps a replayable record
 Success = (5) works for crimlab with zero hand edits. That is the first acceptance test.
 
 ## 2. Shape: protocol first, one core, thin clients
-    jarviz core  (Rust, one static binary, no unsafe in our code)
+    jarwiz core  (Rust, one static binary, no unsafe in our code)
       - agent loop, provider clients, memory, lab (sandboxed runs), records
       - speaks MCP (JSON-RPC 2.0) on stdio and HTTP: this IS the cross-language API
     clients      each 100-300 lines, spawn the core and speak MCP; no FFI, no shared memory
@@ -42,7 +42,7 @@ npm/PyPI wheels carrying the binary.
 CRAN cannot download binaries at install, and Rust from source compiles for minutes (vendored
 crates), which breaks "fast install". So the R package is pure R and works alone:
   - pure-R lab (child Rscript + temp library) and providers (curl + jsonlite), always works
-  - if the core binary is on PATH, or the user runs jarviz::get_core() (explicit consent,
+  - if the core binary is on PATH, or the user runs jarwiz::get_core() (explicit consent,
     into tools::R_user_dir), the R client hands work to it for other languages + sandboxing
   - same memory format and record format either way
 CRAN also needs a licence from the R licence list that lets CRAN redistribute forever:
@@ -109,8 +109,8 @@ Later, the Esri pattern. Esri ships two kinds of R package:
     open client of a web API, like any other API wrapper.
   - arcgisbinding (NOT on CRAN): needs a locally installed, licensed ArcGIS Pro; Esri
     distributes it from its own repository.
-jarviz can follow both:
-  - CRAN route = web API: a hosted jarviz service (Cloudflare Workers on rootcoder007.dev)
+jarwiz can follow both:
+  - CRAN route = web API: a hosted jarwiz service (Cloudflare Workers on rootcoder007.dev)
     runs the closed parts (agent loop, memory, model routing); the CRAN package runs the lab
     locally (fresh R processes, throwaway library) and calls the service over HTTPS. Tests
     run offline against recorded replies, so CRAN checks need no key or network.
@@ -120,20 +120,20 @@ package depending on closed software), Fedora/COPR (Fedora-approved licences onl
 OBS (OSI only), Debian main, conda-forge, Homebrew core. Allowed for binaries: GitHub
 releases, own apt/dnf repos on Cloudflare R2, own Homebrew tap, Scoop, winget, Chocolatey,
 AUR -bin, Snap, Flathub, ghcr.io, npm, PyPI.
-Names checked free 2026-12-08: PyPI, npm, crates.io, RubyGems, NuGet, Hackage, Homebrew,
-conda-forge, pub.dev, Chocolatey, AUR, Debian, Fedora, COPR, Flathub, Snap, winget,
-r-universe, Go. Taken: Docker Hub user "jarviz" (use ghcr.io). Maven: com.expediagroup:jarviz
-exists; io.github.rootcoder007:jarviz free. Domains with no registration record:
-rootcoder007.dev, jarviz.dev, jarviz.io (jarviz.ai, jarviz.app taken).
+Name: jarwiz (renamed from jarviz on 2026-12-08). Checked free that day on PyPI, npm, crates.io,
+RubyGems, NuGet, Hackage, Homebrew (formula and cask), conda-forge, pub.dev, Chocolatey, AUR, Debian,
+Fedora, COPR, Snap, Repology, CRAN (and its archive), r-universe, Maven Central and Go. Taken: the
+GitHub user and the Docker Hub user "jarwiz" (the repo stays rootcoder007/jarwiz; images go to ghcr.io);
+17 small GitHub repos named jarwiz (at most 3 stars). Domains: jarwiz.dev and jarwiz.app free;
+jarwiz.com, .ai and .io taken. The site lives at jarwiz.crimlab.dev.
 
 ## 12. CLI-Anything (HKUDS, Apache-2.0 upstream)
 Its CLI-Hub registry lists agent-ready CLIs for desktop software (QGIS, Blender, Zotero,
 LibreOffice, ...). Plan: find also searches CLI-Hub; install can add a CLI-Hub CLI to the lab
 (Python venv); run gains a shell mode. That extends "any package" to "any software".
-Also list jarviz itself in CLI-Hub once there is a public release.
+Also list jarwiz itself in CLI-Hub once there is a public release.
 
 ## 13. Open
-  - name: jarviz conflicts (two Java tools named jarviz on GitHub/Maven, jarviz.com taken,
-    near-copy of the JARVIS mark)
+  - name: settled as jarwiz (see section 11)
   - release licence (later)
   - Rust core OK? (alternative Go: easier cross-compile, larger binary, GC)
