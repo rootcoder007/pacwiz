@@ -1,0 +1,456 @@
+// jarviz.hpp: C++ client for the jarviz program. One header, C++17 or later (also C++20, C++23),
+// standard library plus the OS process API. Starts `jarviz serve` and talks MCP (JSON-RPC lines).
+// Licence: Apache-2.0.
+#ifndef JARVIZ_HPP
+#define JARVIZ_HPP
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace jarviz {
+
+// ---------------------------------------------------------------- JSON
+struct Value;
+using Array = std::vector<Value>;
+using Object = std::vector<std::pair<std::string, Value>>;  // keeps order; small objects
+
+struct Value {
+    std::variant<std::nullptr_t, bool, double, std::string, Array, Object> v{nullptr};
+    Value() = default;
+    Value(std::nullptr_t) {}
+    Value(bool b) : v(b) {}
+    Value(int n) : v(static_cast<double>(n)) {}
+    Value(double d) : v(d) {}
+    Value(const char* s) : v(std::string(s)) {}
+    Value(std::string s) : v(std::move(s)) {}
+    Value(Array a) : v(std::move(a)) {}
+    Value(Object o) : v(std::move(o)) {}
+
+    bool is_null() const { return std::holds_alternative<std::nullptr_t>(v); }
+    const std::string& str() const { return std::get<std::string>(v); }
+    double num() const { return std::get<double>(v); }
+    bool boolean() const { return std::holds_alternative<bool>(v) && std::get<bool>(v); }
+    const Array& arr() const { return std::get<Array>(v); }
+    const Object& obj() const { return std::get<Object>(v); }
+    // object member, or a shared null when missing / not an object
+    const Value& operator[](const std::string& k) const {
+        static const Value none;
+        if (auto o = std::get_if<Object>(&v))
+            for (auto& [key, val] : *o)
+                if (key == k) return val;
+        return none;
+    }
+};
+
+namespace detail {
+inline void put_utf8(std::string& o, std::uint32_t c) {
+    if (c < 0x80) o += static_cast<char>(c);
+    else if (c < 0x800) { o += static_cast<char>(0xC0 | (c >> 6)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { o += static_cast<char>(0xE0 | (c >> 12)); o += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+    else { o += static_cast<char>(0xF0 | (c >> 18)); o += static_cast<char>(0x80 | ((c >> 12) & 0x3F)); o += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+}
+
+struct Parser {
+    const std::string& s;
+    std::size_t i = 0;
+    int depth = 0;
+    [[noreturn]] void fail(const char* m) const { throw std::runtime_error(std::string("JSON: ") + m + " at " + std::to_string(i)); }
+    char peek() { ws(); if (i >= s.size()) fail("unexpected end"); return s[i]; }
+    void ws() { while (i < s.size() && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) ++i; }
+    void expect(char c) { if (peek() != c) fail("unexpected character"); ++i; }
+    std::uint32_t hex4() {
+        if (i + 4 > s.size()) fail("short \\u escape");
+        std::uint32_t c = 0;
+        for (int k = 0; k < 4; ++k) {
+            char h = s[i++];
+            c <<= 4;
+            if (h >= '0' && h <= '9') c |= static_cast<std::uint32_t>(h - '0');
+            else if (h >= 'a' && h <= 'f') c |= static_cast<std::uint32_t>(h - 'a' + 10);
+            else if (h >= 'A' && h <= 'F') c |= static_cast<std::uint32_t>(h - 'A' + 10);
+            else fail("bad \\u escape");
+        }
+        return c;
+    }
+    std::string str() {
+        expect('"');
+        std::string o;
+        while (true) {
+            if (i >= s.size()) fail("unterminated string");
+            char c = s[i++];
+            if (c == '"') return o;
+            if (c != '\\') { o += c; continue; }
+            if (i >= s.size()) fail("unterminated escape");
+            char e = s[i++];
+            switch (e) {
+                case 'n': o += '\n'; break;
+                case 't': o += '\t'; break;
+                case 'r': o += '\r'; break;
+                case 'b': o += '\b'; break;
+                case 'f': o += '\f'; break;
+                case 'u': {
+                    std::uint32_t c1 = hex4();
+                    if (c1 >= 0xD800 && c1 < 0xDC00 && i + 1 < s.size() && s[i] == '\\' && s[i + 1] == 'u') {
+                        i += 2;
+                        std::uint32_t c2 = hex4();
+                        c1 = 0x10000 + ((c1 - 0xD800) << 10) + (c2 - 0xDC00);
+                    }
+                    put_utf8(o, c1);
+                    break;
+                }
+                default: o += e;
+            }
+        }
+    }
+    Value val() {
+        if (++depth > 256) fail("nested too deeply");
+        Value r;
+        char c = peek();
+        if (c == '{') {
+            ++i;
+            Object o;
+            if (peek() == '}') ++i;
+            else
+                while (true) {
+                    std::string k = str();
+                    expect(':');
+                    o.emplace_back(std::move(k), val());
+                    char d = peek();
+                    ++i;
+                    if (d == '}') break;
+                    if (d != ',') fail("expected , or }");
+                }
+            r = Value(std::move(o));
+        } else if (c == '[') {
+            ++i;
+            Array a;
+            if (peek() == ']') ++i;
+            else
+                while (true) {
+                    a.push_back(val());
+                    char d = peek();
+                    ++i;
+                    if (d == ']') break;
+                    if (d != ',') fail("expected , or ]");
+                }
+            r = Value(std::move(a));
+        } else if (c == '"') r = Value(str());
+        else if (s.compare(i, 4, "true") == 0) { i += 4; r = Value(true); }
+        else if (s.compare(i, 5, "false") == 0) { i += 5; r = Value(false); }
+        else if (s.compare(i, 4, "null") == 0) { i += 4; }
+        else {
+            std::size_t st = i;
+            while (i < s.size() && std::strchr("+-0123456789.eE", s[i]) && s[i] != '\0') ++i;
+            if (st == i) fail("bad value");
+            r = Value(std::strtod(s.substr(st, i - st).c_str(), nullptr));
+        }
+        --depth;
+        return r;
+    }
+};
+
+inline void quote(std::string& o, const std::string& s) {
+    o += '"';
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += static_cast<char>(c);
+    }
+    o += '"';
+}
+}  // namespace detail
+
+inline Value parse(const std::string& s) {
+    detail::Parser p{s};
+    Value v = p.val();
+    p.ws();
+    if (p.i != s.size()) p.fail("trailing characters");
+    return v;
+}
+
+inline void write(std::string& o, const Value& x) {
+    if (x.is_null()) o += "null";
+    else if (auto b = std::get_if<bool>(&x.v)) o += *b ? "true" : "false";
+    else if (auto d = std::get_if<double>(&x.v)) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%.17g", *d);
+        o += buf;
+    } else if (auto s = std::get_if<std::string>(&x.v)) detail::quote(o, *s);
+    else if (auto a = std::get_if<Array>(&x.v)) {
+        o += '[';
+        for (std::size_t k = 0; k < a->size(); ++k) { if (k) o += ','; write(o, (*a)[k]); }
+        o += ']';
+    } else {
+        const Object& ob = std::get<Object>(x.v);
+        o += '{';
+        for (std::size_t k = 0; k < ob.size(); ++k) {
+            if (k) o += ',';
+            detail::quote(o, ob[k].first);
+            o += ':';
+            write(o, ob[k].second);
+        }
+        o += '}';
+    }
+}
+
+inline std::string dump(const Value& x) {
+    std::string o;
+    write(o, x);
+    return o;
+}
+
+// ---------------------------------------------------------------- process
+inline std::string bin() {
+    const char* b = std::getenv("JARVIZ_CORE");
+    return b && *b ? b : "jarviz";
+}
+
+namespace detail {
+#ifdef _WIN32
+inline std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+// Quote one argument for CreateProcess (the rules CommandLineToArgvW reverses).
+inline std::wstring warg(const std::string& a) {
+    std::wstring w = widen(a), o = L"\"";
+    std::size_t bs = 0;
+    for (wchar_t c : w) {
+        if (c == L'\\') { ++bs; continue; }
+        if (c == L'"') o.append(bs * 2 + 1, L'\\');
+        else o.append(bs, L'\\');
+        bs = 0;
+        o += c;
+    }
+    o.append(bs * 2, L'\\');
+    return o + L"\"";
+}
+
+class Proc {
+    HANDLE in_ = nullptr, out_ = nullptr;
+    PROCESS_INFORMATION pi_{};
+    std::string buf_;
+
+   public:
+    explicit Proc(const std::vector<std::string>& argv) {
+        SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+        HANDLE cin_r, cin_w, cout_r, cout_w;
+        if (!CreatePipe(&cin_r, &cin_w, &sa, 0) || !CreatePipe(&cout_r, &cout_w, &sa, 0))
+            throw std::runtime_error("CreatePipe failed");
+        SetHandleInformation(cin_w, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(cout_r, HANDLE_FLAG_INHERIT, 0);
+        std::wstring cmd;
+        for (auto& a : argv) { if (!cmd.empty()) cmd += L' '; cmd += warg(a); }
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = cin_r;
+        si.hStdOutput = cout_w;
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi_);
+        CloseHandle(cin_r);
+        CloseHandle(cout_w);
+        if (!ok) { CloseHandle(cin_w); CloseHandle(cout_r); throw std::runtime_error("cannot start " + argv[0]); }
+        in_ = cin_w;
+        out_ = cout_r;
+    }
+    Proc(const Proc&) = delete;
+    Proc& operator=(const Proc&) = delete;
+    void send(const std::string& s) {
+        DWORD n = 0;
+        for (std::size_t off = 0; off < s.size(); off += n)
+            if (!WriteFile(in_, s.data() + off, static_cast<DWORD>(s.size() - off), &n, nullptr)) throw std::runtime_error("jarviz closed");
+    }
+    void close_in() { if (in_) { CloseHandle(in_); in_ = nullptr; } }
+    bool line(std::string& l) {
+        char tmp[65536];
+        while (true) {
+            auto p = buf_.find('\n');
+            if (p != std::string::npos) { l = buf_.substr(0, p); buf_.erase(0, p + 1); return true; }
+            DWORD n = 0;
+            if (!ReadFile(out_, tmp, sizeof tmp, &n, nullptr) || n == 0) { l = buf_; buf_.clear(); return !l.empty(); }
+            buf_.append(tmp, n);
+        }
+    }
+    int wait() {
+        close_in();
+        WaitForSingleObject(pi_.hProcess, INFINITE);
+        DWORD code = 1;
+        GetExitCodeProcess(pi_.hProcess, &code);
+        return static_cast<int>(code);
+    }
+    ~Proc() {
+        close_in();
+        if (out_) CloseHandle(out_);
+        if (pi_.hProcess) { WaitForSingleObject(pi_.hProcess, INFINITE); CloseHandle(pi_.hProcess); CloseHandle(pi_.hThread); }
+    }
+};
+#else
+class Proc {
+    int fd_ = -1;  // our end of a socketpair: writes reach the child's stdin, reads its stdout
+    pid_t pid_ = -1;
+    int status_ = -1;
+    std::string buf_;
+
+   public:
+    explicit Proc(const std::vector<std::string>& argv) {
+        int sv[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) throw std::runtime_error("socketpair failed");
+#ifdef SO_NOSIGPIPE
+        int one = 1;
+        setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+        std::vector<char*> args;
+        for (auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
+        args.push_back(nullptr);
+        pid_ = fork();
+        if (pid_ < 0) { ::close(sv[0]); ::close(sv[1]); throw std::runtime_error("fork failed"); }
+        if (pid_ == 0) {
+            dup2(sv[1], 0);
+            dup2(sv[1], 1);
+            ::close(sv[0]);
+            ::close(sv[1]);
+            execvp(args[0], args.data());
+            _exit(127);
+        }
+        ::close(sv[1]);
+        fd_ = sv[0];
+    }
+    Proc(const Proc&) = delete;
+    Proc& operator=(const Proc&) = delete;
+    void send(const std::string& s) {
+#ifdef MSG_NOSIGNAL
+        const int fl = MSG_NOSIGNAL;
+#else
+        const int fl = 0;
+#endif
+        for (std::size_t off = 0; off < s.size();) {
+            ssize_t n = ::send(fd_, s.data() + off, s.size() - off, fl);
+            if (n <= 0) throw std::runtime_error("jarviz closed");
+            off += static_cast<std::size_t>(n);
+        }
+    }
+    void close_in() { if (fd_ >= 0) shutdown(fd_, SHUT_WR); }
+    bool line(std::string& l) {
+        char tmp[65536];
+        while (true) {
+            auto p = buf_.find('\n');
+            if (p != std::string::npos) { l = buf_.substr(0, p); buf_.erase(0, p + 1); return true; }
+            ssize_t n = ::read(fd_, tmp, sizeof tmp);
+            if (n <= 0) { l = buf_; buf_.clear(); return !l.empty(); }
+            buf_.append(tmp, static_cast<std::size_t>(n));
+        }
+    }
+    int wait() {
+        close_in();
+        if (pid_ > 0) {
+            int st = 0;
+            waitpid(pid_, &st, 0);
+            pid_ = -1;
+            status_ = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+        }
+        return status_;
+    }
+    ~Proc() {
+        wait();
+        if (fd_ >= 0) ::close(fd_);
+    }
+};
+#endif
+}  // namespace detail
+
+// ---------------------------------------------------------------- client
+struct Result {
+    std::string text;
+    bool is_error = false;
+};
+
+class Client {
+    detail::Proc p_;
+    long id_ = 0;
+
+    static std::vector<std::string> argv(bool allow_install) {
+        std::vector<std::string> a{bin(), "serve"};
+        if (allow_install) a.push_back("--allow-install");
+        return a;
+    }
+
+   public:
+    explicit Client(bool allow_install = false) : p_(argv(allow_install)) {
+        rpc("initialize", Object{{"protocolVersion", "2025-06-18"}});
+    }
+
+    Value rpc(const std::string& method, Value params) {
+        Object req{{"jsonrpc", "2.0"}, {"id", static_cast<double>(++id_)}, {"method", method}, {"params", std::move(params)}};
+        p_.send(dump(Value(std::move(req))) + "\n");
+        std::string l;
+        if (!p_.line(l)) throw std::runtime_error("jarviz closed (is `" + bin() + "` installed?)");
+        Value r = parse(l);
+        if (!r["error"].is_null()) throw std::runtime_error(r["error"]["message"].str());
+        return r["result"];
+    }
+
+    std::vector<std::string> tools() {
+        std::vector<std::string> n;
+        Value r = rpc("tools/list", Object{});
+        for (auto& t : r["tools"].arr()) n.push_back(t["name"].str());
+        return n;
+    }
+
+    Result call(const std::string& tool, Object args) {
+        Value r = rpc("tools/call", Object{{"name", tool}, {"arguments", std::move(args)}});
+        Result o;
+        o.is_error = r["isError"].boolean();
+        if (auto c = std::get_if<Array>(&r["content"].v); c && !c->empty()) o.text = (*c)[0]["text"].str();
+        return o;
+    }
+
+    Result run(const std::string& code) { return call("run", {{"code", code}}); }
+    Result find(const std::string& q) { return call("find", {{"query", q}}); }
+    Result help(const std::string& pkg, const std::string& topic = "") { return call("help", {{"pkg", pkg}, {"topic", topic}}); }
+    Result install(const std::vector<std::string>& pkgs) {
+        Array a(pkgs.begin(), pkgs.end());
+        return call("install", {{"pkgs", std::move(a)}});
+    }
+};
+
+// Ask a model a question; model "" lets jarviz choose. Returns the JSON answer object.
+inline Value que(const std::string& question, const std::string& model = "", bool allow_install = false) {
+    std::vector<std::string> a{bin(), "que", "--json", "-q"};
+    if (!model.empty()) { a.push_back("-m"); a.push_back(model); }
+    if (allow_install) a.push_back("--allow-install");
+    a.push_back(question);
+    detail::Proc p(a);
+    p.close_in();
+    std::string l, all;
+    while (p.line(l)) all += l;
+    if (p.wait() != 0) throw std::runtime_error("jarviz que failed");
+    return parse(all);
+}
+
+}  // namespace jarviz
+#endif
