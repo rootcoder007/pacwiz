@@ -22,7 +22,7 @@ want() { # name, text that must appear, output
 want "allowed site" '"text":"200"' "$(py 'import urllib.request as u; print(u.urlopen("https://pypi.org/simple/", timeout=30).status)')"
 want "other site refused" 'blocked example.com' "$(py 'import urllib.request as u; u.urlopen("https://example.com/", timeout=30)')"
 want "own machine refused" '502' "$(py 'import urllib.request as u
-try: u.urlopen("http://localhost:9/", timeout=30)
+try: u.urlopen("http://localhost/", timeout=30)
 except Exception as e: print(e)')"
 if [ $win = 1 ]; then echo "skip keys (Windows has no CA bundle file for the sandbox)"; exit $fail; fi
 want "code sees a stand-in" 'pacwiz 24 False' "$(py 'import os; v=os.environ.get("TEST_API_KEY",""); print(v[:6], len(v), "realvalue" in v)')"

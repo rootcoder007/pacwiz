@@ -69,12 +69,31 @@ pub fn now_id() -> String {
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
+    // a counter too: subtasks and background agents start labs from several threads at once,
+    // and the same microsecond in the same process must still give two names
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!(
-        "{}-{:x}{:x}",
+        "{}-{:x}{:x}{n:x}",
         t.as_secs(),
         t.subsec_micros(),
         std::process::id()
     )
+}
+
+#[test]
+fn ids_differ_across_threads() {
+    let ids: Vec<String> = (0..8)
+        .map(|_| std::thread::spawn(now_id))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .chain((0..1000).map(|_| now_id()))
+        .collect();
+    let mut u = ids.clone();
+    u.sort();
+    u.dedup();
+    assert_eq!(u.len(), ids.len());
 }
 
 /// Keep head and tail of long text, cut on char boundaries.

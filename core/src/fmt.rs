@@ -132,6 +132,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn odd_markdown_never_panics_or_leaks_codes() {
+        for t in [
+            "```r
+unclosed fence",
+            "**bold `code** still`",
+            "*",
+            "**",
+            "#nospace",
+            "# ",
+            "- ",
+            "  - nested",
+            "é **ü** `ß` 中文",
+            "```
+```
+```",
+        ] {
+            let c = answer(t, true);
+            assert!(c.matches("\x1b[0m").count() <= c.matches('\x1b').count());
+            assert!(!answer(t, false).contains('\x1b'), "{t:?}");
+        }
+        assert!(
+            answer("**open", true).ends_with(OFF),
+            "an open bold is closed"
+        );
+    }
+
+    #[test]
     fn plain_output_has_no_codes() {
         let a = "## Result\nThe median is **19.2**.\n- one\n```r\nmedian(x)\n```";
         let p = answer(a, false);

@@ -45,9 +45,17 @@ fn norm(h: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// `host` is `pat` or one of its subdomains.
+/// A list entry's host and port: `host` or `host:port`.
+fn entry(pat: &str) -> (&str, Option<u16>) {
+    match pat.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h, p.parse().ok()),
+        _ => (pat, None),
+    }
+}
+
+/// `host` is `pat` (its host part) or one of its subdomains.
 pub fn matches(host: &str, pat: &str) -> bool {
-    let (h, p) = (norm(host), norm(pat));
+    let (h, p) = (norm(host), norm(entry(pat).0));
     !p.is_empty() && (h == p || h.ends_with(&format!(".{p}")))
 }
 
@@ -115,6 +123,17 @@ pub fn hosts() -> Vec<String> {
 
 pub fn allowed(host: &str) -> bool {
     hosts().iter().any(|p| matches(host, p))
+}
+
+/// Allowed sites are reachable on the web ports (443, and 80 for plain http) unless an entry
+/// names another port (`host:8443`): an allowed name is not a way to reach mail, ssh or
+/// anything else listening there.
+pub fn port_ok(host: &str, port: u16) -> bool {
+    port == 443
+        || port == 80
+        || hosts()
+            .iter()
+            .any(|p| matches(host, p) && entry(p).1 == Some(port))
 }
 
 /// The user said yes to this host for the rest of the session.
@@ -213,6 +232,9 @@ pub fn start() -> Result<&'static Proxy, String> {
         {
             let _ = std::fs::remove_file(&sock);
             let l = std::os::unix::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
+            // yours only: other users on this machine cannot use the proxy
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
             std::thread::spawn(move || {
                 for c in l.incoming().flatten() {
                     std::thread::spawn(move || serve(Box::new(c)));
@@ -326,7 +348,29 @@ fn host_port(s: &str, default: u16) -> (String, u16) {
     }
 }
 
+/// Connections being served; past MAX_CONN new ones are turned away, so code in the sandbox
+/// cannot make the proxy start threads without end.
+static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_CONN: usize = 128;
+
 fn serve(mut c: Box<dyn Conn>) {
+    use std::sync::atomic::Ordering;
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            OPEN.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let _slot = Slot;
+    if OPEN.fetch_add(1, Ordering::SeqCst) >= MAX_CONN {
+        refuse(
+            &mut *c,
+            "503 Service Unavailable",
+            "pacwiz: too many connections at once
+",
+        );
+        return;
+    }
     let _ = c.wait(Some(Duration::from_secs(30)));
     let Ok((h, rest)) = head(&mut *c) else { return };
     let line = h.lines().next().unwrap_or("");
@@ -364,6 +408,12 @@ fn serve(mut c: Box<dyn Conn>) {
         let why = format!(
             "pacwiz: {host} is not on the list of sites this code may reach (the hosts setting)\n"
         );
+        refuse(&mut *c, "403 Forbidden", &why);
+        return;
+    }
+    if !port_ok(&host, port) {
+        BLOCKED.lock().unwrap().push(format!("{host}:{port}"));
+        let why = format!("pacwiz: {host} is allowed on ports 443 and 80; list {host}:{port} to allow that port\n");
         refuse(&mut *c, "403 Forbidden", &why);
         return;
     }
@@ -709,6 +759,9 @@ mod tests {
         assert!(!matches("evilr-project.org", "r-project.org"));
         assert!(!matches("r-project.org.evil.com", "r-project.org"));
         assert!(!matches("x.org", ""));
+        assert!(matches("a.example.org", "example.org:8443"));
+        assert_eq!(entry("example.org:8443"), ("example.org", Some(8443)));
+        assert_eq!(entry("example.org"), ("example.org", None));
     }
 
     #[test]
