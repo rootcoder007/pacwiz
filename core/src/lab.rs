@@ -176,13 +176,21 @@ pub fn exec_live(
     thread::spawn(move || {
         let _ = tx.send(ch.wait());
     });
+    // the child has a process group of its own, so Ctrl-C does not reach it: stop it here when
+    // the time limit passes or the user pressed Ctrl-C (agent::STOP)
     let mut timed_out = false;
-    let st = match rx.recv_timeout(limit) {
-        Ok(r) => r?,
-        Err(_) => {
-            timed_out = true;
-            kill_tree(pid);
-            rx.recv().map_err(io::Error::other)??
+    let st = loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(r) => break r?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let stop = crate::agent::STOP.load(std::sync::atomic::Ordering::SeqCst);
+                if stop || t0.elapsed() >= limit {
+                    timed_out = !stop;
+                    kill_tree(pid);
+                    break rx.recv().map_err(io::Error::other)??;
+                }
+            }
+            Err(e) => return Err(io::Error::other(e)),
         }
     };
     let stdout = String::from_utf8_lossy(&ra.join().unwrap_or_default()).into_owned();

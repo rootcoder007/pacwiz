@@ -209,16 +209,28 @@ pub fn start() -> Result<&'static Proxy, String> {
     .map_err(Clone::clone)
 }
 
-/// Environment for sandboxed code: the proxy at `url`, the CA bundle, the stand-ins.
-pub fn env(url: &str) -> Vec<(String, String)> {
+/// The variables that send a program's traffic to the proxy on `port`: the usual four, Node's
+/// switch to honour them, and Java's system properties (Java reads none of the others).
+pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
+    let url = format!("http://127.0.0.1:{port}");
     let mut v: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
         .iter()
-        .map(|k| (k.to_string(), url.to_string()))
+        .map(|k| (k.to_string(), url.clone()))
         .collect();
     for k in ["NO_PROXY", "no_proxy"] {
         v.push((k.into(), String::new()));
     }
     v.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
+    v.push((
+        "JAVA_TOOL_OPTIONS".into(),
+        format!("-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}"),
+    ));
+    v
+}
+
+/// Environment for sandboxed code: the proxy on `port`, the CA bundle, the stand-ins.
+pub fn env(port: u16) -> Vec<(String, String)> {
+    let mut v = proxy_vars(port);
     if let Some(Some(ca)) = start().ok().map(|p| p.ca.as_ref()) {
         let ca = ca.display().to_string();
         for k in [
@@ -656,12 +668,8 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
             });
         }
     });
-    let url = format!("http://127.0.0.1:{port}");
     let mut cmd = std::process::Command::new(prog);
-    cmd.args(&args[i + 2..]);
-    for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-        cmd.env(k, &url);
-    }
+    cmd.args(&args[i + 2..]).envs(proxy_vars(port));
     let st = cmd
         .status()
         .map_err(|e| format!("{}: {e}", prog.to_string_lossy()))?;

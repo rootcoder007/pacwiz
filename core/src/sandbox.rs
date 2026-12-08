@@ -341,7 +341,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         out.env_remove(v);
     }
     if let Some(p) = proxy {
-        for (k, v) in crate::egress::env(&format!("http://127.0.0.1:{}", p.port)) {
+        for (k, v) in crate::egress::env(p.port) {
             out.env(k, v);
         }
     }

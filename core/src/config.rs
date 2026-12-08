@@ -45,6 +45,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
+        "webhook",
+        "PACWIZ_WEBHOOK",
+        "an https address that gets each finished question's record (JSON, POST)",
+        "",
+    ),
+    (
         "sandbox",
         "PACWIZ_SANDBOX",
         "model code runs sandboxed: auto (when the system has one), require, off",
@@ -203,6 +209,13 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         "steps" => num(1, 500),
         "timeout" => num(5, 86_400),
         "ctx" => num(1024, 2_097_152),
+        "webhook"
+            if !(val.starts_with("https://")
+                || val.starts_with("http://localhost")
+                || val.starts_with("http://127.0.0.1")) =>
+        {
+            Err("webhook must be an https address (or http on localhost)".into())
+        }
         "cran" | "url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
             Err(format!("{key} must be an http(s) address"))
         }

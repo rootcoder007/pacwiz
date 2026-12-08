@@ -94,6 +94,11 @@ const PATHS: [&str; 6] = ["\"/etc", "'/etc", "~/", "$HOME", "path.expand(\"~", "
 
 /// Why a step deserves a second look (empty: nothing found).
 pub fn risks(name: &str, args: &Value, net: bool) -> Vec<String> {
+    if let Some(s) = crate::mcpc::owner(name) {
+        return vec![format!(
+            "a tool of the MCP server {s}, which runs as you, outside the sandbox"
+        )];
+    }
     if name != "run" {
         return vec![];
     }
@@ -193,7 +198,7 @@ pub fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
 
 /// Ok: the step may go ahead. Err: why it may not (the model reads this).
 pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
-    if !matches!(name, "run" | "install" | "update") {
+    if !matches!(name, "run" | "install" | "update") && crate::mcpc::owner(name).is_none() {
         return Ok(());
     }
     let (res, by, why) = verdict(lab, name, args);
