@@ -218,7 +218,7 @@ pub fn frame(t: usize, color: bool) -> Vec<String> {
 }
 
 /// The terminal's size, from the terminal itself (none when there is no terminal).
-fn term_size() -> Option<(usize, usize)> {
+pub fn term_size() -> Option<(usize, usize)> {
     let tty = std::fs::File::open("/dev/tty").ok()?;
     let out = std::process::Command::new("stty")
         .arg("size")
@@ -287,6 +287,126 @@ fn beside(t: usize, color: bool, words: &[String]) -> Vec<String> {
 /// Play the animation (on a terminal) and print the words. A terminal of at least 140 columns
 /// and the plate's height gets the big plate with the words beside it; a smaller one gets the
 /// small plate above them.
+/// Visible width of a line that may hold colour codes.
+fn shown(s: &str) -> usize {
+    let mut n = 0;
+    let mut esc = false;
+    for c in s.chars() {
+        if esc {
+            esc = c != 'm';
+        } else if c == '\x1b' {
+            esc = true;
+        } else {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The wordmark, each row a step from red to cream.
+fn wordmark(color: bool) -> Vec<String> {
+    const RAMP: [&str; 6] = [
+        "\x1b[38;2;224;83;58m",
+        "\x1b[38;2;228;110;74m",
+        "\x1b[38;2;232;140;96m",
+        "\x1b[38;2;234;168;124m",
+        "\x1b[38;2;234;192;150m",
+        "\x1b[38;2;232;214;170m",
+    ];
+    WORD.iter()
+        .zip(RAMP)
+        .map(|(w, c)| {
+            if color {
+                format!("{c}{w}{OFF}")
+            } else {
+                w.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The opening of the interactive screen: the wordmark, then one framed panel with the plate on
+/// the left and `facts` on the right (label, value). `title` sits in the top border, `hint` in
+/// the bottom one. Narrow terminals get the facts without the plate.
+pub fn welcome(
+    title: &str,
+    facts: &[(String, String)],
+    hint: &str,
+    cols: usize,
+    color: bool,
+) -> Vec<String> {
+    let (b, d, o, c, r) = if color {
+        ("\x1b[38;2;150;70;52m", DIM, OFF, CREAM, RED)
+    } else {
+        ("", "", "", "", "")
+    };
+    let mut out = wordmark(color);
+    out.push(String::new());
+    let w = cols.clamp(60, 150) - 2;
+    let plate: Vec<String> = if w >= 96 {
+        cut(&PLATE, &REDS, LAST, color)
+    } else {
+        vec![]
+    };
+    let pw = plate.first().map_or(0, |l| shown(l));
+    let label_w = facts
+        .iter()
+        .map(|(k, _)| k.chars().count())
+        .max()
+        .unwrap_or(0);
+    // as wide as its content (and the title and hint), never wider than the terminal
+    let content = facts
+        .iter()
+        .map(|(_, v)| v.chars().count())
+        .max()
+        .unwrap_or(0)
+        + label_w
+        + 2;
+    let want = (2 + pw + if pw > 0 { 3 } else { 0 } + content + 3)
+        .max(shown(title) + 6)
+        .max(shown(hint) + 6);
+    let w = w.min(want);
+    let rows: Vec<String> = facts
+        .iter()
+        .map(|(k, v)| {
+            let room = (w - 4 - pw - if pw > 0 { 3 } else { 0 }).saturating_sub(label_w + 2);
+            let v: String = v.chars().take(room).collect();
+            if k.is_empty() {
+                format!("{}  {c}{v}{o}", " ".repeat(label_w))
+            } else {
+                format!("{r}{k:<label_w$}{o}  {c}{v}{o}")
+            }
+        })
+        .collect();
+    let n = plate.len().max(rows.len());
+    let top = plate.len().saturating_sub(rows.len()) / 2;
+    let t = format!(" {title} ");
+    out.push(format!(
+        "{b}╭─{o}{c}{t}{o}{b}{}╮{o}",
+        "─".repeat(w.saturating_sub(shown(&t) + 1))
+    ));
+    for i in 0..n {
+        let p = plate.get(i).cloned().unwrap_or_else(|| " ".repeat(pw));
+        let f = i
+            .checked_sub(top)
+            .and_then(|j| rows.get(j))
+            .cloned()
+            .unwrap_or_default();
+        let gap = if pw > 0 { "   " } else { "" };
+        let used = 2 + pw + gap.len() + shown(&f);
+        out.push(format!(
+            "{b}│{o} {p}{gap}{f}{}{b}│{o}",
+            " ".repeat(w.saturating_sub(used))
+        ));
+    }
+    let h = format!(" {hint} ");
+    out.push(format!(
+        "{b}╰{}{o}{d}{h}{o}{b}─╯{o}",
+        "─".repeat(w.saturating_sub(shown(&h) + 1))
+    ));
+    out
+}
+
 /// The words without the plate (the installer has just engraved it).
 pub fn words() {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();

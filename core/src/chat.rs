@@ -97,7 +97,6 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             prov::Prov::parse(None)?
         }
     };
-    banner::show();
     let inst = std::env::var("PACWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1");
     let resume = crate::session::enabled()
         .then(|| crate::session::last(home))
@@ -119,28 +118,78 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         .filter_map(|d| d["name"].as_str().map(String::from))
         .collect();
     let sk = skills::list(home);
+    let group = |want: &[&str]| -> String {
+        names
+            .iter()
+            .filter(|n| want.contains(&n.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let notes = crate::session::memory(home).lines().count();
+    let onoff = |b: bool| if b { "on" } else { "off" };
+    let facts: Vec<(String, String)> = vec![
+        ("Model".into(), p.label()),
+        (String::new(), String::new()),
+        (
+            "Packages".into(),
+            group(&["find", "install", "updates", "update"]),
+        ),
+        ("Code".into(), group(&["run", "help"])),
+        ("Projects".into(), group(&["repos", "skill"])),
+        ("Memory".into(), group(&["remember", "permission"])),
+        (String::new(), String::new()),
+        (
+            "Settings".into(),
+            format!(
+                "approvals {} · network {} · install {} · here {}",
+                crate::approvals::mode(),
+                onoff(l.allow_net),
+                onoff(l.allow_install),
+                onoff(l.here)
+            ),
+        ),
+        (
+            "Sandbox".into(),
+            crate::sandbox::kind().unwrap_or("none").to_string(),
+        ),
+        (
+            "Session".into(),
+            if hist.is_empty() {
+                "new".to_string()
+            } else {
+                format!(
+                    "resumed · {} question(s) · last \"{}\"",
+                    hist.len(),
+                    hist.last()
+                        .map(|h| h.0.chars().take(40).collect::<String>())
+                        .unwrap_or_default()
+                )
+            },
+        ),
+        (
+            "Skills".into(),
+            format!("{} · {} note(s) kept", sk.len(), notes),
+        ),
+    ];
+    let cols = banner::term_size().map_or(120, |s| s.0);
+    let color = sys::interactive() && std::env::var_os("NO_COLOR").is_none();
     eprintln!();
-    eprintln!("  {}", status(&p, &l));
-    eprintln!("  tools  {}", names.join(", "));
-    eprintln!(
-        "  skills {}{}",
-        sk.len(),
-        if sk.is_empty() {
-            " (add some with `pacwiz skill add`)"
-        } else {
-            ""
-        }
-    );
-    if !hist.is_empty() {
-        eprintln!(
-            "  resumed the last session: {} question(s), last \"{}\". /new starts a fresh one.",
-            hist.len(),
-            hist.last()
-                .map(|h| h.0.chars().take(60).collect::<String>())
-                .unwrap_or_default()
-        );
+    for line in banner::welcome(
+        &format!(
+            "pacwiz {} · {}",
+            env!("CARGO_PKG_VERSION"),
+            lab::home().display()
+        ),
+        &facts,
+        "/help commands · /new fresh session · Ctrl-D quit",
+        cols,
+        color,
+    ) {
+        eprintln!("{line}");
     }
-    eprintln!("  Type a question. /help for commands, /quit to leave.\n");
+    eprintln!();
+    eprintln!("  Type a question.\n");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
     loop {
