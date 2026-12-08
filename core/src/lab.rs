@@ -25,7 +25,9 @@ pub struct Lab {
     pub here: bool,
     /// the model may apply updates (pacwiz up --apply) with the update tool
     pub allow_update: bool,
-    step: u32,
+    /// network for code the model writes (installs always have it)
+    pub allow_net: bool,
+    pub step: u32,
 }
 
 #[derive(Debug, Default)]
@@ -344,6 +346,7 @@ impl Lab {
             interactive: false,
             here: false,
             allow_update: false,
+            allow_net: std::env::var("PACWIZ_NET").is_ok_and(|v| v == "1"),
             step,
         })
     }

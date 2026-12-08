@@ -9,6 +9,7 @@ use std::path::Path;
 pub const HELP: &str = "  /model [NAME]   show or switch the model (e.g. /model ollama:qwen3.5:4b)
   /install        let the model install packages into the lab (on or off)
   /here           answer in your own R/Python and this folder (on or off)
+  /net            give the model's code network access (on or off; installs always have it)
   /new            start a fresh lab
   /up             what is out of date on this machine
   /repos          copies of this repository, and which one is real
@@ -25,6 +26,7 @@ pub enum Line<'a> {
     Model(Option<&'a str>),
     Install,
     Here,
+    Net,
     New,
     Up,
     Repos,
@@ -49,6 +51,7 @@ pub fn parse(s: &str) -> Line<'_> {
         "model" => Line::Model(Some(arg).filter(|a| !a.is_empty())),
         "install" => Line::Install,
         "here" => Line::Here,
+        "net" => Line::Net,
         "new" => Line::New,
         "up" => Line::Up,
         "repos" => Line::Repos,
@@ -60,12 +63,20 @@ pub fn parse(s: &str) -> Line<'_> {
 
 fn status(p: &prov::Prov, l: &lab::Lab) -> String {
     format!(
-        "model {} · lab {} · install {} · here {}",
+        "model {} · lab {} · install {} · here {} · net {}",
         p.label(),
         l.id(),
         if l.allow_install { "on" } else { "off" },
-        if l.here { "on" } else { "off" }
+        if l.here { "on" } else { "off" },
+        if l.allow_net { "on" } else { "off" }
     )
+}
+
+/// A lab nobody asked anything in is removed on the way out, so opening pacwiz leaves no trace.
+fn drop_if_unused(l: &lab::Lab) {
+    if l.step == 0 {
+        let _ = std::fs::remove_dir_all(&l.dir);
+    }
 }
 
 pub fn run(home: &Path, steps: usize) -> Result<(), String> {
@@ -114,11 +125,15 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         let _ = std::io::stderr().flush();
         let Some(Ok(text)) = lines.next() else {
             eprintln!();
+            drop_if_unused(&l);
             return Ok(());
         };
         match parse(&text) {
             Line::Empty => {}
-            Line::Quit => return Ok(()),
+            Line::Quit => {
+                drop_if_unused(&l);
+                return Ok(());
+            }
             Line::Help => eprintln!("{HELP}"),
             Line::Model(None) => eprintln!("  {}", status(&p, &l)),
             Line::Model(Some(m)) => match prov::Prov::parse(Some(m)) {
@@ -136,12 +151,18 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 l.here = !l.here;
                 eprintln!("  {}", status(&p, &l));
             }
+            Line::Net => {
+                l.allow_net = !l.allow_net;
+                eprintln!("  {}", status(&p, &l));
+            }
             Line::New => {
-                let (inst, here) = (l.allow_install, l.here);
+                let (inst, here, net) = (l.allow_install, l.here, l.allow_net);
+                drop_if_unused(&l);
                 l = lab::Lab::new(home, inst).map_err(|e| e.to_string())?;
                 l.live = true;
                 l.interactive = sys::interactive();
                 l.here = here;
+                l.allow_net = net;
                 eprintln!("  {}", status(&p, &l));
             }
             Line::Up => eprint!("{}", up::report(&up::check(&[])).0),

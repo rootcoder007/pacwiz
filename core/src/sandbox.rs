@@ -5,7 +5,8 @@
 //! - cannot read credentials: ~/.ssh, cloud and registry logins, keychains, pacwiz's keys.env;
 //! - do not inherit API keys from the environment.
 //!
-//! Network stays on: installs and data downloads need it.
+//! Network: installs always have it; code the model writes has none unless the user allowed it
+//! (--net, /net, the net setting), so a script cannot send what it reads anywhere.
 //! macOS: Seatbelt (sandbox-exec). Linux: bubblewrap (bwrap). PACWIZ_SANDBOX: auto (default;
 //! warn once when neither is there), require (refuse to run without one), off.
 //! Commands the user types (`pacwiz add`, `pacwiz up`) are not sandboxed: only model tool calls.
@@ -19,6 +20,8 @@ use std::process::Command;
 pub struct Policy {
     pub write: Vec<PathBuf>,
     pub hide: Vec<PathBuf>,
+    /// network for this call: installs always, model-written code only when the user allowed it
+    pub net: bool,
 }
 
 thread_local! {
@@ -98,7 +101,14 @@ pub fn mode() -> String {
 }
 
 /// The policy for a lab: its folder, temp and caches; with `here`, also `cwd` and the libraries.
-pub fn policy(home: &Path, lab: &Path, here: bool, cwd: &Path, pacwiz_home: &Path) -> Policy {
+pub fn policy(
+    home: &Path,
+    lab: &Path,
+    here: bool,
+    net: bool,
+    cwd: &Path,
+    pacwiz_home: &Path,
+) -> Policy {
     let mut write = vec![
         lab.to_path_buf(),
         std::env::temp_dir(),
@@ -116,7 +126,7 @@ pub fn policy(home: &Path, lab: &Path, here: bool, cwd: &Path, pacwiz_home: &Pat
     }
     let mut hide: Vec<PathBuf> = HIDE.iter().map(|h| home.join(h)).collect();
     hide.push(pacwiz_home.join("keys.env"));
-    Policy { write, hide }
+    Policy { write, hide, net }
 }
 
 /// Set (or clear) the policy for the tool call in progress; cleared when the guard drops.
@@ -160,7 +170,9 @@ fn bwrap_works() -> bool {
 
 /// The sandbox this system has, if any.
 pub fn kind() -> Option<&'static str> {
-    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
+    if cfg!(windows) {
+        Some("appcontainer")
+    } else if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
         Some("seatbelt")
     } else if cfg!(target_os = "linux") && bwrap_works() {
         Some("bubblewrap")
@@ -195,6 +207,10 @@ pub fn seatbelt(p: &Policy) -> String {
         s.push_str(&format!("  (subpath \"{}\")\n", lit(h)));
     }
     s.push_str(")\n");
+    if !p.net {
+        // local sockets only: no remote address can be reached
+        s.push_str("(deny network*)\n(allow network* (local unix))\n");
+    }
     s
 }
 
@@ -230,6 +246,9 @@ pub fn bwrap_args(p: &Policy, cwd: Option<&Path>) -> Vec<String> {
         ]
         .map(String::from),
     );
+    if !p.net {
+        a.push("--unshare-net".into()); // a network of its own with only loopback
+    }
     if let Some(d) = cwd {
         a.extend(["--chdir".into(), d.display().to_string()]);
     }
@@ -251,6 +270,19 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
             let mut c = Command::new("/usr/bin/sandbox-exec");
             c.arg("-p")
                 .arg(seatbelt(&pol))
+                .arg(cmd.get_program())
+                .args(cmd.get_args());
+            c
+        }
+        Some("appcontainer") => {
+            // pacwiz starts itself as the launcher (winbox.rs): the AppContainer needs Win32 calls
+            // that std::process::Command does not make
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let pj = serde_json::json!({"write": pol.write, "net": pol.net}).to_string();
+            let mut c = Command::new(me);
+            c.arg("__sandbox")
+                .arg(pj)
+                .arg("--")
                 .arg(cmd.get_program())
                 .args(cmd.get_args());
             c
@@ -314,6 +346,7 @@ mod tests {
             home,
             Path::new("/home/u/.pacwiz/labs/1"),
             false,
+            false,
             Path::new("/home/u/w"),
             Path::new("/home/u/.pacwiz"),
         );
@@ -330,21 +363,30 @@ mod tests {
             s.find("(deny file-write*)") < s.find("(allow file-write*"),
             "allow comes after the deny"
         );
+        assert!(
+            s.contains("(deny network*)") && bwrap_args(&p, None).contains(&"--unshare-net".into())
+        );
         let here = policy(
             home,
             Path::new("/l"),
+            true,
             true,
             Path::new("/home/u/w"),
             Path::new("/home/u/.pacwiz"),
         );
         assert!(here.write.iter().any(|w| w == Path::new("/home/u/w")));
+        assert!(
+            !seatbelt(&here).contains("(deny network*)")
+                && !bwrap_args(&here, None).contains(&"--unshare-net".into())
+        );
         assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");
     }
 
     /// End to end with the real sandbox of this system (skipped when there is none).
     #[test]
     fn sandboxed_code_cannot_write_outside_or_read_secrets() {
-        if kind().is_none() {
+        // Windows: the launcher is the pacwiz binary itself, tested in tests/sandbox.rs
+        if kind().is_none() || cfg!(windows) {
             return;
         }
         // under the build folder, not the temporary folder (which the sandbox leaves writable)
@@ -358,7 +400,7 @@ mod tests {
         std::fs::write(home.join(".ssh").join("id"), "SECRET").unwrap();
         std::fs::write(home.join("notes.txt"), "mine").unwrap();
         // the temporary folder is writable by design, so the "outside" file is in home
-        let _g = Guard::new(policy(&home, &lab, false, &t, &home.join(".pacwiz")));
+        let _g = Guard::new(policy(&home, &lab, false, false, &t, &home.join(".pacwiz")));
         let run = |sh: &str| {
             let mut c = Command::new("sh");
             c.args(["-c", sh])
@@ -392,6 +434,13 @@ mod tests {
             "",
             "API keys are not inherited"
         );
+        // no network: a TCP connection to a public address fails at once (no route, or refused)
+        if crate::prov::on_path("curl") {
+            assert!(
+                !run("curl -s -m 5 -o /dev/null https://example.com").0,
+                "network is off"
+            );
+        }
         let _ = std::fs::remove_dir_all(&t);
     }
 }
