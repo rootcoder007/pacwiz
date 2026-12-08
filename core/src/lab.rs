@@ -1,0 +1,470 @@
+//! Lab: a throwaway R library plus one fresh R process per call, with a record of every step.
+
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const CUT: usize = 20_000;
+
+pub struct Lab {
+    pub dir: PathBuf,
+    pub lib: PathBuf,
+    pub allow_install: bool,
+    pub timeout: Duration,
+    step: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Out {
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub secs: f64,
+    pub timed_out: bool,
+}
+
+impl Out {
+    pub fn ok(&self) -> bool {
+        self.status == 0 && !self.timed_out
+    }
+    /// What the model sees: output, then errors, then a status line on failure.
+    pub fn text(&self) -> String {
+        let mut s = self.stdout.trim_end().to_string();
+        if !self.stderr.trim().is_empty() {
+            if !s.is_empty() {
+                s.push('\n');
+            }
+            s.push_str("--- messages ---\n");
+            s.push_str(self.stderr.trim_end());
+        }
+        if self.timed_out {
+            s.push_str(&format!("\n[killed after {:.0} s time limit]", self.secs));
+        } else if self.status != 0 {
+            s.push_str(&format!("\n[exit status {}]", self.status));
+        }
+        if s.is_empty() {
+            s = "(no output)".into();
+        }
+        s
+    }
+}
+
+pub fn now_id() -> String {
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!(
+        "{}-{:x}{:x}",
+        t.as_secs(),
+        t.subsec_micros(),
+        std::process::id()
+    )
+}
+
+/// Keep head and tail of long text, cut on char boundaries.
+pub fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut a = max / 2;
+    while !s.is_char_boundary(a) {
+        a -= 1;
+    }
+    let mut b = s.len() - max / 2;
+    while !s.is_char_boundary(b) {
+        b += 1;
+    }
+    format!("{}\n[... {} bytes cut ...]\n{}", &s[..a], b - a, &s[b..])
+}
+
+/// R string literal. JSON string escapes are valid R escapes.
+pub fn rq(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+
+fn rpath(p: &Path) -> String {
+    rq(&p.to_string_lossy().replace('\\', "/"))
+}
+
+fn kill_tree(pid: u32) {
+    // ponytail: process group kill on unix; on Windows only the R process dies, children may linger.
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", &format!("-{pid}")])
+        .status();
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .status();
+}
+
+/// Run a command with a wall-clock limit; stdout/stderr read on threads so pipes never block.
+pub fn exec(cmd: &mut Command, limit: Duration) -> io::Result<Out> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let t0 = Instant::now();
+    let mut ch = cmd.spawn()?;
+    let pid = ch.id();
+    let mut so = ch.stdout.take().unwrap();
+    let mut se = ch.stderr.take().unwrap();
+    let ra = thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = so.read_to_end(&mut b);
+        b
+    });
+    let rb = thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = se.read_to_end(&mut b);
+        b
+    });
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(ch.wait());
+    });
+    let mut timed_out = false;
+    let st = match rx.recv_timeout(limit) {
+        Ok(r) => r?,
+        Err(_) => {
+            timed_out = true;
+            kill_tree(pid);
+            rx.recv().map_err(io::Error::other)??
+        }
+    };
+    let stdout = String::from_utf8_lossy(&ra.join().unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&rb.join().unwrap_or_default()).into_owned();
+    Ok(Out {
+        status: st.code().unwrap_or(-1),
+        stdout: clip(&stdout, CUT),
+        stderr: clip(&stderr, CUT),
+        secs: t0.elapsed().as_secs_f64(),
+        timed_out,
+    })
+}
+
+pub fn rscript() -> String {
+    std::env::var("JARVIZ_RSCRIPT").unwrap_or_else(|_| "Rscript".into())
+}
+
+pub fn cran() -> String {
+    std::env::var("JARVIZ_CRAN").unwrap_or_else(|_| "https://cloud.r-project.org".into())
+}
+
+/// CRAN package names: letters, digits, dots; start with a letter; no trailing dot.
+pub fn valid_pkg(p: &str) -> bool {
+    let b = p.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && b[0].is_ascii_alphabetic()
+        && b[b.len() - 1] != b'.'
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'.')
+}
+
+/// GitHub / r-universe user names: letters, digits, hyphens.
+pub fn valid_user(u: &str) -> bool {
+    !u.is_empty() && u.len() <= 39 && u.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+impl Lab {
+    pub fn new(home: &Path, allow_install: bool) -> io::Result<Lab> {
+        Lab::open(home.join("labs").join(now_id()), allow_install)
+    }
+
+    /// Open (or create) a lab folder; steps continue after the existing log.
+    pub fn open(dir: PathBuf, allow_install: bool) -> io::Result<Lab> {
+        let lib = dir.join("lib");
+        fs::create_dir_all(&lib)?;
+        let step = fs::read_to_string(dir.join("log.jsonl"))
+            .map(|s| s.lines().count() as u32)
+            .unwrap_or(0);
+        let timeout = std::env::var("JARVIZ_TIMEOUT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map(Duration::from_secs)
+            .unwrap_or(Duration::from_secs(300));
+        Ok(Lab {
+            dir,
+            lib,
+            allow_install,
+            timeout,
+            step,
+        })
+    }
+
+    pub fn id(&self) -> String {
+        self.dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Run R code in a fresh process with the lab library first on the library path.
+    pub fn run_r(&mut self, kind: &str, code: &str, input: &Value) -> Out {
+        self.step += 1;
+        let n = self.step;
+        let code_f = self.dir.join(format!("{n:03}-{kind}.R"));
+        let wrap_f = self.dir.join(format!("{n:03}-{kind}.run.R"));
+        let pkgs_f = self.dir.join(format!("{n:03}-{kind}.pkgs"));
+        let wrap = format!(
+            "tryCatch(source({}, echo = FALSE, print.eval = TRUE, encoding = \"UTF-8\"),\n  finally = {{\n    p <- sort(loadedNamespaces())\n    v <- vapply(p, function(x) tryCatch(format(utils::packageVersion(x)), error = function(e) \"?\"), \"\")\n    writeLines(c(paste(\"R\", format(getRversion()), sep = \"\\t\"), paste(p, v, sep = \"\\t\")), {})\n  }})\n",
+            rpath(&code_f),
+            rpath(&pkgs_f)
+        );
+        let out = match fs::write(&code_f, code).and_then(|_| fs::write(&wrap_f, wrap)) {
+            Err(e) => Out {
+                status: -1,
+                stderr: format!("cannot write lab files: {e}"),
+                ..Default::default()
+            },
+            Ok(_) => {
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                let mut libs = self.lib.to_string_lossy().into_owned();
+                if let Ok(old) = std::env::var("R_LIBS") {
+                    if !old.is_empty() {
+                        libs = format!("{libs}{sep}{old}");
+                    }
+                }
+                let mut cmd = Command::new(rscript());
+                cmd.arg("--vanilla")
+                    .arg(&wrap_f)
+                    .current_dir(&self.dir)
+                    .env("R_LIBS", libs)
+                    .env_remove("R_TESTS");
+                exec(&mut cmd, self.timeout).unwrap_or_else(|e| Out {
+                    status: -1,
+                    stderr: format!(
+                        "cannot start {}: {e} (install R, or set JARVIZ_RSCRIPT)",
+                        rscript()
+                    ),
+                    ..Default::default()
+                })
+            }
+        };
+        let pkgs: Vec<String> = fs::read_to_string(&pkgs_f)
+            .map(|s| s.lines().map(|l| l.replace('\t', " ")).collect())
+            .unwrap_or_default();
+        self.log(json!({
+            "step": n, "tool": kind, "input": input, "status": out.status,
+            "timed_out": out.timed_out, "secs": (out.secs * 1000.0).round() / 1000.0,
+            "stdout": out.stdout, "stderr": out.stderr, "pkgs": pkgs,
+        }));
+        out
+    }
+
+    /// Install packages into the lab library. "pkg" comes from CRAN; "user/pkg" from that r-universe.
+    pub fn install(&mut self, pkgs: &[String]) -> Out {
+        let fail = |m: String| Out {
+            status: 2,
+            stderr: m,
+            ..Default::default()
+        };
+        if pkgs.is_empty() {
+            return fail("no packages given".into());
+        }
+        let (mut names, mut repos) = (vec![], vec![]);
+        for p in pkgs {
+            let (user, name) = match p.split_once('/') {
+                Some((u, n)) => (Some(u), n),
+                None => (None, p.as_str()),
+            };
+            if !valid_pkg(name) || user.is_some_and(|u| !valid_user(u)) {
+                return fail(format!("not a package name (use pkg or user/pkg): {p:?}"));
+            }
+            if let Some(u) = user {
+                let r = rq(&format!("https://{u}.r-universe.dev"));
+                if !repos.contains(&r) {
+                    repos.push(r);
+                }
+            }
+            names.push(rq(name));
+        }
+        repos.push(rq(&cran()));
+        let code = format!(
+            "want <- c({})\nneed <- setdiff(want, rownames(utils::installed.packages()))\nif (length(need)) utils::install.packages(need, lib = {}, repos = c({}), Ncpus = max(1L, parallel::detectCores() - 1L), quiet = TRUE)\nok <- vapply(want, requireNamespace, NA, quietly = TRUE)\nprint(data.frame(package = want, installed = ok, version = vapply(want, function(p) if (requireNamespace(p, quietly = TRUE)) format(utils::packageVersion(p)) else NA_character_, \"\"), row.names = NULL))\nif (!all(ok)) quit(status = 1)\n",
+            names.join(", "),
+            rpath(&self.lib),
+            repos.join(", ")
+        );
+        self.run_r("install", &code, &json!({ "pkgs": pkgs }))
+    }
+
+    fn log(&self, rec: Value) {
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join("log.jsonl"))
+        {
+            let _ = writeln!(f, "{rec}");
+        }
+    }
+}
+
+/// Re-run every install and run step of a recorded lab in a new lab; report which outputs changed.
+pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
+    let log = fs::read_to_string(src.join("log.jsonl"))?;
+    let mut lab = Lab::new(home, true)?;
+    let mut rep = format!("replay of {} in lab {}\n", src.display(), lab.id());
+    let mut same = true;
+    for line in log.lines() {
+        let r: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let step = r["step"].as_u64().unwrap_or(0);
+        let out = match r["tool"].as_str() {
+            Some("install") => {
+                let p: Vec<String> = r["input"]["pkgs"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                lab.install(&p)
+            }
+            Some("run") => lab.run_r(
+                "run",
+                r["input"]["code"].as_str().unwrap_or(""),
+                &r["input"],
+            ),
+            _ => continue,
+        };
+        let was = r["stdout"].as_str().unwrap_or("");
+        let eq = out.stdout == was && out.ok() == (r["status"] == 0);
+        same &= eq;
+        rep.push_str(&format!(
+            "step {step} {}: {} ({:.1} s)\n",
+            r["tool"].as_str().unwrap_or("?"),
+            if eq { "same" } else { "DIFFERENT" },
+            out.secs
+        ));
+        if !eq {
+            rep.push_str(&format!(
+                "  before: {}\n  now:    {}\n",
+                clip(was.trim(), 400),
+                clip(out.stdout.trim(), 400)
+            ));
+        }
+    }
+    Ok((rep, same))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_keeps_ends_and_char_boundaries() {
+        let s = "é".repeat(100);
+        let c = clip(&s, 51);
+        assert!(c.starts_with('é') && c.ends_with('é') && c.contains("bytes cut"));
+        assert_eq!(clip("short", 10), "short");
+    }
+
+    #[test]
+    fn pkg_names() {
+        for ok in ["fixest", "data.table", "R6", "a"] {
+            assert!(valid_pkg(ok), "{ok}");
+        }
+        for bad in ["", "1abc", "abc.", "a b", "x;system('rm')", "a\"b", "ä"] {
+            assert!(!valid_pkg(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn install_rejects_bad_names_before_running_r() {
+        let home = std::env::temp_dir().join(format!("jarviz-test-inst-{}", now_id()));
+        let mut lab = Lab::new(&home, true).unwrap();
+        for bad in ["a/b/c", "bad user/pkg", "user/1pkg", "x\";q()"] {
+            let o = lab.install(&[bad.to_string()]);
+            assert_eq!(o.status, 2, "{bad}");
+        }
+        assert!(lab.install(&[]).stderr.contains("no packages"));
+        assert!(!lab.dir.join("log.jsonl").exists());
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn r_literal_escapes() {
+        assert_eq!(rq("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_timeout_kills() {
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 30 & sleep 30"]);
+        let o = exec(&mut c, Duration::from_millis(300)).unwrap();
+        assert!(o.timed_out && o.secs < 5.0, "{o:?}");
+    }
+
+    fn have_r() -> bool {
+        Command::new(rscript()).arg("--version").output().is_ok()
+    }
+
+    fn tmp_home(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("jarviz-test-{tag}-{}", now_id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn r_run_ok_error_and_record() {
+        if !have_r() {
+            eprintln!("skip: no Rscript");
+            return;
+        }
+        let home = tmp_home("run");
+        let mut lab = Lab::new(&home, false).unwrap();
+        let o = lab.run_r(
+            "run",
+            "x <- 1 + 1\nx\nwarning('careful')",
+            &json!({"code": "x"}),
+        );
+        assert!(o.ok(), "{o:?}");
+        assert!(o.stdout.contains("[1] 2"));
+        assert!(o.stderr.contains("careful"));
+        let e = lab.run_r("run", "stop('boom')", &json!({}));
+        assert!(!e.ok() && e.stderr.contains("boom"));
+        let log = fs::read_to_string(lab.dir.join("log.jsonl")).unwrap();
+        assert_eq!(log.lines().count(), 2);
+        let first: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        assert!(first["pkgs"][0].as_str().unwrap().starts_with("R "));
+        // reopening continues the step count
+        let lab2 = Lab::open(lab.dir.clone(), false).unwrap();
+        assert_eq!(lab2.step, 2);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn r_timeout_and_replay() {
+        if !have_r() {
+            return;
+        }
+        let home = tmp_home("replay");
+        let mut lab = Lab::new(&home, false).unwrap();
+        lab.timeout = Duration::from_secs(2);
+        let o = lab.run_r("run", "Sys.sleep(20)", &json!({"code": "Sys.sleep(20)"}));
+        assert!(o.timed_out && o.secs < 10.0);
+        let mut lab = Lab::new(&home, false).unwrap();
+        lab.run_r(
+            "run",
+            "set.seed(1); round(mean(rnorm(100)), 6)",
+            &json!({"code": "set.seed(1); round(mean(rnorm(100)), 6)"}),
+        );
+        let (rep, same) = replay(&home, &lab.dir).unwrap();
+        assert!(same, "{rep}");
+        let _ = fs::remove_dir_all(home);
+    }
+}

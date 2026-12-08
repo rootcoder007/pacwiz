@@ -1,0 +1,18 @@
+[package]
+name = "jarviz"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license-file = "../LICENSE"
+publish = false
+description = "Research lab agent: lets any LLM try packages in a throwaway library and keep a replayable record"
+
+[dependencies]
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
