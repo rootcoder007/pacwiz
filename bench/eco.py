@@ -130,7 +130,6 @@ def clients():
         "R": (["Rscript", "-e", "jarviz::run('cat(1)')"], ROOT),  # R_LIBS set below
     }
     build = {
-        "Go": (["go", "test", "-c", "-o", str(W / "gojz.test"), "."], c / "go"),
         "C++": (["g++", "-std=c++17", "-O2", "-x", "c++", "-", "-o", str(W / "cppjz")], c / "cpp"),
         "Java": (["javac", "--release", "11", "-d", str(W / "jbuild"), "src/io/github/rootcoder007/jarviz/Jarviz.java"], c / "java"),
     }
@@ -146,6 +145,16 @@ def clients():
         (W / "jbuild" / "Main.java").write_text("public class Main { public static void main(String[] a) throws Exception { try (var j = new io.github.rootcoder007.jarviz.Jarviz(false)) { j.run(\"cat(1)\"); } } }")
         if run(["javac", "-cp", str(W / "jbuild"), "-d", str(W / "jbuild"), str(W / "jbuild" / "Main.java")]).returncode == 0:
             job["Java"] = (["java", "-cp", str(W / "jbuild"), "Main"], W)
+    # Go: a small program using the client module from this checkout
+    gd = W / "gomain"; gd.mkdir()
+    (gd / "go.mod").write_text(f"module m\n\ngo 1.21\n\nrequire github.com/rootcoder007/jarviz/clients/go v0.0.0\n\nreplace github.com/rootcoder007/jarviz/clients/go => {c / 'go'}\n")
+    (gd / "main.go").write_text('package main\n\nimport jz "github.com/rootcoder007/jarviz/clients/go"\n\nfunc main() {\n\tc, err := jz.Start(false)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tc.Run("cat(1)")\n\tc.Close()\n}\n')
+    if run(["go", "build", "-o", str(W / "gojz"), "."], cwd=gd).returncode == 0:
+        job["Go"] = ([str(W / "gojz")], W)
+    # Rust: the client's own example
+    rt = W / "rstarget"
+    if run(["cargo", "build", "--release", "--example", "one", "--target-dir", str(rt)], cwd=c / "rust").returncode == 0:
+        job["Rust"] = ([str(rt / "release" / "examples" / "one")], W)
     for name, (cmd, cwd) in job.items():
         ok = run(cmd, cwd=cwd).returncode == 0
         out.append({"client": name, "ok": ok, "ms": med(5, lambda: run(cmd, cwd=cwd)) if ok else None})

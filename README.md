@@ -1,8 +1,10 @@
 # jarviz
 
-Ask a research question in plain words. An AI model finds R packages, reads their
-help, installs them into a throwaway library, runs the code in separate R processes
+Ask a research question in plain words. An AI model finds packages (R, Python, Node),
+reads their help, installs them into a throwaway lab, runs the code in separate processes
 and answers with the numbers and the code. Every step is recorded and can be replayed.
+`jarviz up` checks and updates every package manager on the machine; `jarviz add` installs
+R packages from CRAN, r-universe or GitHub with their dependencies.
 
 ```sh
 jarviz que "Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?"
@@ -31,6 +33,7 @@ that is not a security sandbox yet.
 |---|---|---|
 | `core/` | the jarviz program (Rust) | all rights reserved |
 | `r/`, `clients/` | R, C++, Go, TypeScript, Java, Python and Rust clients | all rights reserved for now |
+| `.github/workflows/bench.yml` | reruns every benchmark nightly and commits `BENCH.md` | |
 | `bench/` | benchmarks and acceptance tests; results in `BENCH.md` | |
 
 Measured numbers are in [BENCH.md](BENCH.md), produced by the scripts, never typed.

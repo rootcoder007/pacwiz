@@ -1,0 +1,79 @@
+name: bench
+# Runs every benchmark and acceptance test and commits the regenerated BENCH.md when it changed.
+# Numbers come only from these scripts; the machine they ran on is written at the top of each table.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["core/**", "clients/**", "r/**", "bench/**", ".github/workflows/bench.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bench
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # prebuilt Linux binaries for R packages (Posit Package Manager)
+      JARVIZ_CRAN: https://packagemanager.posit.co/cran/__linux__/noble/latest
+      BENCH_CRAN: https://packagemanager.posit.co/cran/__linux__/noble/latest
+      JARVIZ_HOME: ${{ github.workspace }}/.jzhome
+      JARVIZ_NO_PROMPT: "1"
+      JARVIZ_TIMEOUT: "5400"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: astral-sh/setup-uv@v6
+      - name: system libraries the reference packages need
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libuv1-dev libgdal-dev libgeos-dev libproj-dev libudunits2-dev libgit2-dev libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev libharfbuzz-dev libfribidi-dev
+      - name: build jarviz
+        working-directory: core
+        run: cargo build --release
+      - name: R tools for the benchmark scripts
+        run: Rscript -e 'install.packages(c("jsonlite", "remotes"))'
+      - name: R peers (load time, size)
+        run: Rscript bench/peers.R "$RUNNER_TEMP/peerlib"
+      - name: PyPI, npm, crates.io, Go peers and every client
+        run: python3 -I bench/eco.py core/target/release/jarviz
+      - name: crimlab acceptance (rebuild its reference values)
+        run: |
+          git clone -q --depth 1 https://github.com/rootcoder007/crimlab "$RUNNER_TEMP/crimlab"
+          python3 -I bench/crimlab_ref.py core/target/release/jarviz "$RUNNER_TEMP/crimlab" bench/out/crimlab_ref.json || echo "acceptance did not pass; BENCH.md records it"
+      - name: BENCH.md
+        run: Rscript bench/bench.R core/target/release/jarviz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: |
+            BENCH.md
+            bench/out/
+      - name: commit BENCH.md if it changed
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git diff --quiet BENCH.md && { echo "no change"; exit 0; }
+          git config user.name rootcoder007
+          git config user.email rootcoder007@users.noreply.github.com
+          git add BENCH.md
+          git commit -m "bench: regenerate BENCH.md"
+          git pull --rebase -q origin main
+          git push -q origin HEAD:main

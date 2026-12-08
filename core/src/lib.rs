@@ -3,6 +3,7 @@ pub mod agent;
 pub mod lab;
 pub mod mcp;
 pub mod ollama;
+pub mod poly;
 pub mod prov;
 pub mod skills;
 pub mod sys;

@@ -1,4 +1,4 @@
-//! The four tools every front end shares: find, help, run, install.
+//! The tools every front end shares: find, help, run, install, skill, updates.
 
 use crate::lab::{rq, valid_pkg, Lab};
 use serde_json::{json, Value};
@@ -10,14 +10,14 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
     let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let mut v = vec![
         json!({"name": "find",
-               "description": "Search CRAN and r-universe for R packages on a topic. Returns package names, titles and how many packages depend on each.",
-               "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression'"}}), &["query"])}),
+               "description": "Search for packages. ecosystem r (default): CRAN and r-universe by topic, with how many packages depend on each. npm: the npm registry by topic. pypi: an exact PyPI name lookup (PyPI has no search).",
+               "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression', or a PyPI name"}, "ecosystem": {"type": "string", "enum": ["r", "npm", "pypi"]}}), &["query"])}),
         json!({"name": "help",
-               "description": "Read R documentation of an installed package. With only pkg: version, title and exported functions. With pkg and topic: the full help page as text.",
-               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}}), &["pkg"])}),
+               "description": "Read documentation of an installed package. lang r (default): with only pkg, version, title and exported functions; with topic, the help page. python: pydoc of the module (or module.topic). node: the package README.",
+               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node"]}}), &["pkg"])}),
         json!({"name": "run",
-               "description": "Run R code in a new R process and return printed output, warnings and errors. Nothing persists between calls: load packages and data in every call. Print only what you need.",
-               "schema": obj(json!({"code": {"type": "string"}}), &["code"])}),
+               "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own Python environment) or node (ES module, the lab's own node_modules). Nothing persists between calls: load packages and data in every call. Print only what you need.",
+               "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from jarviz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
@@ -27,7 +27,7 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_install {
         v.push(json!({"name": "install",
-               "description": "Install R packages into this lab's throwaway library (the user's own library is never changed). Give CRAN names, user/pkg for a package from that user's r-universe (as find shows it), or github:owner/repo[/subdir][@ref] for a GitHub-only package. Already installed packages are skipped.",
+               "description": "Install packages into this lab only (the user's own libraries are never changed). R: CRAN names, user/pkg for an r-universe, or github:owner/repo[/subdir][@ref]. Python: pypi:name or pypi:name==version. Node: npm:name or npm:name@version. Already installed R packages are skipped.",
                "schema": obj(json!({"pkgs": {"type": "array", "items": {"type": "string"}}}), &["pkgs"])}));
     }
     v
@@ -42,10 +42,20 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             .to_string()
     };
     match name {
+        "find" if matches!(s("ecosystem").as_str(), "npm" | "pypi") => {
+            match crate::poly::find(&s("ecosystem"), &s("query")) {
+                Ok(t) => (t, false),
+                Err(e) => (format!("search failed: {e}"), true),
+            }
+        }
         "find" => match find(&s("query")) {
             Ok(t) => (t, false),
             Err(e) => (format!("search failed: {e}"), true),
         },
+        "help" if matches!(s("lang").as_str(), "python" | "node") => {
+            let o = crate::poly::help(lab, &s("lang"), &s("pkg"), &s("topic"));
+            (o.text(), !o.ok())
+        }
         "help" => {
             let (pkg, topic) = (s("pkg"), s("topic"));
             if !valid_pkg(&pkg) {
@@ -59,7 +69,7 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             if code.trim().is_empty() {
                 return ("no code given".into(), true);
             }
-            let o = lab.run_r("run", &code, &json!({"code": code}));
+            let o = crate::poly::run(lab, &s("lang"), &code);
             (o.text(), !o.ok())
         }
         "skill" => match crate::skills::read(&crate::lab::home(), &s("name")) {
@@ -87,7 +97,7 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
                 Some(Value::String(one)) => vec![one.clone()],
                 _ => vec![],
             };
-            let o = lab.install(&pkgs);
+            let o = crate::poly::install(lab, &pkgs);
             (o.text(), !o.ok())
         }
         "install" => (

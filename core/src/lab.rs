@@ -269,7 +269,7 @@ pub fn install_code(lib: &str, pkgs: &[String]) -> Result<String, String> {
     }
     repos.push(rq(&cran()));
     let mut code = format!(
-        "lib <- {lib}\nrepos <- c({})\nnc <- max(1L, parallel::detectCores() - 1L)\nwant <- c({})\nneed <- setdiff(want, rownames(utils::installed.packages()))\nif (length(need)) utils::install.packages(need, lib = lib, repos = repos, Ncpus = nc)\n",
+        "lib <- {lib}\n# the user agent R itself sends, so package managers that serve binaries by R version (Posit) can\nif (is.null(getOption(\"HTTPUserAgent\")) || !grepl(\"^R/\", getOption(\"HTTPUserAgent\"))) options(HTTPUserAgent = sprintf(\"R/%s R (%s)\", getRversion(), paste(getRversion(), R.version[[\"platform\"]], R.version[[\"arch\"]], R.version[[\"os\"]])))\nrepos <- c({})\nnc <- max(1L, parallel::detectCores() - 1L)\nwant <- c({})\nneed <- setdiff(want, rownames(utils::installed.packages()))\nif (length(need)) utils::install.packages(need, lib = lib, repos = repos, Ncpus = nc)\n",
         repos.join(", "),
         names.join(", ")
     );
@@ -427,6 +427,21 @@ impl Lab {
         out
     }
 
+    /// The next step number (steps count across every language in the lab).
+    pub fn next_step(&mut self) -> u32 {
+        self.step += 1;
+        self.step
+    }
+
+    /// Append one step to the lab record.
+    pub fn record(&self, n: u32, kind: &str, input: &Value, out: &Out, pkgs: Vec<String>) {
+        self.log(json!({
+            "step": n, "tool": kind, "input": input, "status": out.status,
+            "timed_out": out.timed_out, "secs": (out.secs * 1000.0).round() / 1000.0,
+            "stdout": out.stdout, "stderr": out.stderr, "pkgs": pkgs,
+        }));
+    }
+
     fn log(&self, rec: Value) {
         if let Ok(mut f) = OpenOptions::new()
             .create(true)
@@ -460,17 +475,23 @@ pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
                             .collect()
                     })
                     .unwrap_or_default();
-                lab.install(&p)
+                crate::poly::install(&mut lab, &p)
             }
-            Some("run") => lab.run_r(
-                "run",
+            Some("run") => crate::poly::run(
+                &mut lab,
+                r["input"]["lang"].as_str().unwrap_or("r"),
                 r["input"]["code"].as_str().unwrap_or(""),
-                &r["input"],
             ),
             _ => continue,
         };
         let was = r["stdout"].as_str().unwrap_or("");
-        let eq = out.stdout == was && out.ok() == (r["status"] == 0);
+        // installs print timings and download sizes: compare whether they worked; runs: the output too
+        let worked = out.ok() == (r["status"] == 0);
+        let eq = if r["tool"] == "install" {
+            worked
+        } else {
+            worked && out.stdout == was
+        };
         same &= eq;
         rep.push_str(&format!(
             "step {step} {}: {} ({:.1} s)\n",
