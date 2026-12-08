@@ -1,5 +1,5 @@
 # Install jarwiz on Windows (no administrator rights):
-#   irm https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.ps1 | iex
+#   irm https://jarwiz.crimlab.dev/install.ps1 | iex
 # Downloads the release, checks its SHA-256, puts it in %LOCALAPPDATA%\jarwiz\bin and adds that to PATH.
 $ErrorActionPreference = 'Stop'
 $repo = 'rootcoder007/jarwiz'
