@@ -1,7 +1,7 @@
 //! Every parser of outside text: package-manager output, build logs, model replies, names.
 //! Must never panic; checks the invariants each one promises.
 #![no_main]
-use jarwiz::{lab, ollama, prov, sys, up};
+use pacwiz::{lab, ollama, prov, sys, up};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

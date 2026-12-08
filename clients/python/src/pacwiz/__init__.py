@@ -1,9 +1,9 @@
-"""Python client for the jarwiz program.
+"""Python client for the pacwiz program.
 
-Starts ``jarwiz serve`` and talks MCP (JSON-RPC lines on stdin/stdout). Standard library only.
+Starts ``pacwiz serve`` and talks MCP (JSON-RPC lines on stdin/stdout). Standard library only.
 
-    from jarwiz import Jarwiz, que
-    with Jarwiz() as j:
+    from pacwiz import Pacwiz, que
+    with Pacwiz() as j:
         print(j.run("summary(lm(mpg ~ wt, mtcars))").text)
     print(que("Do lm() and glm() agree on mpg ~ wt?").answer)
 """
@@ -18,12 +18,12 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 __version__ = "0.1.0"
-__all__ = ["Jarwiz", "Result", "Answer", "que", "bin_path"]
+__all__ = ["Pacwiz", "Result", "Answer", "que", "bin_path"]
 
 
 def bin_path() -> str:
-    """The jarwiz program to run: $JARWIZ_CORE, else ``jarwiz`` on PATH."""
-    return os.environ.get("JARWIZ_CORE") or "jarwiz"
+    """The pacwiz program to run: $PACWIZ_CORE, else ``pacwiz`` on PATH."""
+    return os.environ.get("PACWIZ_CORE") or "pacwiz"
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ class Result:
 
 @dataclass(frozen=True)
 class Answer:
-    """What ``jarwiz que --json`` returns."""
+    """What ``pacwiz que --json`` returns."""
 
     answer: str
     model: str = ""
@@ -49,8 +49,8 @@ class Answer:
     extra: dict = field(default_factory=dict)
 
 
-class Jarwiz:
-    """One running ``jarwiz serve`` with its own lab. Use as a context manager."""
+class Pacwiz:
+    """One running ``pacwiz serve`` with its own lab. Use as a context manager."""
 
     def __init__(self, allow_install: bool = False) -> None:
         cmd = [bin_path(), "serve"] + (["--allow-install"] if allow_install else [])
@@ -72,7 +72,7 @@ class Jarwiz:
             self._p.stdin.flush()
             line = self._p.stdout.readline()
         if not line:
-            raise RuntimeError("jarwiz closed")
+            raise RuntimeError("pacwiz closed")
         r = json.loads(line)
         if r.get("error"):
             raise RuntimeError(r["error"].get("message", "error"))
@@ -107,7 +107,7 @@ class Jarwiz:
         if self._p.stdout:
             self._p.stdout.close()
 
-    def __enter__(self) -> "Jarwiz":
+    def __enter__(self) -> "Pacwiz":
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -115,7 +115,7 @@ class Jarwiz:
 
 
 def que(question: str, model: Optional[str] = None, allow_install: bool = False) -> Answer:
-    """Ask a model a question; ``model=None`` lets jarwiz choose."""
+    """Ask a model a question; ``model=None`` lets pacwiz choose."""
     cmd = [bin_path(), "que", "--json", "-q"]
     if model:
         cmd += ["-m", model]
@@ -123,7 +123,7 @@ def que(question: str, model: Optional[str] = None, allow_install: bool = False)
         cmd.append("--allow-install")
     out = subprocess.run(cmd + [question], capture_output=True, text=True, encoding="utf-8")
     if out.returncode != 0:
-        raise RuntimeError(f"jarwiz que failed: {out.stderr.strip()}")
+        raise RuntimeError(f"pacwiz que failed: {out.stderr.strip()}")
     d = json.loads(out.stdout)
     known = {k: d.pop(k) for k in list(d) if k in Answer.__dataclass_fields__ and k != "extra"}
     return Answer(**known, extra=d)

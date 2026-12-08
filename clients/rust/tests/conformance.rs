@@ -1,18 +1,18 @@
-//! Conformance checks shared by every client. Skipped when the jarwiz program is missing.
+//! Conformance checks shared by every client. Skipped when the pacwiz program is missing.
 
-use jarwiz::{que, Client};
+use pacwiz::{que, Client};
 
 fn home() {
     let d = std::env::temp_dir().join(format!("jz-rs-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    std::env::set_var("JARWIZ_HOME", &d);
+    std::env::set_var("PACWIZ_HOME", &d);
 }
 
 #[test]
 fn conformance_and_que() {
     home();
     let Ok(mut j) = Client::start(false) else {
-        eprintln!("skip: jarwiz program not found");
+        eprintln!("skip: pacwiz program not found");
         return;
     };
     assert_eq!(
@@ -36,7 +36,7 @@ fn conformance_and_que() {
         r#"[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]"#,
     )
     .unwrap();
-    std::env::set_var("JARWIZ_MOCK", &f);
+    std::env::set_var("PACWIZ_MOCK", &f);
     let a = que("x", Some("mock"), false).unwrap();
     assert_eq!(a["answer"], "done");
     assert_eq!(a["steps"], 2);

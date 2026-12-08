@@ -1,12 +1,12 @@
 [package]
-name = "jarwiz"
+name = "pacwiz"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license-file = "LICENSE"
 publish = false
-description = "Rust client for the jarwiz program: let any AI model try packages in a throwaway library, with a replayable record"
-repository = "https://github.com/rootcoder007/jarwiz"
+description = "Rust client for the pacwiz program: let any AI model try packages in a throwaway library, with a replayable record"
+repository = "https://github.com/rootcoder007/pacwiz"
 readme = "README.md"
 keywords = ["llm", "mcp", "r", "agent", "reproducibility"]
 categories = ["science", "development-tools"]

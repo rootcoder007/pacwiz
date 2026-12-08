@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: jarwiz-linux-x86_64 }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: jarwiz-linux-aarch64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: jarwiz-macos-aarch64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, asset: jarwiz-macos-x86_64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: jarwiz-windows-x86_64.exe }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: pacwiz-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: pacwiz-linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: pacwiz-macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: pacwiz-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: pacwiz-windows-x86_64.exe }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -34,7 +34,7 @@ jobs:
         run: |
           cargo build --release --target ${{ matrix.target }}
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
-          cp target/${{ matrix.target }}/release/jarwiz$ext ../${{ matrix.asset }}
+          cp target/${{ matrix.target }}/release/pacwiz$ext ../${{ matrix.asset }}
           cd .. && (sha256sum ${{ matrix.asset }} 2>/dev/null || shasum -a 256 ${{ matrix.asset }}) > ${{ matrix.asset }}.sha256
           ./${{ matrix.asset }} version || true
       - uses: actions/upload-artifact@v4
@@ -54,4 +54,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "jarwiz ${GITHUB_REF_NAME#v}" --notes "Binaries for Linux (x86_64, aarch64; static), macOS (arm64, x86_64) and Windows (x86_64), each with a SHA-256 file. R users: jarwiz::install_core()."
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "pacwiz ${GITHUB_REF_NAME#v}" --notes "Binaries for Linux (x86_64, aarch64; static), macOS (arm64, x86_64) and Windows (x86_64), each with a SHA-256 file. R users: pacwiz::install_core()."

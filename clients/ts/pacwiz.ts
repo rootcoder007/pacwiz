@@ -1,4 +1,4 @@
-// TypeScript client for the jarwiz program: starts `jarwiz serve` and talks MCP over stdio.
+// TypeScript client for the pacwiz program: starts `pacwiz serve` and talks MCP over stdio.
 // Node 22.6+ runs this .ts file directly; any TypeScript build works too. No dependencies.
 import { spawn, execFile, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
@@ -10,9 +10,9 @@ export interface Answer {
   tokens_in: number; tokens_out: number; cost_usd: number | null; secs: number;
 }
 
-export const bin = (): string => process.env.JARWIZ_CORE || "jarwiz";
+export const bin = (): string => process.env.PACWIZ_CORE || "pacwiz";
 
-export class Jarwiz {
+export class Pacwiz {
   private proc: ChildProcessByStdio<Writable, Readable, null>;
   private lines: Interface;
   private id = 0;
@@ -28,9 +28,9 @@ export class Jarwiz {
     });
   }
 
-  /** Start `jarwiz serve` and complete the MCP handshake. */
-  static async start(allowInstall = false): Promise<Jarwiz> {
-    const j = new Jarwiz(allowInstall);
+  /** Start `pacwiz serve` and complete the MCP handshake. */
+  static async start(allowInstall = false): Promise<Pacwiz> {
+    const j = new Pacwiz(allowInstall);
     await new Promise<void>((ok, bad) => {
       j.proc.once("error", (e) => bad(new Error(`cannot start ${bin()}: ${e.message}`)));
       j.proc.once("spawn", () => ok());
@@ -66,7 +66,7 @@ export class Jarwiz {
   }
 }
 
-/** Ask a model a question; model undefined lets jarwiz choose. */
+/** Ask a model a question; model undefined lets pacwiz choose. */
 export function que(question: string, model?: string, allowInstall = false): Promise<Answer> {
   const args = ["que", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), question];
   return new Promise((ok, bad) =>

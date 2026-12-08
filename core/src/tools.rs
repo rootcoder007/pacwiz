@@ -20,14 +20,14 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
-           "description": "Read a skill: written know-how for a kind of task (from jarwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
+           "description": "Read a skill: written know-how for a kind of task (from pacwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
            "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
     v.push(json!({"name": "updates",
-           "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarwiz up --apply`.",
+           "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `pacwiz up --apply`.",
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_update {
         v.push(json!({"name": "update",
-               "description": "Apply updates (jarwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
+               "description": "Apply updates (pacwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
                "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "e.g. [\"r\", \"npm\"]; required: name them"}}), &["managers"])}));
     }
     if allow_install {
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn bad_calls_are_errors_not_panics() {
-        let home = std::env::temp_dir().join(format!("jarwiz-test-tools-{}", crate::lab::now_id()));
+        let home = std::env::temp_dir().join(format!("pacwiz-test-tools-{}", crate::lab::now_id()));
         let mut lab = Lab::new(&home, false).unwrap();
         assert!(call(&mut lab, "nope", &json!({})).1);
         assert!(call(&mut lab, "run", &Value::Null).1);

@@ -231,7 +231,7 @@ fn py_exe(lab: &Lab) -> PathBuf {
 }
 
 fn python() -> String {
-    std::env::var("JARWIZ_PYTHON").unwrap_or_else(|_| {
+    std::env::var("PACWIZ_PYTHON").unwrap_or_else(|_| {
         if cfg!(windows) {
             "python".into()
         } else {
@@ -271,7 +271,7 @@ fn ensure_node(lab: &Lab) -> Result<(), String> {
     if !pj.exists() {
         fs::write(
             &pj,
-            r#"{"name":"jarwiz-lab","private":true,"type":"module"}"#,
+            r#"{"name":"pacwiz-lab","private":true,"type":"module"}"#,
         )
         .map_err(|e| e.to_string())?;
     }
@@ -516,7 +516,7 @@ fn versions(lab: &Lab, lang: &str) -> Vec<String> {
 /// Install a mixed list: pypi:NAME and npm:NAME here, the rest (CRAN, r-universe, GitHub) in R.
 pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
     if lab.here {
-        // where packages usually live (jarwiz add), recorded like any lab step
+        // where packages usually live (pacwiz add), recorded like any lab step
         let n = lab.next_step();
         let o = crate::pkgs::add(pkgs, lab.live);
         lab.record(
@@ -929,7 +929,7 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
         }
         "crates" => {
             let r: Value = ureq::get("https://crates.io/api/v1/crates")
-                .set("User-Agent", "jarwiz")
+                .set("User-Agent", "pacwiz")
                 .query("q", q)
                 .query("per_page", "12")
                 .timeout(Duration::from_secs(20))
@@ -1112,7 +1112,7 @@ mod tests {
     }
 
     fn home(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("jarwiz-test-poly-{tag}-{}", crate::lab::now_id()))
+        std::env::temp_dir().join(format!("pacwiz-test-poly-{tag}-{}", crate::lab::now_id()))
     }
 
     #[test]

@@ -1,10 +1,10 @@
 core <- function() {
-  p <- getOption("jarwiz.core", Sys.getenv("JARWIZ_CORE"))
+  p <- getOption("pacwiz.core", Sys.getenv("PACWIZ_CORE"))
   if (nzchar(p) && file.exists(p)) return(normalizePath(p))
-  p <- Sys.which("jarwiz")
+  p <- Sys.which("pacwiz")
   if (nzchar(p)) return(unname(p))
-  p <- file.path(tools::R_user_dir("jarwiz", "data"), "bin",
-                 if (.Platform$OS.type == "windows") "jarwiz.exe" else "jarwiz")
+  p <- file.path(tools::R_user_dir("pacwiz", "data"), "bin",
+                 if (.Platform$OS.type == "windows") "pacwiz.exe" else "pacwiz")
   if (file.exists(p)) return(p)
   ""
 }
@@ -12,27 +12,27 @@ core <- function() {
 core_path <- function() {
   p <- core()
   if (!nzchar(p)) {
-    stop("the jarwiz program was not found. Run jarwiz::install_core(), put it on PATH, ",
-         "or set options(jarwiz.core = \"/path/to/jarwiz\").", call. = FALSE)
+    stop("the pacwiz program was not found. Run pacwiz::install_core(), put it on PATH, ",
+         "or set options(pacwiz.core = \"/path/to/pacwiz\").", call. = FALSE)
   }
   p
 }
 
 home <- function() {
-  h <- Sys.getenv("JARWIZ_HOME")
-  if (nzchar(h)) h else tools::R_user_dir("jarwiz", "data")
+  h <- Sys.getenv("PACWIZ_HOME")
+  if (nzchar(h)) h else tools::R_user_dir("pacwiz", "data")
 }
 
 call_core <- function(args, input = NULL) {
   out <- tempfile()
   err <- tempfile()
   on.exit(unlink(c(out, err)))
-  keep <- Sys.getenv(c("JARWIZ_HOME", "JARWIZ_RSCRIPT"), unset = NA)
+  keep <- Sys.getenv(c("PACWIZ_HOME", "PACWIZ_RSCRIPT"), unset = NA)
   on.exit(for (k in names(keep)) {
     if (is.na(keep[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, as.list(keep[k]))
   }, add = TRUE)
-  Sys.setenv(JARWIZ_HOME = home(),
-             JARWIZ_RSCRIPT = file.path(R.home("bin"), "Rscript"))
+  Sys.setenv(PACWIZ_HOME = home(),
+             PACWIZ_RSCRIPT = file.path(R.home("bin"), "Rscript"))
   inf <- NULL
   if (!is.null(input)) {
     inf <- tempfile()
@@ -54,10 +54,10 @@ que <- function(question, model = NULL, install = FALSE, steps = 25L) {
   r <- call_core(c(args, question))
   if (r$status != 0L) stop(r$stderr, call. = FALSE)
   res <- jsonlite::fromJSON(r$stdout)
-  structure(res, class = "jarwiz_que")
+  structure(res, class = "pacwiz_que")
 }
 
-print.jarwiz_que <- function(x, ...) {
+print.pacwiz_que <- function(x, ...) {
   cat(x$answer, "\n\n", sep = "")
   cat(sprintf("[%s | %d steps | %s tokens in, %s out | %.1f s | lab %s]\n",
               x$model, x$steps, x$tokens_in, x$tokens_out, x$secs, x$lab))
@@ -68,10 +68,10 @@ run <- function(code) {
   stopifnot(is.character(code))
   r <- call_core(c("run", "-q", "-"), input = code)
   structure(list(ok = r$status == 0L, output = r$stdout, messages = r$stderr),
-            class = "jarwiz_run")
+            class = "pacwiz_run")
 }
 
-print.jarwiz_run <- function(x, ...) {
+print.pacwiz_run <- function(x, ...) {
   if (nzchar(x$output)) cat(x$output, "\n", sep = "")
   if (nzchar(x$messages)) message(x$messages)
   invisible(x)
@@ -100,7 +100,7 @@ asset <- function() {
   m <- tolower(Sys.info()[["machine"]])
   arch <- if (m %in% c("arm64", "aarch64")) "aarch64" else if (m %in% c("x86_64", "amd64", "x86-64")) "x86_64" else m
   os <- switch(s, Linux = "linux", Darwin = "macos", Windows = "windows", tolower(s))
-  paste0("jarwiz-", os, "-", arch, if (os == "windows") ".exe" else "")
+  paste0("pacwiz-", os, "-", arch, if (os == "windows") ".exe" else "")
 }
 
 url_ok <- function(u) {
@@ -110,19 +110,19 @@ url_ok <- function(u) {
 
 install_core <- function(version = "latest", ask = interactive()) {
   a <- asset()
-  base <- "https://github.com/rootcoder007/jarwiz/releases"
+  base <- "https://github.com/rootcoder007/pacwiz/releases"
   url <- if (identical(version, "latest")) paste0(base, "/latest/download/", a) else
     if (identical(version, "dev")) paste0(base, "/download/dev/", a) else
     paste0(base, "/download/v", sub("^v", "", version), "/", a)
   # no real release yet: the newest build of main (the dev pre-release)
   if (identical(version, "latest") && !url_ok(url)) url <- paste0(base, "/download/dev/", a)
-  dir <- file.path(tools::R_user_dir("jarwiz", "data"), "bin")
-  dest <- file.path(dir, if (grepl("windows", a)) "jarwiz.exe" else "jarwiz")
-  if (ask && !isTRUE(utils::askYesNo(sprintf("Download the jarwiz program from\n  %s\nto\n  %s ?", url, dest)))) {
+  dir <- file.path(tools::R_user_dir("pacwiz", "data"), "bin")
+  dest <- file.path(dir, if (grepl("windows", a)) "pacwiz.exe" else "pacwiz")
+  if (ask && !isTRUE(utils::askYesNo(sprintf("Download the pacwiz program from\n  %s\nto\n  %s ?", url, dest)))) {
     return(invisible(FALSE))
   }
-  if (!ask && !interactive() && !isTRUE(getOption("jarwiz.allow_download"))) {
-    stop("not downloading without asking: call install_core(ask = TRUE), or set options(jarwiz.allow_download = TRUE)", call. = FALSE)
+  if (!ask && !interactive() && !isTRUE(getOption("pacwiz.allow_download"))) {
+    stop("not downloading without asking: call install_core(ask = TRUE), or set options(pacwiz.allow_download = TRUE)", call. = FALSE)
   }
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile()
@@ -136,6 +136,6 @@ install_core <- function(version = "latest", ask = interactive()) {
   }
   file.copy(tmp, dest, overwrite = TRUE)
   Sys.chmod(dest, "755")
-  message("jarwiz program installed: ", dest)
+  message("pacwiz program installed: ", dest)
   invisible(dest)
 }

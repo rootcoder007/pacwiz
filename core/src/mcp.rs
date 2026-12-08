@@ -1,5 +1,5 @@
 //! MCP server over stdio: newline-delimited JSON-RPC 2.0. Claude Code, Codex, Gemini CLI and every
-//! language client talk to jarwiz through this.
+//! language client talk to pacwiz through this.
 
 use crate::lab::Lab;
 use crate::tools;
@@ -66,7 +66,7 @@ pub fn handle(st: &mut State, line: &str) -> Option<Value> {
             ok(json!({
                 "protocolVersion": v,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "jarwiz", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "pacwiz", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": crate::agent::system(),
             }))
         }
@@ -115,7 +115,7 @@ mod tests {
 
     fn st() -> State {
         State::new(
-            std::env::temp_dir().join(format!("jarwiz-test-mcp-{}", crate::lab::now_id())),
+            std::env::temp_dir().join(format!("pacwiz-test-mcp-{}", crate::lab::now_id())),
             None,
             false,
         )

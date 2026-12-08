@@ -1,15 +1,15 @@
 #!/bin/sh
-# Install jarwiz into ~/.local/bin (no sudo):
-#   curl -fsSL https://jarwiz.crimlab.dev/install.sh | sh
+# Install pacwiz into ~/.local/bin (no sudo):
+#   curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 # Downloads the release for this system (or, until there is one, the newest build of main: the
 # dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust and git are installed (under a minute), with a progress bar.
-# Settings: JARWIZ_VERSION (latest, dev or a version; default latest), JARWIZ_BIN_DIR (default
-# ~/.local/bin), JARWIZ_FROM_SOURCE=1 (compile even when a build exists).
+# Settings: PACWIZ_VERSION (latest, dev or a version; default latest), PACWIZ_BIN_DIR (default
+# ~/.local/bin), PACWIZ_FROM_SOURCE=1 (compile even when a build exists).
 set -eu
 
-REPO=rootcoder007/jarwiz
-BIN_DIR=${JARWIZ_BIN_DIR:-$HOME/.local/bin}
-VERSION=${JARWIZ_VERSION:-latest}
+REPO=rootcoder007/pacwiz
+BIN_DIR=${PACWIZ_BIN_DIR:-$HOME/.local/bin}
+VERSION=${PACWIZ_VERSION:-latest}
 
 # ---- looks: colour and animation only on a terminal, never with NO_COLOR
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -18,7 +18,7 @@ else
   TTY=0; A=; I=; D=; O=
 fi
 say() { printf '%s\n' "$*"; }
-die() { printf '%s\n' "${A}jarwiz install:${O} $*" >&2; exit 1; }
+die() { printf '%s\n' "${A}pacwiz install:${O} $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 now() { date +%s; }
 spin_char() {
@@ -101,7 +101,7 @@ case "$(uname -m)" in
   aarch64 | arm64) arch=aarch64 ;;
   *) die "no build for $(uname -m) yet" ;;
 esac
-asset="jarwiz-$os-$arch"
+asset="pacwiz-$os-$arch"
 case $VERSION in
   latest) url="https://github.com/$REPO/releases/latest/download/$asset" ;;
   dev) url="https://github.com/$REPO/releases/download/dev/$asset" ;;
@@ -115,7 +115,7 @@ mkdir -p "$BIN_DIR"
 sha() { if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 say ""
-say "  ${I}jarwiz${O} ${D}installer · $os $arch${O}"
+say "  ${I}pacwiz${O} ${D}installer · $os $arch${O}"
 say ""
 start=$(now)
 
@@ -124,28 +124,28 @@ if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; the
   url="https://github.com/$REPO/releases/download/dev/$asset"
   say "  ${D}No release yet: taking the newest build of main (the dev pre-release).${O}"
 fi
-if [ -z "${JARWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/null; then
+if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/null; then
   # a build exists: about a second
   size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
-  step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/jarwiz" -- curl -fsSL -o "${tmp}/jarwiz" "${url}"
+  step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/pacwiz" -- curl -fsSL -o "${tmp}/pacwiz" "${url}"
   curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
-  [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/jarwiz")" ] || die "checksum mismatch: refusing to install"
+  [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
   say ""
   printf '  %s%-28s %-10s %s%s\n' "${I}" "File" "Size" "Check" "${O}"
-  printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/jarwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"
+  printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/pacwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"
   say ""
-  install -m 0755 "${tmp}/jarwiz" "${BIN_DIR}/jarwiz"
+  install -m 0755 "${tmp}/pacwiz" "${BIN_DIR}/pacwiz"
 elif have cargo && have git; then
-  say "  ${D}No build for ${asset} to download, so jarwiz is compiled from source (under a minute).${O}"
+  say "  ${D}No build for ${asset} to download, so pacwiz is compiled from source (under a minute).${O}"
   step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
   # crates this machine will compile (the lock file also lists other platforms' crates)
   total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
   step "Building" "${tmp}/build.log" "${total}" crates - -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
-  install -m 0755 "$tmp/src/core/target/quick/jarwiz" "$BIN_DIR/jarwiz"
+  install -m 0755 "$tmp/src/core/target/quick/pacwiz" "$BIN_DIR/pacwiz"
 else
   die "no release for $asset yet, and building from source needs Rust (https://rustup.rs) and git"
 fi
-say "  ${A}✓${O} Installed $BIN_DIR/jarwiz ${D}($(($(now) - start))s in all)${O}"
+say "  ${A}✓${O} Installed $BIN_DIR/pacwiz ${D}($(($(now) - start))s in all)${O}"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) on_path=1 ;;
@@ -155,14 +155,14 @@ if [ $on_path = 0 ]; then
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     [ -f "$rc" ] || continue
     # shellcheck disable=SC2016 # $PATH is meant literally: the shell expands it when the file runs
-    grep -qs "$BIN_DIR" "$rc" || printf '\nexport PATH="%s:$PATH"  # jarwiz\n' "$BIN_DIR" >> "$rc"
+    grep -qs "$BIN_DIR" "$rc" || printf '\nexport PATH="%s:$PATH"  # pacwiz\n' "$BIN_DIR" >> "$rc"
     say "  ${A}✓${O} Added $BIN_DIR to PATH in $rc"
   done
 fi
 say ""
 
 # the banner: the program draws it (animated on a terminal)
-"$BIN_DIR/jarwiz" banner
+"$BIN_DIR/pacwiz" banner
 [ $on_path = 1 ] || say "
 Installed. Open a new terminal, then run:
-  jarwiz"
+  pacwiz"

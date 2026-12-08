@@ -1,6 +1,6 @@
 //! System packages: find the OS package manager, map missing C headers to its package names,
 //! ask the user in the terminal, and run the install with sudo attached to that terminal.
-//! jarwiz never reads or stores a password: sudo asks for it directly, hidden.
+//! pacwiz never reads or stores a password: sudo asks for it directly, hidden.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::Command;
@@ -164,9 +164,9 @@ pub fn hints(log: &str) -> String {
     out.join("\n")
 }
 
-/// Can we talk to a person? (stderr is a terminal, and JARWIZ_NO_PROMPT is unset)
+/// Can we talk to a person? (stderr is a terminal, and PACWIZ_NO_PROMPT is unset)
 pub fn interactive() -> bool {
-    std::io::stderr().is_terminal() && std::env::var_os("JARWIZ_NO_PROMPT").is_none()
+    std::io::stderr().is_terminal() && std::env::var_os("PACWIZ_NO_PROMPT").is_none()
 }
 
 /// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe.
@@ -220,7 +220,7 @@ pub fn run_attached(cmd: &[String]) -> bool {
     if let Ok(tty) = std::fs::File::open("/dev/tty") {
         c.stdin(tty);
     }
-    // stdout goes to stderr: under `jarwiz serve`, stdout carries the MCP protocol
+    // stdout goes to stderr: under `pacwiz serve`, stdout carries the MCP protocol
     c.stdout(std::process::Stdio::from(std::io::stderr()))
         .stderr(std::process::Stdio::inherit());
     c.status().map(|s| s.success()).unwrap_or(false)
@@ -241,12 +241,12 @@ pub fn offer(log: &str) -> bool {
     }
     let cmd = install_cmd(&pm, &pkgs);
     let how = if cmd[0] == "sudo" {
-        " (sudo will ask for your password; jarwiz never sees it)"
+        " (sudo will ask for your password; pacwiz never sees it)"
     } else {
         ""
     };
     if !ask(&format!(
-        "\n  jarwiz: the build needs system package(s) {} from {}{how}. Install now?",
+        "\n  pacwiz: the build needs system package(s) {} from {}{how}. Install now?",
         pkgs.join(" "),
         pm.name
     )) {

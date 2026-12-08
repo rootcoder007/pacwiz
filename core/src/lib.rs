@@ -1,4 +1,4 @@
-//! jarwiz core as a library: the program (`main.rs`) and the fuzz targets use it.
+//! pacwiz core as a library: the program (`main.rs`) and the fuzz targets use it.
 pub mod agent;
 pub mod banner;
 pub mod config;

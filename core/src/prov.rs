@@ -2,7 +2,7 @@
 //! ollama    = Ollama native /api/chat: local models, cloud models via the local server, or ollama.com directly
 //! compat    = any OpenAI-compatible /chat/completions server (OpenAI, OpenRouter, vLLM, LM Studio, Groq)
 //! anthropic = Anthropic Messages API (raw HTTP; no official Rust SDK)
-//! claude    = Claude Code CLI, which drives jarwiz through MCP (handled in agent.rs)
+//! claude    = Claude Code CLI, which drives pacwiz through MCP (handled in agent.rs)
 //! mock      = scripted replies for tests and CI
 
 use serde_json::{json, Value};
@@ -86,7 +86,7 @@ impl Prov {
 
     /// "provider:model", or None to detect what this machine has.
     pub fn parse(spec: Option<&str>) -> Result<Prov, String> {
-        let spec = match spec.map(String::from).or_else(|| env("JARWIZ_MODEL")) {
+        let spec = match spec.map(String::from).or_else(|| env("PACWIZ_MODEL")) {
             Some(s) => s,
             None => return Prov::detect(),
         };
@@ -110,7 +110,7 @@ impl Prov {
             "ollama-cloud" => Prov::mk(Kind::Ollama, "ollama-cloud", "https://ollama.com", Some(need("OLLAMA_API_KEY")?), if m.is_empty() { "gpt-oss:120b" } else { m }),
             "openai" => Prov::mk(Kind::Compat, "openai", &env("OPENAI_BASE_URL").unwrap_or("https://api.openai.com/v1".into()), Some(need("OPENAI_API_KEY")?), if m.is_empty() { "gpt-5" } else { m }),
             "openrouter" => Prov::mk(Kind::Compat, "openrouter", "https://openrouter.ai/api/v1", Some(need("OPENROUTER_API_KEY")?), if m.is_empty() { "openrouter/auto" } else { m }),
-            "compat" => Prov::mk(Kind::Compat, "compat", &need("JARWIZ_BASE_URL")?, env("JARWIZ_API_KEY"), m),
+            "compat" => Prov::mk(Kind::Compat, "compat", &need("PACWIZ_BASE_URL")?, env("PACWIZ_API_KEY"), m),
             "anthropic" => {
                 let key = env("ANTHROPIC_API_KEY").or_else(|| env("ANTHROPIC_AUTH_TOKEN").map(|t| format!("Bearer {t}")));
                 Prov::mk(Kind::Anthropic, "anthropic", &env("ANTHROPIC_BASE_URL").unwrap_or("https://api.anthropic.com".into()), Some(key.ok_or("anthropic needs ANTHROPIC_API_KEY set")?), if m.is_empty() { ANTHROPIC_DEFAULT } else { m })
@@ -122,11 +122,11 @@ impl Prov {
                 Prov::mk(Kind::Claude, "claude", "", None, m)
             }
             "mock" => {
-                let f = need("JARWIZ_MOCK")?;
+                let f = need("PACWIZ_MOCK")?;
                 let txt = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
                 let v: Value = serde_json::from_str(&txt).map_err(|e| format!("{f}: {e}"))?;
                 let mut pv = Prov::mk(Kind::Mock, "mock", "", None, "");
-                pv.mock = v.as_array().cloned().ok_or("JARWIZ_MOCK must hold a JSON array")?;
+                pv.mock = v.as_array().cloned().ok_or("PACWIZ_MOCK must hold a JSON array")?;
                 pv
             }
             _ => return Err(format!("unknown provider {p:?}: use ollama, ollama-cloud, openai, openrouter, anthropic, claude, compat or mock")),
@@ -318,7 +318,7 @@ impl Prov {
         } else {
             hdr.push(("x-api-key".into(), key));
         }
-        // Server-side refusal fallback on current models; JARWIZ_NO_FALLBACK=1 turns it off.
+        // Server-side refusal fallback on current models; PACWIZ_NO_FALLBACK=1 turns it off.
         let fb = [
             "claude-opus-5-5",
             "claude-sonnet-5-5",
@@ -326,7 +326,7 @@ impl Prov {
             "claude-fable-5-1",
             "claude-opus-5",
         ];
-        if fb.contains(&self.model.as_str()) && env("JARWIZ_NO_FALLBACK").is_none() {
+        if fb.contains(&self.model.as_str()) && env("PACWIZ_NO_FALLBACK").is_none() {
             hdr.push((
                 "anthropic-beta".into(),
                 "server-side-fallback-2026-07-01".into(),
