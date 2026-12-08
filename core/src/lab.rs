@@ -16,6 +16,10 @@ pub struct Lab {
     pub lib: PathBuf,
     pub allow_install: bool,
     pub timeout: Duration,
+    /// show install progress on stderr
+    pub live: bool,
+    /// may ask the user (e.g. to install a missing system library)
+    pub interactive: bool,
     step: u32,
 }
 
@@ -105,6 +109,15 @@ fn kill_tree(pid: u32) {
 
 /// Run a command with a wall-clock limit; stdout/stderr read on threads so pipes never block.
 pub fn exec(cmd: &mut Command, limit: Duration) -> io::Result<Out> {
+    exec_live(cmd, limit, None)
+}
+
+/// As exec, and echo stderr lines that pass `live` to our stderr as they arrive (progress).
+pub fn exec_live(
+    cmd: &mut Command,
+    limit: Duration,
+    live: Option<fn(&str) -> bool>,
+) -> io::Result<Out> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -125,7 +138,28 @@ pub fn exec(cmd: &mut Command, limit: Duration) -> io::Result<Out> {
     });
     let rb = thread::spawn(move || {
         let mut b = Vec::new();
-        let _ = se.read_to_end(&mut b);
+        match live {
+            None => {
+                let _ = se.read_to_end(&mut b);
+            }
+            Some(f) => {
+                use std::io::BufRead;
+                let mut r = io::BufReader::new(se);
+                let mut line = Vec::new();
+                while r
+                    .read_until(b'\n', &mut line)
+                    .map(|n| n > 0)
+                    .unwrap_or(false)
+                {
+                    let l = String::from_utf8_lossy(&line);
+                    if f(&l) {
+                        eprint!("    | {l}");
+                    }
+                    b.extend_from_slice(&line);
+                    line.clear();
+                }
+            }
+        }
         b
     });
     let (tx, rx) = mpsc::channel();
@@ -175,6 +209,84 @@ pub fn valid_user(u: &str) -> bool {
     !u.is_empty() && u.len() <= 39 && u.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
+/// R code that installs `pkgs` into the library `lib` (an R expression), with dependencies:
+/// "pkg" from CRAN, "user/pkg" from that r-universe (then CRAN for its dependencies),
+/// "github:owner/repo[/subdir][@ref]" from GitHub through the remotes package.
+pub fn install_code(lib: &str, pkgs: &[String]) -> Result<String, String> {
+    if pkgs.is_empty() {
+        return Err("no packages given".into());
+    }
+    let (mut names, mut repos, mut gh) = (vec![], vec![], vec![]);
+    for p in pkgs {
+        if let Some(spec) = p.strip_prefix("github:") {
+            if !valid_github(spec) {
+                return Err(format!(
+                    "not a GitHub spec (owner/repo[/subdir][@ref]): {p:?}"
+                ));
+            }
+            gh.push(rq(spec));
+            continue;
+        }
+        let (user, name) = match p.split_once('/') {
+            Some((u, n)) => (Some(u), n),
+            None => (None, p.as_str()),
+        };
+        if !valid_pkg(name) || user.is_some_and(|u| !valid_user(u)) {
+            return Err(format!(
+                "not a package name (use pkg, user/pkg or github:owner/repo): {p:?}"
+            ));
+        }
+        if let Some(u) = user {
+            let r = rq(&format!("https://{u}.r-universe.dev"));
+            if !repos.contains(&r) {
+                repos.push(r);
+            }
+        }
+        names.push(rq(name));
+    }
+    repos.push(rq(&cran()));
+    let mut code = format!(
+        "lib <- {lib}\nrepos <- c({})\nnc <- max(1L, parallel::detectCores() - 1L)\nwant <- c({})\nneed <- setdiff(want, rownames(utils::installed.packages()))\nif (length(need)) utils::install.packages(need, lib = lib, repos = repos, Ncpus = nc)\n",
+        repos.join(", "),
+        names.join(", ")
+    );
+    if !gh.is_empty() {
+        code.push_str(&format!(
+            "if (!requireNamespace(\"remotes\", quietly = TRUE)) utils::install.packages(\"remotes\", lib = lib, repos = repos)\nfor (g in c({})) want <- c(want, remotes::install_github(g, lib = lib, repos = repos, upgrade = \"never\", dependencies = NA, Ncpus = nc))\n",
+            gh.join(", ")
+        ));
+    }
+    code.push_str("ok <- vapply(want, requireNamespace, NA, quietly = TRUE)\nprint(data.frame(package = want, installed = ok, version = vapply(want, function(p) if (requireNamespace(p, quietly = TRUE)) format(utils::packageVersion(p)) else NA_character_, \"\"), row.names = NULL))\nif (!all(ok)) quit(status = 1)\n");
+    Ok(code)
+}
+
+/// "owner/repo", "owner/repo/subdir", optionally "@ref".
+pub fn valid_github(spec: &str) -> bool {
+    let (path, rf) = spec.split_once('@').unwrap_or((spec, "main"));
+    let ok = |s: &str, extra: &[u8]| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() >= 2
+        && valid_user(parts[0])
+        && parts[1..]
+            .iter()
+            .all(|p| ok(p, b"._-") && *p != ".." && *p != ".")
+        && ok(rf, b"._-/")
+        && !rf.contains("..")
+}
+
+/// install.packages progress lines worth showing live.
+pub fn progress(l: &str) -> bool {
+    l.starts_with("* installing")
+        || l.starts_with("* DONE")
+        || l.starts_with("ERROR")
+        || l.contains("fatal error:")
+        || l.starts_with("Warning: installation of")
+}
+
 impl Lab {
     pub fn new(home: &Path, allow_install: bool) -> io::Result<Lab> {
         Lab::open(home.join("labs").join(now_id()), allow_install)
@@ -197,6 +309,8 @@ impl Lab {
             lib,
             allow_install,
             timeout,
+            live: std::env::var_os("JARVIZ_QUIET").is_none(),
+            interactive: false,
             step,
         })
     }
@@ -240,7 +354,8 @@ impl Lab {
                     .current_dir(&self.dir)
                     .env("R_LIBS", libs)
                     .env_remove("R_TESTS");
-                exec(&mut cmd, self.timeout).unwrap_or_else(|e| Out {
+                let live = (self.live && kind == "install").then_some(progress as fn(&str) -> bool);
+                exec_live(&mut cmd, self.timeout, live).unwrap_or_else(|e| Out {
                     status: -1,
                     stderr: format!(
                         "cannot start {}: {e} (install R, or set JARVIZ_RSCRIPT)",
@@ -261,41 +376,32 @@ impl Lab {
         out
     }
 
-    /// Install packages into the lab library. "pkg" comes from CRAN; "user/pkg" from that r-universe.
+    /// Install packages into the lab library (see install_code). On a build failure caused by a
+    /// missing system library, offers to install it (interactive only) and retries once.
     pub fn install(&mut self, pkgs: &[String]) -> Out {
-        let fail = |m: String| Out {
-            status: 2,
-            stderr: m,
-            ..Default::default()
-        };
-        if pkgs.is_empty() {
-            return fail("no packages given".into());
-        }
-        let (mut names, mut repos) = (vec![], vec![]);
-        for p in pkgs {
-            let (user, name) = match p.split_once('/') {
-                Some((u, n)) => (Some(u), n),
-                None => (None, p.as_str()),
-            };
-            if !valid_pkg(name) || user.is_some_and(|u| !valid_user(u)) {
-                return fail(format!("not a package name (use pkg or user/pkg): {p:?}"));
-            }
-            if let Some(u) = user {
-                let r = rq(&format!("https://{u}.r-universe.dev"));
-                if !repos.contains(&r) {
-                    repos.push(r);
+        let code = match install_code(&rpath(&self.lib), pkgs) {
+            Ok(c) => c,
+            Err(m) => {
+                return Out {
+                    status: 2,
+                    stderr: m,
+                    ..Default::default()
                 }
             }
-            names.push(rq(name));
+        };
+        let mut out = self.run_r("install", &code, &json!({ "pkgs": pkgs }));
+        if !out.ok() {
+            let log = format!("{}\n{}", out.stdout, out.stderr);
+            if self.interactive && crate::sys::offer(&log) {
+                out = self.run_r("install", &code, &json!({ "pkgs": pkgs, "retry": true }));
+            } else {
+                let h = crate::sys::hints(&log);
+                if !h.is_empty() {
+                    out.stderr.push_str(&format!("\n{h}"));
+                }
+            }
         }
-        repos.push(rq(&cran()));
-        let code = format!(
-            "want <- c({})\nneed <- setdiff(want, rownames(utils::installed.packages()))\nif (length(need)) utils::install.packages(need, lib = {}, repos = c({}), Ncpus = max(1L, parallel::detectCores() - 1L), quiet = TRUE)\nok <- vapply(want, requireNamespace, NA, quietly = TRUE)\nprint(data.frame(package = want, installed = ok, version = vapply(want, function(p) if (requireNamespace(p, quietly = TRUE)) format(utils::packageVersion(p)) else NA_character_, \"\"), row.names = NULL))\nif (!all(ok)) quit(status = 1)\n",
-            names.join(", "),
-            rpath(&self.lib),
-            repos.join(", ")
-        );
-        self.run_r("install", &code, &json!({ "pkgs": pkgs }))
+        out
     }
 
     fn log(&self, rec: Value) {
@@ -393,6 +499,31 @@ mod tests {
         assert!(lab.install(&[]).stderr.contains("no packages"));
         assert!(!lab.dir.join("log.jsonl").exists());
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn github_specs_and_header_hints() {
+        for ok in [
+            "oyvble/euroformix",
+            "a-b/c.d/sub/dir",
+            "o/r@v1.2",
+            "o/r@feature/x",
+        ] {
+            assert!(valid_github(ok), "{ok}");
+        }
+        for bad in [
+            "o",
+            "o/",
+            "o/r@",
+            "o/../x",
+            "o/r@a..b",
+            "o/r;rm",
+            "bad user/r",
+            "o/r@x y",
+        ] {
+            assert!(!valid_github(bad), "{bad}");
+        }
+        assert!(progress("* installing *source* package 'fs' ...") && !progress("gcc -O2 x.c"));
     }
 
     #[test]

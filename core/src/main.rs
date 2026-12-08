@@ -3,6 +3,7 @@ mod lab;
 mod mcp;
 mod ollama;
 mod prov;
+mod sys;
 mod tools;
 mod up;
 
@@ -18,6 +19,8 @@ usage:
   jarviz run [FILE|-]                              run R code in a new lab
   jarviz replay LAB                                re-run a lab, report what changed
   jarviz labs                                      list labs
+  jarviz add PKG...                                install R packages into your own library, with dependencies:
+                                                   pkg (CRAN), user/pkg (r-universe), github:owner/repo[@ref]
   jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   jarviz model                                     show which model would be used
   jarviz models                                    every model jarviz can use here (Ollama local + cloud, APIs)
@@ -126,6 +129,8 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 None => lab::Lab::new(&h, o.allow_install),
             }
             .map_err(|e| e.to_string())?;
+            lab.live = !o.quiet;
+            lab.interactive = !o.quiet && sys::interactive();
             if !o.quiet {
                 eprintln!(
                     "jarviz {} | model {} | lab {}{}",
@@ -189,6 +194,16 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 );
             }
             Ok(if out.ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
+        "add" => {
+            if o.rest.is_empty() {
+                return Err("add needs package names".into());
+            }
+            Ok(if add(&h, &o.rest)? {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -342,4 +357,53 @@ fn models() -> String {
         }
     }
     s
+}
+
+/// Install into the user's own R library (first writable one; R_LIBS_USER is created if needed),
+/// using their normal R settings. Missing system libraries are offered for install, then retried.
+fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
+    let lib = "local({ w <- .libPaths()[file.access(.libPaths(), 2) == 0]; if (!length(w)) { d <- Sys.getenv(\"R_LIBS_USER\"); dir.create(d, recursive = TRUE, showWarnings = FALSE); .libPaths(d); w <- d }; message(\"installing into \", w[1]); w[1] })";
+    let code = lab::install_code(lib, pkgs)?;
+    let dir = home.join("add");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let f = dir.join(format!("{}.R", lab::now_id()));
+    std::fs::write(&f, &code).map_err(|e| e.to_string())?;
+    let go = || {
+        let mut c = std::process::Command::new(lab::rscript());
+        c.arg(&f);
+        lab::exec_live(
+            &mut c,
+            std::time::Duration::from_secs(7200),
+            Some(|l: &str| lab::progress(l) || l.starts_with("installing into")),
+        )
+        .map_err(|e| format!("cannot start {}: {e}", lab::rscript()))
+    };
+    let mut out = go()?;
+    if !out.ok() && sys::offer(&format!("{}\n{}", out.stdout, out.stderr)) {
+        out = go()?;
+    }
+    // the compiler log stays in the record; show the result table
+    let table = out
+        .stdout
+        .rfind("package installed")
+        .map(|i| &out.stdout[out.stdout[..i].rfind('\n').map_or(0, |j| j + 1)..])
+        .unwrap_or(&out.stdout);
+    print!("{table}");
+    if !out.ok() {
+        eprintln!("{}", lab::clip(out.stderr.trim(), 3000));
+        let h = sys::hints(&format!("{}\n{}", out.stdout, out.stderr));
+        if !h.is_empty() {
+            eprintln!("{h}");
+        }
+    }
+    let rec = serde_json::json!({"pkgs": pkgs, "ok": out.ok(), "secs": out.secs, "script": f, "stdout": out.stdout, "stderr": out.stderr});
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("log.jsonl"))
+        .and_then(|mut w| {
+            use std::io::Write;
+            writeln!(w, "{rec}")
+        });
+    Ok(out.ok())
 }

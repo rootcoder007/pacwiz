@@ -12,8 +12,8 @@ core <- function() {
 core_path <- function() {
   p <- core()
   if (!nzchar(p)) {
-    stop("the jarviz core program was not found. Put it on PATH, or set ",
-         "options(jarviz.core = \"/path/to/jarviz\").", call. = FALSE)
+    stop("the jarviz program was not found. Run jarviz::install_core(), put it on PATH, ",
+         "or set options(jarviz.core = \"/path/to/jarviz\").", call. = FALSE)
   }
   p
 }
@@ -93,4 +93,41 @@ replay <- function(lab) {
   if (r$status == 2L) stop(r$stderr, call. = FALSE)
   cat(r$stdout, "\n", sep = "")
   invisible(r$status == 0L)
+}
+
+asset <- function() {
+  s <- Sys.info()[["sysname"]]
+  m <- tolower(Sys.info()[["machine"]])
+  arch <- if (m %in% c("arm64", "aarch64")) "aarch64" else if (m %in% c("x86_64", "amd64", "x86-64")) "x86_64" else m
+  os <- switch(s, Linux = "linux", Darwin = "macos", Windows = "windows", tolower(s))
+  paste0("jarviz-", os, "-", arch, if (os == "windows") ".exe" else "")
+}
+
+install_core <- function(version = "latest", ask = interactive()) {
+  a <- asset()
+  base <- "https://github.com/rootcoder007/jarviz/releases"
+  url <- if (identical(version, "latest")) paste0(base, "/latest/download/", a) else
+    paste0(base, "/download/v", sub("^v", "", version), "/", a)
+  dir <- file.path(tools::R_user_dir("jarviz", "data"), "bin")
+  dest <- file.path(dir, if (grepl("windows", a)) "jarviz.exe" else "jarviz")
+  if (ask && !isTRUE(utils::askYesNo(sprintf("Download the jarviz program from\n  %s\nto\n  %s ?", url, dest)))) {
+    return(invisible(FALSE))
+  }
+  if (!ask && !interactive() && !isTRUE(getOption("jarviz.allow_download"))) {
+    stop("not downloading without asking: call install_core(ask = TRUE), or set options(jarviz.allow_download = TRUE)", call. = FALSE)
+  }
+  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+  tmp <- tempfile()
+  on.exit(unlink(c(tmp, paste0(tmp, ".sha256"))))
+  utils::download.file(url, tmp, mode = "wb", quiet = TRUE)
+  utils::download.file(paste0(url, ".sha256"), paste0(tmp, ".sha256"), quiet = TRUE)
+  want <- strsplit(readLines(paste0(tmp, ".sha256"), warn = FALSE)[1], "[[:space:]]+")[[1]][1]
+  if (exists("sha256sum", asNamespace("tools"))) {
+    got <- unname(tools::sha256sum(tmp))
+    if (!identical(tolower(got), tolower(want))) stop("checksum mismatch: download refused", call. = FALSE)
+  }
+  file.copy(tmp, dest, overwrite = TRUE)
+  Sys.chmod(dest, "755")
+  message("jarviz program installed: ", dest)
+  invisible(dest)
 }
