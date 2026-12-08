@@ -1,0 +1,29 @@
+// Conformance checks shared by every client. Run: node --test --experimental-strip-types jarviz.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Jarviz, que } from "./jarviz.ts";
+
+process.env.JARVIZ_HOME = mkdtempSync(join(tmpdir(), "jz-"));
+
+test("conformance", async () => {
+  const j = await Jarviz.start();
+  assert.deepEqual(await j.tools(), ["find", "help", "run", "updates"]);
+  assert.deepEqual(await j.run("cat(6 * 7)"), { text: "42", isError: false });
+  const e = await j.run("stop('boom')");
+  assert.ok(e.isError && e.text.includes("boom"));
+  assert.ok((await j.install("x")).isError);
+  assert.equal((await j.run("cat('é ✓ \"q\" \\\\ \\n')")).text, 'é ✓ "q" \\');
+  await j.close();
+});
+
+test("que with the mock model", async () => {
+  const f = join(mkdtempSync(join(tmpdir(), "jz-")), "mock.json");
+  writeFileSync(f, '[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]');
+  process.env.JARVIZ_MOCK = f;
+  const a = await que("x", "mock");
+  assert.equal(a.answer, "done");
+  assert.equal(a.steps, 2);
+});

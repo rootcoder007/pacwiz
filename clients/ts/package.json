@@ -1,0 +1,19 @@
+{
+  "name": "jarviz",
+  "version": "0.1.0",
+  "description": "TypeScript client for the jarviz program",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "jarviz.ts",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types jarviz.test.ts",
+    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node jarviz.ts jarviz.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "@types/node": "^22.0.0"
+  }
+}

@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-13, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -35,6 +35,78 @@ jobs:
         with:
           name: jarviz-${{ matrix.os }}
           path: core/target/release/jarviz${{ runner.os == 'Windows' && '.exe' || '' }}
+
+  clients:
+    name: clients ${{ matrix.os }}
+    needs: core
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      JARVIZ_MOCK: ${{ github.workspace }}/mock.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v4
+        with:
+          name: jarviz-${{ matrix.os }}
+          path: bin
+      - name: core path and mock model
+        shell: bash
+        run: |
+          chmod +x bin/jarviz* || true
+          echo "JARVIZ_CORE=$PWD/bin/jarviz$([ "$RUNNER_OS" = Windows ] && echo .exe)" >> "$GITHUB_ENV"
+          echo '[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]' > mock.json
+      - name: go
+        working-directory: clients/go
+        shell: bash
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 -v ./...
+      - name: typescript
+        working-directory: clients/ts
+        shell: bash
+        run: npm install --no-audit --no-fund && npm run check && npm test
+      - name: java
+        working-directory: clients/java
+        shell: bash
+        run: |
+          javac -Xlint:all -Werror --release 11 -d build src/io/github/rootcoder007/jarviz/Jarviz.java test/ConformanceTest.java
+          java -cp build ConformanceTest
+      - name: c++ (gcc, clang; C++17, 20, 23; sanitizers on Linux)
+        if: runner.os != 'Windows'
+        working-directory: clients/cpp
+        shell: bash
+        run: |
+          san=""; [ "$RUNNER_OS" = Linux ] && san="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          for cxx in g++ clang++; do for std in 17 20 23; do
+            $cxx -std=c++$std -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror -O1 -g $san test.cpp -o t
+            ./t
+          done; done
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: c++ (MSVC; C++17, 20, latest)
+        if: runner.os == 'Windows'
+        working-directory: clients/cpp
+        shell: cmd
+        run: |
+          for %%s in (c++17 c++20 c++latest) do (
+            cl /nologo /EHsc /W4 /WX /utf-8 /D_CRT_SECURE_NO_WARNINGS /std:%%s test.cpp /Fe:t.exe || exit /b 1
+            t.exe || exit /b 1
+          )
 
   musl:
     runs-on: ubuntu-latest
