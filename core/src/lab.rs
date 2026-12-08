@@ -20,6 +20,11 @@ pub struct Lab {
     pub live: bool,
     /// may ask the user (e.g. to install a missing system library)
     pub interactive: bool,
+    /// run in the user's own setup (their R libraries and settings, their Python, the current
+    /// folder) and install where packages usually live, instead of the throwaway lab
+    pub here: bool,
+    /// the model may apply updates (jarwiz up --apply) with the update tool
+    pub allow_update: bool,
     step: u32,
 }
 
@@ -334,6 +339,8 @@ impl Lab {
             timeout,
             live: std::env::var_os("JARWIZ_QUIET").is_none(),
             interactive: false,
+            here: false,
+            allow_update: false,
             step,
         })
     }
@@ -372,11 +379,17 @@ impl Lab {
                     }
                 }
                 let mut cmd = Command::new(rscript());
-                cmd.arg("--vanilla")
-                    .arg(&wrap_f)
-                    .current_dir(&self.dir)
-                    .env("R_LIBS", libs)
-                    .env_remove("R_TESTS");
+                if self.here {
+                    // your own R: your libraries and start-up files, in the folder you are in
+                    let cwd = std::env::current_dir().unwrap_or_else(|_| self.dir.clone());
+                    cmd.arg(&wrap_f).current_dir(cwd).env_remove("R_TESTS");
+                } else {
+                    cmd.arg("--vanilla")
+                        .arg(&wrap_f)
+                        .current_dir(&self.dir)
+                        .env("R_LIBS", libs)
+                        .env_remove("R_TESTS");
+                }
                 let live = (self.live && kind == "install").then_some(progress as fn(&str) -> bool);
                 exec_live(&mut cmd, self.timeout, live).unwrap_or_else(|e| Out {
                     status: -1,

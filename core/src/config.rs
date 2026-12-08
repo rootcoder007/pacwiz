@@ -127,7 +127,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         _ => Err(format!("{key} must be a whole number from {lo} to {hi}")),
     };
     match key {
-        "allow_install" | "no_prompt" | "no_fallback" | "quiet" => {
+        "allow_install" | "here" | "allow_update" | "no_prompt" | "no_fallback" | "quiet" => {
             if val == "0" || val == "1" {
                 Ok(())
             } else {

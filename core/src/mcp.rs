@@ -11,6 +11,8 @@ pub struct State {
     pub home: PathBuf,
     pub lab_dir: Option<PathBuf>,
     pub allow_install: bool,
+    pub here: bool,
+    pub allow_update: bool,
     lab: Option<Lab>,
 }
 
@@ -20,6 +22,8 @@ impl State {
             home,
             lab_dir,
             allow_install,
+            here: false,
+            allow_update: false,
             lab: None,
         }
     }
@@ -30,6 +34,11 @@ impl State {
                 Some(d) => Lab::open(d.clone(), self.allow_install)?,
                 None => Lab::new(&self.home, self.allow_install)?,
             });
+            if let Some(l) = self.lab.as_mut() {
+                l.here = self.here;
+                l.allow_update = self.allow_update;
+                l.live = false; // stdout is the protocol; progress would only reach stderr anyway
+            }
         }
         Ok(self.lab.as_mut().unwrap())
     }
@@ -63,7 +72,7 @@ pub fn handle(st: &mut State, line: &str) -> Option<Value> {
         }
         "ping" => ok(json!({})),
         "tools/list" => {
-            let t: Vec<Value> = tools::defs(st.allow_install)
+            let t: Vec<Value> = tools::defs(st.allow_install, st.allow_update)
                 .into_iter()
                 .map(|d| json!({"name": d["name"], "description": d["description"], "inputSchema": d["schema"]}))
                 .collect();

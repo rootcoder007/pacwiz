@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::time::Duration;
 
 /// Neutral tool list: {name, description, schema}. Providers rename `schema` as they need.
-pub fn defs(allow_install: bool) -> Vec<Value> {
+pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
     let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let mut v = vec![
         json!({"name": "find",
@@ -25,6 +25,11 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
     v.push(json!({"name": "updates",
            "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarwiz up --apply`.",
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
+    if allow_update {
+        v.push(json!({"name": "update",
+               "description": "Apply updates (jarwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
+               "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "e.g. [\"r\", \"npm\"]; required: name them"}}), &["managers"])}));
+    }
     if allow_install {
         v.push(json!({"name": "install",
                "description": "Install packages into this lab only (the user's own libraries are never changed). R: CRAN names, user/pkg for an r-universe, or github:owner/repo[/subdir][@ref]. Python: pypi:name or pypi:name==version. Node: npm:name or npm:name@version. Rust: crates:name[@version]. Go: go:module/path[@version] (GitHub paths work). Ruby: gem:name[:version]. Java: maven:group:artifact:version. Already installed R packages are skipped.",
@@ -98,6 +103,40 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
                 .unwrap_or_default();
             (crate::up::report(&crate::up::check(&sel)).0, false)
         }
+        "update" if lab.allow_update => {
+            let sel: Vec<String> = args
+                .get("managers")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if sel.is_empty() {
+                return (
+                    "name the package managers to update, e.g. [\"r\"]".into(),
+                    true,
+                );
+            }
+            let ok = crate::up::apply(&crate::lab::home(), &sel).unwrap_or(false);
+            let after = crate::up::report(&crate::up::check(&sel)).0;
+            (
+                format!(
+                    "{}\nstill outdated afterwards:\n{after}",
+                    if ok {
+                        "updates applied"
+                    } else {
+                        "some updates failed"
+                    }
+                ),
+                !ok,
+            )
+        }
+        "update" => (
+            "updating is off: ask the user to allow it (--allow-update)".into(),
+            true,
+        ),
         "install" if lab.allow_install => {
             let pkgs: Vec<String> = match args.get("pkgs") {
                 Some(Value::Array(a)) => a
@@ -167,9 +206,10 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false).len(), 5);
-        assert_eq!(defs(true).len(), 6);
-        for d in defs(true) {
+        assert_eq!(defs(false, false).len(), 5);
+        assert_eq!(defs(true, false).len(), 6);
+        assert_eq!(defs(true, true).len(), 7);
+        for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }
     }
