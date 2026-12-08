@@ -37,7 +37,7 @@ load_ms <- function(p) {
 bare <- median(vapply(1:5, function(i) system.time(system2(rs, c("--vanilla", "-e", "1"),
   stdout = FALSE))[["elapsed"]], 0)) * 1000
 m <- c("jarviz", peers)
-size_own <- function(p) if (p == "jarviz") size_mb("jsonlite") + round(sum(file.size(list.files(file.path(lib, "jarviz"), recursive = TRUE, full.names = TRUE))) / 2^20, 1) else size_mb(p)
+size_own <- function(p) if (!p %in% list.files(lib)) NA_real_ else if (p == "jarviz") size_mb("jsonlite") + round(sum(file.size(list.files(file.path(lib, "jarviz"), recursive = TRUE, full.names = TRUE))) / 2^20, 1) else size_mb(p)
 tab <- data.frame(package = m, installed = m %in% list.files(lib),
                   load_ms = vapply(m, load_ms, 0),
                   size_mb = vapply(m, size_own, 0), row.names = NULL)
