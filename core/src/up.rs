@@ -584,7 +584,7 @@ fn ollama_models() -> Vec<String> {
 pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
     let fs = check(sel);
     let (txt, js) = report(&fs);
-    print!("{txt}");
+    eprint!("{txt}");
     let dir = home.join("up");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = crate::lab::now_id();
@@ -615,29 +615,35 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
                 ok &= good;
                 log.push(json!({"manager": m.name, "ok": good}));
             } else {
-                println!("\n{}: needs root, run it yourself:\n  {}", m.name, shell_join(&args));
+                eprintln!("\n{}: needs root, run it yourself:\n  {}", m.name, shell_join(&args));
             }
             continue;
         }
         if m.name == "ollama" {
             // one pull per model
             for model in ollama_models() {
-                println!("\n== ollama pull {model}");
-                let st = Command::new("ollama").args(["pull", &model]).status();
+                eprintln!("\n== ollama pull {model}");
+                let st = Command::new("ollama")
+                    .args(["pull", &model])
+                    .stdout(std::process::Stdio::from(std::io::stderr()))
+                    .status();
                 ok &= st.map(|s| s.success()).unwrap_or(false);
             }
             continue;
         }
-        println!(
+        eprintln!(
             "\n== {}: {}",
             m.name,
             shell_join(&args).chars().take(120).collect::<String>()
         );
-        let st = Command::new(&args[0]).args(&args[1..]).status();
+        let st = Command::new(&args[0])
+            .args(&args[1..])
+            .stdout(std::process::Stdio::from(std::io::stderr()))
+            .status();
         let good = st.as_ref().map(|s| s.success()).unwrap_or(false);
         ok &= good;
         log.push(json!({"manager": m.name, "ok": good}));
-        println!("== {}: {}", m.name, if good { "done" } else { "FAILED" });
+        eprintln!("== {}: {}", m.name, if good { "done" } else { "FAILED" });
     }
     let _ = std::fs::write(
         dir.join(format!("{stamp}-applied.json")),

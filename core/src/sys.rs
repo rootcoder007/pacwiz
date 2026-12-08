@@ -220,7 +220,8 @@ pub fn run_attached(cmd: &[String]) -> bool {
     if let Ok(tty) = std::fs::File::open("/dev/tty") {
         c.stdin(tty);
     }
-    c.stdout(std::process::Stdio::inherit())
+    // stdout goes to stderr: under `jarwiz serve`, stdout carries the MCP protocol
+    c.stdout(std::process::Stdio::from(std::io::stderr()))
         .stderr(std::process::Stdio::inherit());
     c.status().map(|s| s.success()).unwrap_or(false)
 }

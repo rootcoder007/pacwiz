@@ -1,5 +1,5 @@
 //! The banner: the flask from the jarwiz logo drawn in braille dots (smooth diagonals in any
-//! terminal font), its liquid moving and bubbles rising for about two seconds, centred over the
+//! terminal font), filling with liquid over about a second and settling, centred over the
 //! name; then how to start. Animated only on a terminal; plain text for pipes, NO_COLOR and
 //! JARWIZ_NO_ANIM. The flask is rasterised from the logo's own geometry (site logo.svg, 64 units).
 
@@ -77,7 +77,6 @@ enum Ink {
     None,
     Glass,
     Liquid,
-    Bubble,
 }
 
 /// What one dot shows at time t (t counts frames).
@@ -94,25 +93,11 @@ fn dot(x: usize, y: usize, t: usize) -> Ink {
         return Ink::None;
     }
     let tf = t as f64;
-    let surface = 39.0 + 0.9 * (p.0 * 0.45 + tf * 0.55).sin();
-    // bubbles: (x in logo units, speed, phase); they rise from the foot to the neck
-    for (bx, sp, ph) in [
-        (22.0, 0.9, 0.0),
-        (31.0, 1.2, 9.0),
-        (40.0, 0.8, 4.0),
-        (35.0, 1.0, 15.0),
-        (27.0, 1.1, 21.0),
-    ] {
-        let by = 55.0 - ((tf * sp + ph) % 44.0);
-        let wob = bx + 0.8 * (tf * 0.3 + ph).sin();
-        let d = ((p.0 - wob).powi(2) + (p.1 - by).powi(2)).sqrt();
-        if p.1 > surface && d < 1.7 {
-            return Ink::None; // a bubble in the liquid: a hole
-        }
-        if p.1 <= surface && d < 0.9 && by > 10.0 {
-            return Ink::Bubble; // above the surface: a dot
-        }
-    }
+    // the liquid fills the flask from the foot (y 56) to its level (y 39) over the first 18
+    // frames, easing out, then its surface ripples gently
+    let k = (tf / 18.0).min(1.0);
+    let level = 56.0 - 17.0 * (1.0 - (1.0 - k).powi(3));
+    let surface = level + 0.7 * k * (p.0 * 0.45 + tf * 0.5).sin();
     if p.1 > surface {
         Ink::Liquid
     } else {
@@ -134,7 +119,7 @@ pub fn frame(t: usize, color: bool) -> Vec<String> {
         let mut line = pad.clone();
         let mut last = "";
         for cx in 0..COLS {
-            let (mut bits, mut glass, mut liquid, mut bubble) = (0u32, 0, 0, 0);
+            let (mut bits, mut glass, mut liquid) = (0u32, 0, 0);
             for (dx, col) in BIT.iter().enumerate() {
                 for (dy, b) in col.iter().enumerate() {
                     match dot(cx * 2 + dx, cy * 4 + dy, t) {
@@ -147,10 +132,6 @@ pub fn frame(t: usize, color: bool) -> Vec<String> {
                             bits |= b;
                             liquid += 1;
                         }
-                        Ink::Bubble => {
-                            bits |= b;
-                            bubble += 1;
-                        }
                     }
                 }
             }
@@ -160,11 +141,7 @@ pub fn frame(t: usize, color: bool) -> Vec<String> {
                 char::from_u32(0x2800 + bits).unwrap_or(' ')
             };
             if color && bits != 0 {
-                let want = if glass > 0 || (bubble > 0 && liquid == 0) {
-                    CREAM
-                } else {
-                    RED
-                };
+                let want = if glass > 0 || liquid == 0 { CREAM } else { RED };
                 if want != last {
                     line.push_str(want);
                     last = want;
@@ -222,7 +199,7 @@ pub fn show() {
     let anim = color && std::env::var_os("JARWIZ_NO_ANIM").is_none();
     if anim {
         let _ = write!(so, "\x1b[?25l"); // hide the cursor
-        for t in 0..34 {
+        for t in 0..30 {
             if t > 0 {
                 let _ = write!(so, "\x1b[{ROWS}A");
             }
@@ -234,7 +211,7 @@ pub fn show() {
         }
         let _ = write!(so, "\x1b[?25h");
     } else {
-        for l in frame(6, color) {
+        for l in frame(40, color) {
             let _ = writeln!(so, "{}", l.trim_end());
         }
     }
@@ -265,6 +242,8 @@ mod tests {
         assert!(f[ROWS - 2].trim().chars().count() + f[ROWS - 1].trim().chars().count() > 10);
         // it moves
         assert_ne!(frame(0, false), frame(7, false));
+        // filled at the end: the bottom inside rows are solid
+        assert!(frame(40, false)[ROWS - 2].contains('⣿'));
         assert!(text(false).contains("no telemetry") && !text(false).contains('\x1b'));
     }
 }

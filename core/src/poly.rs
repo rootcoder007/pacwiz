@@ -336,8 +336,10 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
     match lang {
         "" | "r" => lab.run_r("run", code, &json!({"code": code})),
         "python" => {
-            if let Err(e) = ensure_py(lab) {
-                return fail(e);
+            if !lab.here {
+                if let Err(e) = ensure_py(lab) {
+                    return fail(e);
+                }
             }
             let n = lab.next_step();
             let f = lab.dir.join(format!("{n:03}-run.py"));
@@ -346,13 +348,32 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             if let Err(e) = fs::write(&f, code).and_then(|_| fs::write(&w, PY_WRAP)) {
                 return fail(e.to_string());
             }
-            let mut c = Command::new(py_exe(lab));
-            c.arg("-I")
-                .arg(&w)
-                .arg(&f)
-                .arg(&pk)
-                .current_dir(&lab.dir)
-                .env("PYTHONIOENCODING", "utf-8");
+            let mut c = if lab.here {
+                // your own Python: the active virtualenv or conda environment, else python3
+                let py = ["VIRTUAL_ENV", "CONDA_PREFIX"]
+                    .iter()
+                    .filter_map(std::env::var_os)
+                    .map(|d| {
+                        PathBuf::from(d).join(if cfg!(windows) {
+                            "Scripts/python.exe"
+                        } else {
+                            "bin/python"
+                        })
+                    })
+                    .find(|p| p.exists())
+                    .unwrap_or_else(|| PathBuf::from(python()));
+                let mut c = Command::new(py);
+                c.arg(&w)
+                    .arg(&f)
+                    .arg(&pk)
+                    .current_dir(std::env::current_dir().unwrap_or_else(|_| lab.dir.clone()));
+                c
+            } else {
+                let mut c = Command::new(py_exe(lab));
+                c.arg("-I").arg(&w).arg(&f).arg(&pk).current_dir(&lab.dir);
+                c
+            };
+            c.env("PYTHONIOENCODING", "utf-8");
             let out = exec(&mut c, lab.timeout).unwrap_or_else(|e| fail(e.to_string()));
             let pkgs: Vec<String> = fs::read_to_string(&pk)
                 .map(|s| s.lines().map(String::from).collect())
@@ -494,6 +515,19 @@ fn versions(lab: &Lab, lang: &str) -> Vec<String> {
 
 /// Install a mixed list: pypi:NAME and npm:NAME here, the rest (CRAN, r-universe, GitHub) in R.
 pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
+    if lab.here {
+        // where packages usually live (jarwiz add), recorded like any lab step
+        let n = lab.next_step();
+        let o = crate::pkgs::add(pkgs, lab.live);
+        lab.record(
+            n,
+            "install",
+            &json!({"pkgs": pkgs, "here": true}),
+            &o,
+            vec![],
+        );
+        return o;
+    }
     let (mut py, mut js, mut r) = (vec![], vec![], vec![]);
     let (mut rs, mut gom, mut gems, mut mvn) = (vec![], vec![], vec![], vec![]);
     for p in pkgs {

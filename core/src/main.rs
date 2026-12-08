@@ -7,13 +7,17 @@ use std::process::ExitCode;
 const USAGE: &str = "jarwiz: let any AI model try packages in a throwaway library, with a replayable record
 
 usage:
-  jarwiz que [-m MODEL] [--allow-install] [--steps N] [--json] [-q] QUESTION
-  jarwiz serve [--allow-install] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
+  jarwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--data FILE]
+             [--steps N] [--json] [-q] QUESTION
+                                                   --here: your own R/Python, this folder, installs where packages
+                                                   usually live; --data: a file to analyse
+  jarwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
   jarwiz run [FILE|-]                              run R code in a new lab
   jarwiz replay LAB                                re-run a lab, report what changed
   jarwiz labs                                      list labs
-  jarwiz add PKG...                                install R packages into your own library, with dependencies:
-                                                   pkg (CRAN), user/pkg (r-universe), github:owner/repo[@ref]
+  jarwiz add PKG...                                install where packages usually live, with dependencies:
+                                                   R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
+                                                   go:, gem:, maven:group:artifact:version
   jarwiz skill add SOURCE | list | show NAME | rm NAME
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
@@ -46,6 +50,9 @@ struct Opts {
     quiet: bool,
     lab: Option<PathBuf>,
     apply: bool,
+    here: bool,
+    allow_update: bool,
+    data: Option<PathBuf>,
     rest: Vec<String>,
 }
 
@@ -61,6 +68,9 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         quiet: false,
         lab: None,
         apply: false,
+        here: std::env::var("JARWIZ_HERE").is_ok_and(|v| v == "1"),
+        allow_update: std::env::var("JARWIZ_ALLOW_UPDATE").is_ok_and(|v| v == "1"),
+        data: None,
         rest: vec![],
     };
     let mut it = args.iter();
@@ -74,6 +84,9 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" => o.apply = true,
+            "--here" => o.here = true,
+            "--allow-update" => o.allow_update = true,
+            "--data" => o.data = Some(PathBuf::from(val()?)),
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
             _ => o.rest.push(a.clone()),
         }
@@ -99,9 +112,12 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
     let h = lab::home();
     match cmd {
         "que" => {
-            let q = o.rest.join(" ");
+            let mut q = o.rest.join(" ");
             if q.trim().is_empty() {
                 return Err("que needs a question".into());
+            }
+            if let Some(d) = &o.data {
+                q.push_str(&data_note(d)?);
             }
             let p = prov::Prov::parse(o.model.as_deref())?;
             let mut lab = match o.lab {
@@ -111,19 +127,31 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             .map_err(|e| e.to_string())?;
             lab.live = !o.quiet;
             lab.interactive = !o.quiet && sys::interactive();
+            lab.here = o.here;
+            lab.allow_update = o.allow_update;
             if !o.quiet {
                 eprintln!(
                     "jarwiz {} | model {} | lab {}{}",
                     env!("CARGO_PKG_VERSION"),
                     p.label(),
                     lab.id(),
-                    if o.allow_install {
-                        " | installs allowed"
-                    } else {
-                        ""
+                    match (o.allow_install, o.here) {
+                        (true, true) => " | installs where packages usually live",
+                        (true, false) => " | installs into the lab",
+                        _ => "",
                     }
                 );
-                eprintln!("  note: R code runs as you, in a separate process (no sandbox yet)");
+                if o.here {
+                    eprintln!(
+                        "  here: your own R and Python, in this folder{}",
+                        if o.allow_update {
+                            "; updates allowed"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                eprintln!("  note: code runs as you, in a separate process (no sandbox yet)");
                 match up::days_since(&h) {
                     Some(d) if d < 7 => {}
                     Some(d) => eprintln!("  tip: last update check {d} days ago: run `jarwiz up`"),
@@ -147,7 +175,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "serve" => {
-            mcp::serve(mcp::State::new(h, o.lab, o.allow_install)).map_err(|e| e.to_string())?;
+            let mut st = mcp::State::new(h, o.lab, o.allow_install);
+            st.here = o.here;
+            st.allow_update = o.allow_update;
+            mcp::serve(st).map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)
         }
         "run" => {
@@ -385,44 +416,27 @@ fn models() -> String {
     s
 }
 
-/// Install into the user's own R library (first writable one; R_LIBS_USER is created if needed),
-/// using their normal R settings. Missing system libraries are offered for install, then retried.
+/// Install where packages usually live (pkgs::add), offering missing system libraries.
 fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
-    let lib = "local({ w <- .libPaths()[file.access(.libPaths(), 2) == 0]; if (!length(w)) { d <- Sys.getenv(\"R_LIBS_USER\"); dir.create(d, recursive = TRUE, showWarnings = FALSE); .libPaths(d); w <- d }; message(\"installing into \", w[1]); w[1] })";
-    let code = lab::install_code(lib, pkgs)?;
-    let dir = home.join("add");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let f = dir.join(format!("{}.R", lab::now_id()));
-    std::fs::write(&f, &code).map_err(|e| e.to_string())?;
-    let go = || {
-        let mut c = std::process::Command::new(lab::rscript());
-        c.arg(&f);
-        lab::exec_live(
-            &mut c,
-            std::time::Duration::from_secs(7200),
-            Some(|l: &str| lab::progress(l) || l.starts_with("installing into")),
-        )
-        .map_err(|e| format!("cannot start {}: {e}", lab::rscript()))
-    };
-    let mut out = go()?;
+    let mut out = jarwiz::pkgs::add(pkgs, true);
     if !out.ok() && sys::offer(&format!("{}\n{}", out.stdout, out.stderr)) {
-        out = go()?;
+        out = jarwiz::pkgs::add(pkgs, true);
     }
-    // the compiler log stays in the record; show the result table
+    // the compiler and installer logs stay in the record; show R's result table when there is one
     let table = out
         .stdout
         .rfind("package installed")
         .map(|i| &out.stdout[out.stdout[..i].rfind('\n').map_or(0, |j| j + 1)..])
-        .unwrap_or(&out.stdout);
+        .unwrap_or("");
     print!("{table}");
-    if !out.ok() {
+    if out.ok() {
+        eprintln!("installed: {}", pkgs.join(" "));
+    } else {
         eprintln!("{}", lab::clip(out.stderr.trim(), 3000));
-        let h = sys::hints(&format!("{}\n{}", out.stdout, out.stderr));
-        if !h.is_empty() {
-            eprintln!("{h}");
-        }
     }
-    let rec = serde_json::json!({"pkgs": pkgs, "ok": out.ok(), "secs": out.secs, "script": f, "stdout": out.stdout, "stderr": out.stderr});
+    let dir = home.join("add");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let rec = serde_json::json!({"pkgs": pkgs, "ok": out.ok(), "secs": out.secs, "stdout": out.stdout, "stderr": out.stderr});
     let _ = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -432,4 +446,29 @@ fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
             writeln!(w, "{rec}")
         });
     Ok(out.ok())
+}
+
+/// What the model is told about a data file: where it is, how big, and its first lines.
+fn data_note(p: &std::path::Path) -> Result<String, String> {
+    let abs = std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let size = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+    let head: String = std::fs::read(&abs)
+        .ok()
+        .map(|b| {
+            String::from_utf8_lossy(&b[..b.len().min(4000)])
+                .lines()
+                .take(8)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    let text = head
+        .chars()
+        .all(|c| !c.is_control() || c == '\n' || c == '\t' || c == '\r');
+    Ok(format!(
+        "\n\nData file: {} ({} bytes).{}\nRead it from that path; install whatever reader it needs.",
+        abs.display(),
+        size,
+        if text && !head.is_empty() { format!(" First lines:\n```\n{head}\n```") } else { " (binary: use a reader for its format)".to_string() }
+    ))
 }
