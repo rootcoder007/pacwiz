@@ -1,0 +1,783 @@
+//! Copies of one repository scattered over the disk: a clone in ~/work/pacwiz, a second clone an
+//! agent made in ~/work/pw3382, a worktree, a copied folder. This finds them, groups them by their
+//! first commit (so renamed folders, plain copies and changed remote URLs still group together),
+//! names the main copy, and says which copies are behind the remote, which hold commits nobody
+//! pushed, which have uncommitted changes and which are safe to put away. No AI: only git.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// One copy of a repository, as git describes it.
+#[derive(Clone, Debug)]
+pub struct Copy {
+    pub path: PathBuf,
+    /// the remote's address without scheme, user and .git, e.g. github.com/owner/repo
+    pub remote: Option<String>,
+    /// the first commit: what all copies of one project share
+    pub root: String,
+    pub branch: String,
+    pub head: String,
+    /// seconds since 1970 of the checked-out commit
+    pub when: i64,
+    /// changed or untracked files
+    pub dirty: usize,
+    pub stashes: usize,
+    /// commits on the checked-out branch that no remote branch has
+    pub unpushed: usize,
+    /// the same over every local branch (what decides whether a copy is safe to put away)
+    pub unpushed_all: usize,
+    /// the remote's default branch, e.g. origin/main, and how far the local one is behind and ahead
+    pub default: Option<String>,
+    pub behind: usize,
+    pub ahead: usize,
+    /// true when this is a `git worktree` of another copy
+    pub worktree: bool,
+}
+
+/// What a copy is, compared with the rest of its group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    /// clean, nothing unpushed, and its commit is on the remote or in the main copy
+    Spare,
+    Unpushed,
+    Dirty,
+    Behind,
+    Current,
+    NoRemote,
+}
+
+/// Run git in a folder that may hold someone else's repository: a repository's own config must
+/// not run commands, so the filesystem monitor (core.fsmonitor runs a program on `git status`)
+/// and the ext:: transport (a remote URL that is a shell command) are off, and git never prompts.
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.ext.allow=never",
+        ])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn count(dir: &Path, args: &[&str]) -> usize {
+    git(dir, args).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// `git@github.com:Owner/Repo.git`, `https://user@github.com/Owner/Repo/` -> `github.com/Owner/Repo`.
+pub fn norm_remote(url: &str) -> String {
+    let mut u = url.trim();
+    for p in ["https://", "http://", "ssh://", "git://", "git+ssh://"] {
+        if let Some(r) = u.strip_prefix(p) {
+            u = r;
+        }
+    }
+    if let Some(i) = u.find('@') {
+        if !u[..i].contains('/') {
+            u = &u[i + 1..];
+        }
+    }
+    let u = u.trim_end_matches('/').trim_end_matches(".git");
+    // scp form host:path, but not a Windows drive or a port
+    let u = match u.split_once(':') {
+        Some((h, p)) if h.contains('.') && !p.starts_with(|c: char| c.is_ascii_digit()) => {
+            format!("{h}/{p}")
+        }
+        _ => u.to_string(),
+    };
+    match u.split_once('/') {
+        Some((h, p)) => format!("{}/{p}", h.to_lowercase()),
+        None => u.to_lowercase(),
+    }
+}
+
+/// Read one copy. None when the folder is not a repository with at least one commit.
+pub fn read(dir: &Path) -> Option<Copy> {
+    let head = git(dir, &["rev-parse", "HEAD"])?;
+    let root = git(dir, &["rev-list", "--max-parents=0", "HEAD"])?
+        .lines()
+        .min()?
+        .to_string();
+    let remote = git(dir, &["remote", "get-url", "origin"])
+        .or_else(|| {
+            let first = git(dir, &["remote"])?.lines().next()?.to_string();
+            git(dir, &["remote", "get-url", &first])
+        })
+        .map(|u| norm_remote(&u));
+    let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let when = git(dir, &["log", "-1", "--format=%ct"])
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let dirty = git(dir, &["status", "--porcelain"])
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
+    let stashes = git(dir, &["stash", "list"])
+        .map(|s| s.lines().count())
+        .unwrap_or(0);
+    let has_remote_refs = git(dir, &["branch", "-r"]).is_some_and(|s| !s.is_empty());
+    let (unpushed, unpushed_all) = if has_remote_refs {
+        (
+            count(dir, &["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+            count(
+                dir,
+                &["rev-list", "--count", "--branches", "--not", "--remotes"],
+            ),
+        )
+    } else {
+        (0, 0)
+    };
+    // the remote's default branch, and the local branch of the same name
+    let default = git(
+        dir,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .or_else(|| {
+        ["origin/main", "origin/master"]
+            .iter()
+            .find(|r| git(dir, &["rev-parse", "--verify", "--quiet", r]).is_some())
+            .map(|r| r.to_string())
+    });
+    let default = default.filter(|d| !d.starts_with('-') && !d.contains(".."));
+    let (mut behind, mut ahead) = (0, 0);
+    if let Some(d) = &default {
+        let local = d.split_once('/').map_or(d.as_str(), |x| x.1);
+        if git(dir, &["rev-parse", "--verify", "--quiet", local]).is_some() {
+            behind = count(dir, &["rev-list", "--count", &format!("{local}..{d}")]);
+            ahead = count(dir, &["rev-list", "--count", &format!("{d}..{local}")]);
+        }
+    }
+    let worktree = dir.join(".git").is_file();
+    Some(Copy {
+        path: dir.to_path_buf(),
+        remote,
+        root,
+        branch,
+        head,
+        when,
+        dirty,
+        stashes,
+        unpushed,
+        unpushed_all,
+        default,
+        behind,
+        ahead,
+        worktree,
+    })
+}
+
+const SKIP: [&str; 12] = [
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "vendor",
+    "venv",
+    "__pycache__",
+    "Library",
+    "Applications",
+    "Pictures",
+    "Music",
+    "Movies",
+];
+
+/// Folders holding a `.git`, under these roots, at most `depth` levels down. Symbolic links and
+/// hidden folders are not followed; a repository's own subfolders are not searched.
+pub fn scan(roots: &[PathBuf], depth: usize) -> Vec<PathBuf> {
+    fn walk(d: &Path, left: usize, out: &mut Vec<PathBuf>) {
+        if d.join(".git").exists() {
+            out.push(d.to_path_buf());
+            return;
+        }
+        if left == 0 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(d) else {
+            return;
+        };
+        let mut kids: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                !n.starts_with('.') && !SKIP.contains(&n.as_str())
+            })
+            .map(|e| e.path())
+            .collect();
+        kids.sort();
+        for k in kids {
+            walk(&k, left - 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        if let Ok(r) = r.canonicalize() {
+            walk(&r, depth, &mut out);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Where to look: PACWIZ_REPO_ROOTS (folders separated by ':'), else the usual places under home,
+/// plus the parent of the repository the command runs in.
+pub fn roots(cwd: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = match std::env::var("PACWIZ_REPO_ROOTS") {
+        Ok(s) if !s.trim().is_empty() => s.split(':').map(expand).collect(),
+        _ => {
+            let h = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            [
+                "work",
+                "src",
+                "code",
+                "projects",
+                "dev",
+                "git",
+                "repos",
+                "Documents/GitHub",
+            ]
+            .iter()
+            .map(|p| h.join(p))
+            .filter(|p| p.is_dir())
+            .collect()
+        }
+    };
+    if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
+        if let Some(p) = Path::new(&top).parent() {
+            v.push(p.to_path_buf());
+        }
+    }
+    v
+}
+
+fn expand(s: &str) -> PathBuf {
+    match s.strip_prefix("~/") {
+        Some(r) => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join(r),
+        None => PathBuf::from(s),
+    }
+}
+
+/// The chosen main copies, by first commit (`pacwiz repos main PATH`).
+fn mains(home: &Path) -> BTreeMap<String, PathBuf> {
+    std::fs::read_to_string(home.join("repos.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<BTreeMap<String, PathBuf>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_main(home: &Path, dir: &Path) -> Result<String, String> {
+    let c =
+        read(dir).ok_or_else(|| format!("{}: not a git repository with commits", dir.display()))?;
+    let mut m = mains(home);
+    let p = dir.canonicalize().map_err(|e| e.to_string())?;
+    m.insert(c.root, p.clone());
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    std::fs::write(
+        home.join("repos.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(format!("main copy: {}", p.display()))
+}
+
+/// All copies of one project, the main one first.
+pub struct Group {
+    pub name: String,
+    pub copies: Vec<Copy>,
+}
+
+/// The main copy: the one chosen with `pacwiz repos main`, else a full clone (not a worktree)
+/// whose folder has the remote's name, else the clone with the newest commit.
+fn pick_main(copies: &[Copy], chosen: Option<&PathBuf>) -> usize {
+    if let Some(p) = chosen {
+        if let Some(i) = copies.iter().position(|c| &c.path == p) {
+            return i;
+        }
+    }
+    let base = |c: &Copy| {
+        c.path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+    };
+    let named = |c: &Copy| {
+        c.remote
+            .as_deref()
+            .and_then(|r| r.rsplit('/').next())
+            .map(str::to_lowercase)
+            .is_some_and(|r| Some(r) == base(c))
+    };
+    let mut best = 0;
+    for (i, c) in copies.iter().enumerate() {
+        let b = &copies[best];
+        let key = |c: &Copy| (!c.worktree, named(c), c.remote.is_some(), c.when);
+        if key(c) > key(b) {
+            best = i;
+        }
+    }
+    best
+}
+
+pub fn group(home: &Path, dirs: &[PathBuf]) -> Vec<Group> {
+    let chosen = mains(home);
+    let mut by: BTreeMap<String, Vec<Copy>> = BTreeMap::new();
+    // ponytail: 8 copies at a time; each runs about ten short git commands
+    for chunk in dirs.chunks(8) {
+        let read: Vec<Option<Copy>> = std::thread::scope(|s| {
+            let hs: Vec<_> = chunk.iter().map(|d| s.spawn(|| read(d))).collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        for c in read.into_iter().flatten() {
+            by.entry(c.root.clone()).or_default().push(c);
+        }
+    }
+    by.into_iter()
+        .map(|(root, mut copies)| {
+            let m = pick_main(&copies, chosen.get(&root));
+            copies.swap(0, m);
+            let name = copies[0]
+                .remote
+                .clone()
+                .unwrap_or_else(|| copies[0].path.display().to_string());
+            Group { name, copies }
+        })
+        .collect()
+}
+
+/// Is this commit on one of the copy's remote branches?
+fn on_remote(dir: &Path, sha: &str) -> bool {
+    git(dir, &["branch", "-r", "--contains", sha]).is_some_and(|s| !s.is_empty())
+}
+
+/// Is this commit in that copy, checked out or on one of its remote branches?
+fn has(dir: &Path, sha: &str) -> bool {
+    git(dir, &["merge-base", "--is-ancestor", sha, "HEAD"]).is_some() || on_remote(dir, sha)
+}
+
+pub fn state(c: &Copy, main: &Copy) -> State {
+    if c.unpushed > 0 || (!c.worktree && c.unpushed_all > 0) {
+        State::Unpushed
+    } else if c.dirty > 0 || c.stashes > 0 {
+        State::Dirty
+    } else if c.path != main.path && (on_remote(&c.path, &c.head) || has(&main.path, &c.head)) {
+        State::Spare
+    } else if c.remote.is_none() {
+        State::NoRemote
+    } else if c.behind > 0 {
+        State::Behind
+    } else {
+        State::Current
+    }
+}
+
+/// The warnings for one group: where the newest work is, whether the main copy is behind.
+pub fn warnings(g: &Group) -> Vec<String> {
+    let main = &g.copies[0];
+    let mut w = Vec::new();
+    let mut unseen = 0;
+    for c in &g.copies[1..] {
+        if c.when < main.when || has(&main.path, &c.head) {
+            continue;
+        }
+        if on_remote(&c.path, &c.head) {
+            unseen += 1;
+        } else {
+            w.push(format!(
+                "newer work ({}) is only in {}, not in the main copy {} or on a remote",
+                &c.head[..c.head.len().min(9)],
+                c.path.display(),
+                main.path.display()
+            ));
+        }
+    }
+    if unseen > 0 {
+        w.push(format!(
+            "{unseen} other cop{} pushed commits the main copy has not fetched: `pacwiz repos sync --apply`",
+            if unseen == 1 { "y" } else { "ies" }
+        ));
+    }
+    if main.behind > 0 {
+        w.push(format!(
+            "the main copy's {} is {} commit{} behind {} (last fetched): `pacwiz repos sync --apply`",
+            main.default
+                .as_deref()
+                .and_then(|d| d.split_once('/'))
+                .map_or("branch", |x| x.1),
+            main.behind,
+            if main.behind == 1 { "" } else { "s" },
+            main.default.as_deref().unwrap_or("the remote")
+        ));
+    }
+    for c in &g.copies[1..] {
+        if c.unpushed > 0 {
+            w.push(format!(
+                "{} has {} commit{} on no remote: push or merge them before putting it away",
+                c.path.display(),
+                c.unpushed,
+                if c.unpushed == 1 { "" } else { "s" }
+            ));
+        }
+    }
+    w
+}
+
+fn label(s: State, c: &Copy) -> String {
+    match s {
+        State::Spare => "spare: everything in it is on the remote or in the main copy".into(),
+        State::Unpushed if c.unpushed == 0 => {
+            format!("{} unpushed commit(s) on other branches", c.unpushed_all)
+        }
+        State::Unpushed => format!("{} unpushed commit(s)", c.unpushed),
+        State::Dirty => format!("{} changed file(s), {} stash(es)", c.dirty, c.stashes),
+        State::Behind => format!(
+            "{} commit(s) behind {}",
+            c.behind,
+            c.default.as_deref().unwrap_or("")
+        ),
+        State::Current => "up to date with what was last fetched".into(),
+        State::NoRemote => "no remote".into(),
+    }
+}
+
+/// The report: groups with more than one copy (or any warning), as text and JSON.
+pub fn report(groups: &[Group], all: bool) -> (String, Value) {
+    let mut t = String::new();
+    let mut js = Vec::new();
+    for g in groups {
+        let w = warnings(g);
+        if g.copies.len() < 2 && w.is_empty() && !all {
+            continue;
+        }
+        let main = &g.copies[0];
+        t.push_str(&format!("{}  ({} copies)\n", g.name, g.copies.len()));
+        let mut cj = Vec::new();
+        for (i, c) in g.copies.iter().enumerate() {
+            let s = state(c, main);
+            t.push_str(&format!(
+                "  {} {}  [{}{}]  {}\n",
+                if i == 0 { "main" } else { "    " },
+                c.path.display(),
+                c.branch,
+                if c.worktree { ", worktree" } else { "" },
+                label(s, c)
+            ));
+            cj.push(
+                json!({"path": c.path, "main": i == 0, "branch": c.branch, "head": c.head,
+                "worktree": c.worktree, "state": format!("{s:?}").to_lowercase(), "dirty": c.dirty,
+                "unpushed": c.unpushed, "behind": c.behind, "ahead": c.ahead, "remote": c.remote}),
+            );
+        }
+        for x in &w {
+            t.push_str(&format!("  ! {x}\n"));
+        }
+        t.push('\n');
+        js.push(json!({"name": g.name, "copies": cj, "warnings": w}));
+    }
+    if t.is_empty() {
+        t.push_str("no repository has more than one copy here\n");
+    }
+    (t, json!(js))
+}
+
+/// For hooks: is it safe to commit or push from this folder? Returns the problems (empty: fine).
+pub fn check(home: &Path, cwd: &Path, push: bool) -> Result<Vec<String>, String> {
+    let top = git(cwd, &["rev-parse", "--show-toplevel"]).ok_or("not inside a git repository")?;
+    let here = PathBuf::from(&top)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let groups = group(home, &scan(&roots(cwd), 3));
+    let g = groups
+        .iter()
+        .find(|g| g.copies.iter().any(|c| c.path == here))
+        .ok_or("this repository has no commits yet")?;
+    let me = g.copies.iter().find(|c| c.path == here).unwrap();
+    let main = &g.copies[0];
+    let mut p = Vec::new();
+    if me.path != main.path {
+        p.push(format!(
+            "this is a copy; the main copy is {} (`pacwiz repos main {}` if this one should be)",
+            main.path.display(),
+            me.path.display()
+        ));
+    }
+    if push && me.behind > 0 {
+        p.push(format!(
+            "{} is {} commit(s) behind {}: pull first, or the push is refused or, forced, loses them",
+            me.branch,
+            me.behind,
+            me.default.as_deref().unwrap_or("the remote")
+        ));
+    }
+    for c in &g.copies {
+        if c.path != me.path && c.unpushed > 0 && !has(&me.path, &c.head) {
+            p.push(format!(
+                "{} holds {} commit(s) that are on no remote and not here",
+                c.path.display(),
+                c.unpushed
+            ));
+        }
+    }
+    Ok(p)
+}
+
+/// Fast-forward each group's main copy from its remote: fetch, then move the default branch only
+/// when the copy is clean and the move is a fast-forward. Returns what was (or would be) done.
+pub fn sync(groups: &[Group], apply: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for g in groups {
+        let m = &g.copies[0];
+        let Some(d) = &m.default else { continue };
+        let Some((remote, branch)) = d.split_once('/') else {
+            continue;
+        };
+        if !apply {
+            if m.behind > 0 {
+                out.push(format!(
+                    "would fast-forward {} {branch} by {}",
+                    m.path.display(),
+                    m.behind
+                ));
+            }
+            continue;
+        }
+        if git(&m.path, &["fetch", "--quiet", remote]).is_none() {
+            out.push(format!("{}: fetch from {remote} failed", m.path.display()));
+            continue;
+        }
+        let behind = count(&m.path, &["rev-list", "--count", &format!("{branch}..{d}")]);
+        if behind == 0 {
+            continue;
+        }
+        let ok = if m.branch == branch {
+            m.dirty == 0 && git(&m.path, &["merge", "--ff-only", "--quiet", d]).is_some()
+        } else {
+            // not checked out: update the branch ref only if it is a fast-forward
+            git(
+                &m.path,
+                &["fetch", "--quiet", remote, &format!("{branch}:{branch}")],
+            )
+            .is_some()
+        };
+        out.push(if ok {
+            format!("{} {branch}: fast-forwarded by {behind}", m.path.display())
+        } else {
+            format!(
+                "{} {branch}: {behind} behind but not fast-forwarded (changed files or local commits)",
+                m.path.display()
+            )
+        });
+    }
+    out
+}
+
+/// Move spare copies (clean, nothing unpushed, everything on the remote or in the main copy) into
+/// PACWIZ_HOME/attic. Nothing is deleted.
+pub fn tidy(home: &Path, groups: &[Group], apply: bool) -> Vec<String> {
+    let attic = home.join("attic");
+    let mut out = Vec::new();
+    for g in groups {
+        let main = &g.copies[0];
+        for c in &g.copies[1..] {
+            if c.worktree || state(c, main) != State::Spare {
+                continue;
+            }
+            let name = c
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let to = attic.join(format!("{name}-{}", crate::lab::now_id()));
+            if !apply {
+                out.push(format!(
+                    "would move {} to {}",
+                    c.path.display(),
+                    to.display()
+                ));
+                continue;
+            }
+            let _ = std::fs::create_dir_all(&attic);
+            out.push(match std::fs::rename(&c.path, &to) {
+                Ok(()) => format!("moved {} to {}", c.path.display(), to.display()),
+                Err(e) => format!("{}: not moved ({e})", c.path.display()),
+            });
+        }
+    }
+    out
+}
+
+/// Install a git pre-push hook that runs `pacwiz repos check --push` in this repository.
+pub fn guard(dir: &Path) -> Result<String, String> {
+    let hooks = git(dir, &["rev-parse", "--git-path", "hooks"]).ok_or("not a git repository")?;
+    let hooks = dir.join(hooks);
+    let f = hooks.join("pre-push");
+    if f.exists() {
+        let s = std::fs::read_to_string(&f).unwrap_or_default();
+        if s.contains("pacwiz repos check") {
+            return Ok(format!("{} already runs pacwiz", f.display()));
+        }
+        return Err(format!(
+            "{} exists; add this line to it: pacwiz repos check --push || exit 1",
+            f.display()
+        ));
+    }
+    std::fs::create_dir_all(&hooks).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &f,
+        "#!/bin/sh\n# installed by `pacwiz repos guard`: refuse a push from a stale copy\npacwiz repos check --push || exit 1\n",
+    )
+    .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(format!("installed {}", f.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn commit(dir: &Path, f: &str) {
+        std::fs::write(dir.join(f), f).unwrap();
+        sh(dir, &["add", f]);
+        sh(dir, &["commit", "-q", "-m", f]);
+    }
+
+    #[test]
+    fn remotes_normalise() {
+        for u in [
+            "git@github.com:Owner/Repo.git",
+            "https://github.com/Owner/Repo",
+            "https://user@GitHub.com/Owner/Repo.git/",
+            "ssh://git@github.com/Owner/Repo.git",
+        ] {
+            assert_eq!(norm_remote(u), "github.com/Owner/Repo", "{u}");
+        }
+    }
+
+    #[test]
+    fn copies_are_grouped_and_judged() {
+        let t = std::env::temp_dir().join(format!("pacwiz-repos-{}", crate::lab::now_id()));
+        let (origin, work, home) = (t.join("origin.git"), t.join("work"), t.join("home"));
+        std::fs::create_dir_all(&work).unwrap();
+        // a bare "remote" with two commits, and four copies of it
+        sh(&t, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        let seed = t.join("seed");
+        sh(
+            &t,
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                seed.to_str().unwrap(),
+            ],
+        );
+        commit(&seed, "a");
+        sh(&seed, &["push", "-q", "origin", "main"]);
+        for n in ["proj", "pw3382", "spare", "dirty"] {
+            sh(&work, &["clone", "-q", origin.to_str().unwrap(), n]);
+        }
+        // the remote moves on; one copy gets work nobody pushed; one has a changed file
+        commit(&seed, "b");
+        sh(&seed, &["push", "-q", "origin", "main"]);
+        for n in ["proj", "pw3382", "spare", "dirty"] {
+            sh(&work.join(n), &["fetch", "-q"]);
+        }
+        sh(
+            &work.join("pw3382"),
+            &["merge", "-q", "--ff-only", "origin/main"],
+        );
+        commit(&work.join("pw3382"), "c");
+        sh(
+            &work.join("spare"),
+            &["merge", "-q", "--ff-only", "origin/main"],
+        );
+        std::fs::write(work.join("dirty").join("a"), "changed").unwrap();
+        std::fs::remove_dir_all(&seed).unwrap();
+
+        let dirs = scan(std::slice::from_ref(&work), 2);
+        assert_eq!(dirs.len(), 4);
+        let gs = group(&home, &dirs);
+        assert_eq!(gs.len(), 1, "one project");
+        let g = &gs[0];
+        // no remote name matches a folder here, so the main copy is the clone with the newest commit
+        set_main(&home, &work.join("proj")).unwrap();
+        let gs = group(&home, &dirs);
+        let g2 = &gs[0];
+        assert!(g2.copies[0].path.ends_with("proj"));
+        let st = |n: &str| {
+            let c = g2.copies.iter().find(|c| c.path.ends_with(n)).unwrap();
+            state(c, &g2.copies[0])
+        };
+        assert_eq!(st("pw3382"), State::Unpushed);
+        assert_eq!(st("spare"), State::Spare);
+        assert_eq!(st("dirty"), State::Dirty);
+        assert_eq!(st("proj"), State::Behind);
+        let w = warnings(g2);
+        assert!(
+            w.iter()
+                .any(|x| x.contains("newer work") && x.contains("pw3382")),
+            "{w:?}"
+        );
+        assert!(
+            !w.iter()
+                .any(|x| x.contains("newer work") && x.contains("spare")),
+            "{w:?}"
+        );
+        assert!(w.iter().any(|x| x.contains("behind")), "{w:?}");
+        assert!(g.copies.len() == 4);
+        // tidy moves only the spare copy, and only with apply
+        assert_eq!(tidy(&home, &gs, false).len(), 1);
+        let moved = tidy(&home, &gs, true);
+        assert!(
+            moved[0].starts_with("moved") && !work.join("spare").exists(),
+            "{moved:?}"
+        );
+        assert!(work.join("pw3382").exists() && work.join("dirty").exists());
+        // sync fast-forwards the main copy
+        let s = sync(&gs, true);
+        assert!(s.iter().any(|x| x.contains("fast-forwarded by 1")), "{s:?}");
+        assert_eq!(read(&work.join("proj")).unwrap().behind, 0);
+        // the hook installs once
+        assert!(guard(&work.join("proj")).unwrap().starts_with("installed"));
+        assert!(guard(&work.join("proj")).unwrap().contains("already"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+}

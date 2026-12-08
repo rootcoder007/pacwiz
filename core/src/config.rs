@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 /// (key, environment variable, what it does, default shown to people)
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
+        "repo_roots",
+        "PACWIZ_REPO_ROOTS",
+        "folders `pacwiz repos` searches for copies of repositories, separated by :",
+        "~/work ~/src ~/code ~/projects ~/dev ~/git ~/repos",
+    ),
+    (
         "model",
         "PACWIZ_MODEL",
         "model to use, e.g. ollama:qwen3.5:4b, anthropic, claude",
