@@ -3,6 +3,7 @@ mod lab;
 mod mcp;
 mod prov;
 mod tools;
+mod up;
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ usage:
   jarviz run [FILE|-]                              run R code in a new lab
   jarviz replay LAB                                re-run a lab, report what changed
   jarviz labs                                      list labs
+  jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   jarviz model                                     show which model would be used
   jarviz version
 
@@ -62,6 +64,7 @@ struct Opts {
     json: bool,
     quiet: bool,
     lab: Option<PathBuf>,
+    apply: bool,
     rest: Vec<String>,
 }
 
@@ -73,6 +76,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         json: false,
         quiet: false,
         lab: None,
+        apply: false,
         rest: vec![],
     };
     let mut it = args.iter();
@@ -85,6 +89,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--json" => o.json = true,
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
+            "--apply" => o.apply = true,
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
             _ => o.rest.push(a.clone()),
         }
@@ -132,6 +137,13 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                     }
                 );
                 eprintln!("  note: R code runs as you, in a separate process (no sandbox yet)");
+                match up::days_since(&h) {
+                    Some(d) if d < 7 => {}
+                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `jarviz up`"),
+                    None => {
+                        eprintln!("  tip: run `jarviz up` to see outdated packages on this machine")
+                    }
+                }
             }
             let r = agent::que(&p, &mut lab, &q, o.steps, o.quiet)?;
             if o.json {
@@ -179,6 +191,31 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 ExitCode::from(1)
             })
+        }
+        "up" => {
+            if o.apply {
+                let ok = up::apply(&h, &o.rest)?;
+                return Ok(if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                });
+            }
+            if !o.quiet && !o.json {
+                eprintln!("checking package managers (read-only) ...");
+            }
+            let (txt, js) = up::report(&up::check(&o.rest));
+            let _ = std::fs::create_dir_all(h.join("up"));
+            let _ = std::fs::write(h.join("up").join("last"), crate::lab::now_id());
+            if o.json {
+                println!("{js}");
+            } else {
+                print!("{txt}");
+                println!(
+                    "run `jarviz up --apply` to update (root-only managers are printed, not run)"
+                );
+            }
+            Ok(ExitCode::SUCCESS)
         }
         "replay" => {
             let id = o.rest.first().ok_or("replay needs a lab id or folder")?;

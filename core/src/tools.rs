@@ -19,6 +19,9 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
                "description": "Run R code in a new R process and return printed output, warnings and errors. Nothing persists between calls: load packages and data in every call. Print only what you need.",
                "schema": obj(json!({"code": {"type": "string"}}), &["code"])}),
     ];
+    v.push(json!({"name": "updates",
+           "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarviz up --apply`.",
+           "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_install {
         v.push(json!({"name": "install",
                "description": "Install R packages into this lab's throwaway library (the user's own library is never changed). Give CRAN names, or user/pkg for a package from that user's r-universe (as find shows it). Already installed packages are skipped.",
@@ -55,6 +58,18 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             }
             let o = lab.run_r("run", &code, &json!({"code": code}));
             (o.text(), !o.ok())
+        }
+        "updates" => {
+            let sel: Vec<String> = args
+                .get("managers")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (crate::up::report(&crate::up::check(&sel)).0, false)
         }
         "install" if lab.allow_install => {
             let pkgs: Vec<String> = match args.get("pkgs") {
@@ -125,8 +140,8 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false).len(), 3);
-        assert_eq!(defs(true).len(), 4);
+        assert_eq!(defs(false).len(), 4);
+        assert_eq!(defs(true).len(), 5);
         for d in defs(true) {
             assert!(d["schema"]["required"].is_array());
         }
