@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "pacwiz: let any AI model try packages in a throwaway library, with a replayable record
+const USAGE: &str = "pacwiz: an AI package manager and research agent (the package manager works without AI)
 
 usage:
   pacwiz                                           in a terminal: questions one after another, /help for commands
@@ -32,7 +32,7 @@ usage:
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
   pacwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
-  pacwiz repos [DIR...] [--json]                    copies of the same repository: the main one, which are
+  pacwiz repos [DIR...] [--json]                   copies of the same repository: the main one, which are
                                                    behind, unpushed, changed, or spare
   pacwiz repos check [--push] | check hook         is it safe to commit or push from here; `check hook`
                                                    reads a Claude Code PreToolUse call from stdin
@@ -47,7 +47,7 @@ usage:
 MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
        default: PACWIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
        Claude Code on PATH, a local Ollama model
-env:   PACWIZ_HOME (labs folder), PACWIZ_RSCRIPT, PACWIZ_CRAN, PACWIZ_TIMEOUT (seconds per R call)";
+settings: `pacwiz config` lists them, each with its environment variable (PACWIZ_HOME: where labs live)";
 
 fn lab_path(arg: &str) -> PathBuf {
     let p = PathBuf::from(arg);
