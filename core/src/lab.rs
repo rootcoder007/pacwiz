@@ -186,9 +186,9 @@ pub fn exec_live(
     })
 }
 
-/// Where jarviz keeps labs, skills and records: $JARVIZ_HOME, else the platform data folder.
+/// Where jarwiz keeps labs, skills and records: $JARWIZ_HOME, else the platform data folder.
 pub fn home() -> PathBuf {
-    if let Some(h) = std::env::var_os("JARVIZ_HOME") {
+    if let Some(h) = std::env::var_os("JARWIZ_HOME") {
         return PathBuf::from(h);
     }
     let h = std::env::var_os("HOME")
@@ -198,23 +198,23 @@ pub fn home() -> PathBuf {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or(h)
-            .join("jarviz")
+            .join("jarwiz")
     } else if cfg!(target_os = "macos") {
-        h.join("Library/Application Support/jarviz")
+        h.join("Library/Application Support/jarwiz")
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| h.join(".local/share"))
-            .join("jarviz")
+            .join("jarwiz")
     }
 }
 
 pub fn rscript() -> String {
-    std::env::var("JARVIZ_RSCRIPT").unwrap_or_else(|_| "Rscript".into())
+    std::env::var("JARWIZ_RSCRIPT").unwrap_or_else(|_| "Rscript".into())
 }
 
 pub fn cran() -> String {
-    std::env::var("JARVIZ_CRAN").unwrap_or_else(|_| "https://cloud.r-project.org".into())
+    std::env::var("JARWIZ_CRAN").unwrap_or_else(|_| "https://cloud.r-project.org".into())
 }
 
 /// CRAN package names: letters, digits, dots; start with a letter; no trailing dot.
@@ -322,7 +322,7 @@ impl Lab {
         let step = fs::read_to_string(dir.join("log.jsonl"))
             .map(|s| s.lines().count() as u32)
             .unwrap_or(0);
-        let timeout = std::env::var("JARVIZ_TIMEOUT")
+        let timeout = std::env::var("JARWIZ_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
             .map(Duration::from_secs)
@@ -332,7 +332,7 @@ impl Lab {
             lib,
             allow_install,
             timeout,
-            live: std::env::var_os("JARVIZ_QUIET").is_none(),
+            live: std::env::var_os("JARWIZ_QUIET").is_none(),
             interactive: false,
             step,
         })
@@ -381,7 +381,7 @@ impl Lab {
                 exec_live(&mut cmd, self.timeout, live).unwrap_or_else(|e| Out {
                     status: -1,
                     stderr: format!(
-                        "cannot start {}: {e} (install R, or set JARVIZ_RSCRIPT)",
+                        "cannot start {}: {e} (install R, or set JARWIZ_RSCRIPT)",
                         rscript()
                     ),
                     ..Default::default()
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn install_rejects_bad_names_before_running_r() {
-        let home = std::env::temp_dir().join(format!("jarviz-test-inst-{}", now_id()));
+        let home = std::env::temp_dir().join(format!("jarwiz-test-inst-{}", now_id()));
         let mut lab = Lab::new(&home, true).unwrap();
         for bad in ["a/b/c", "bad user/pkg", "user/1pkg", "x\";q()"] {
             let o = lab.install(&[bad.to_string()]);
@@ -591,7 +591,7 @@ mod tests {
     }
 
     fn tmp_home(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("jarviz-test-{tag}-{}", now_id()));
+        let d = std::env::temp_dir().join(format!("jarwiz-test-{tag}-{}", now_id()));
         fs::create_dir_all(&d).unwrap();
         d
     }

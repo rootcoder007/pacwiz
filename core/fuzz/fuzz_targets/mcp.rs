@@ -1,8 +1,8 @@
-//! Any line a client can send to `jarviz serve`: must never panic, and every request with an id
+//! Any line a client can send to `jarwiz serve`: must never panic, and every request with an id
 //! gets exactly one JSON-RPC 2.0 reply carrying that id. tools/call is left to the tools target
 //! (it starts processes).
 #![no_main]
-use jarviz::mcp::{handle, State};
+use jarwiz::mcp::{handle, State};
 use libfuzzer_sys::fuzz_target;
 use std::sync::Mutex;
 
@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let mut g = ST.lock().unwrap();
-    let st = g.get_or_insert_with(|| State::new(std::env::temp_dir().join("jarviz-fuzz-mcp"), None, false));
+    let st = g.get_or_insert_with(|| State::new(std::env::temp_dir().join("jarwiz-fuzz-mcp"), None, false));
     let req: Option<serde_json::Value> = serde_json::from_str(line).ok();
     match handle(st, line) {
         Some(r) => {

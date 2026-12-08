@@ -1,5 +1,5 @@
 //! Skills: folders with a SKILL.md (the agentskills.io standard, also used by Claude Code and
-//! Hermes Agent). jarviz reads its own skills plus the ones Claude Code and Hermes already have,
+//! Hermes Agent). jarwiz reads its own skills plus the ones Claude Code and Hermes already have,
 //! and installs new ones from GitHub or any git URL. The model sees a one-line index and reads a
 //! whole skill with the `skill` tool only when it needs it.
 
@@ -18,7 +18,7 @@ pub struct Skill {
 /// Folders searched, in priority order (first one wins on a name clash).
 pub fn roots(home: &Path) -> Vec<(PathBuf, &'static str)> {
     let mut v = vec![
-        (home.join("skills"), "jarviz"),
+        (home.join("skills"), "jarwiz"),
         (PathBuf::from(".claude/skills"), "project"),
     ];
     if let Some(h) = std::env::var_os("HOME")
@@ -87,7 +87,7 @@ fn find_skill_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every skill visible to jarviz.
+/// Every skill visible to jarwiz.
 pub fn list(home: &Path) -> Vec<Skill> {
     let mut all: Vec<Skill> = vec![];
     for (root, from) in roots(home) {
@@ -223,11 +223,11 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Install every skill found in a repository (or under its path) into jarviz's skills folder.
+/// Install every skill found in a repository (or under its path) into jarwiz's skills folder.
 /// Returns the names installed. Each gets a SOURCE file saying where it came from.
 pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
     let (url, sub, rf) = parse_source(spec)?;
-    let tmp = std::env::temp_dir().join(format!("jarviz-skill-{}", crate::lab::now_id()));
+    let tmp = std::env::temp_dir().join(format!("jarwiz-skill-{}", crate::lab::now_id()));
     let mut c = Command::new("git");
     c.args(["clone", "--quiet", "--depth", "1"]);
     if let Some(r) = &rf {
@@ -275,14 +275,14 @@ pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Remove an installed jarviz skill (never touches Claude Code's or Hermes' own folders).
+/// Remove an installed jarwiz skill (never touches Claude Code's or Hermes' own folders).
 pub fn remove(home: &Path, name: &str) -> Result<(), String> {
     if !valid_name(name) {
         return Err(format!("not a skill name: {name:?}"));
     }
     let d = home.join("skills").join(name);
     if !d.join("SKILL.md").exists() {
-        return Err(format!("no jarviz skill named {name:?}"));
+        return Err(format!("no jarwiz skill named {name:?}"));
     }
     fs::remove_dir_all(&d).map_err(|e| e.to_string())
 }
@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn list_read_remove_local() {
         let home =
-            std::env::temp_dir().join(format!("jarviz-test-skills-{}", crate::lab::now_id()));
+            std::env::temp_dir().join(format!("jarwiz-test-skills-{}", crate::lab::now_id()));
         let d = home.join("skills").join("demo");
         fs::create_dir_all(d.join("scripts")).unwrap();
         fs::write(
@@ -342,7 +342,7 @@ mod tests {
         .unwrap();
         fs::write(d.join("scripts").join("run.R"), "1").unwrap();
         let l = list(&home);
-        assert!(l.iter().any(|s| s.name == "demo" && s.from == "jarviz"));
+        assert!(l.iter().any(|s| s.name == "demo" && s.from == "jarwiz"));
         assert!(index(&home).contains("- demo: A demo skill"));
         let r = read(&home, "demo").unwrap();
         assert!(r.contains("Do the thing.") && r.contains("run.R"));

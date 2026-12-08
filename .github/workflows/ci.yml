@@ -33,8 +33,8 @@ jobs:
           cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: jarviz-${{ matrix.os }}
-          path: core/target/release/jarviz${{ runner.os == 'Windows' && '.exe' || '' }}
+          name: jarwiz-${{ matrix.os }}
+          path: core/target/release/jarwiz${{ runner.os == 'Windows' && '.exe' || '' }}
 
   clients:
     name: clients ${{ matrix.os }}
@@ -45,7 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      JARVIZ_MOCK: ${{ github.workspace }}/mock.json
+      JARWIZ_MOCK: ${{ github.workspace }}/mock.json
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -61,14 +61,14 @@ jobs:
           java-version: 21
       - uses: actions/download-artifact@v4
         with:
-          name: jarviz-${{ matrix.os }}
+          name: jarwiz-${{ matrix.os }}
           path: bin
       - name: core path and mock model
         shell: bash
         run: |
-          chmod +x bin/jarviz* || true
-          core="$PWD/bin/jarviz"; [ "$RUNNER_OS" = Windows ] && core="$(cygpath -w "$PWD/bin/jarviz.exe")"
-          echo "JARVIZ_CORE=$core" >> "$GITHUB_ENV"
+          chmod +x bin/jarwiz* || true
+          core="$PWD/bin/jarwiz"; [ "$RUNNER_OS" = Windows ] && core="$(cygpath -w "$PWD/bin/jarwiz.exe")"
+          echo "JARWIZ_CORE=$core" >> "$GITHUB_ENV"
           echo '[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]' > mock.json
       - name: go
         working-directory: clients/go
@@ -99,7 +99,7 @@ jobs:
         working-directory: clients/java
         shell: bash
         run: |
-          javac -Xlint:all -Werror --release 11 -d build src/io/github/rootcoder007/jarviz/Jarviz.java test/ConformanceTest.java
+          javac -Xlint:all -Werror --release 11 -d build src/io/github/rootcoder007/jarwiz/Jarwiz.java test/ConformanceTest.java
           java -cp build ConformanceTest
       - name: c++ (gcc, clang; C++17, 20, 23; sanitizers on Linux)
         if: runner.os != 'Windows'
@@ -156,16 +156,16 @@ jobs:
           extra-packages: any::rcmdcheck
       - uses: actions/download-artifact@v4
         with:
-          name: jarviz-${{ matrix.os }}
+          name: jarwiz-${{ matrix.os }}
           path: bin
       - name: check with core
         shell: bash
         run: |
-          chmod +x bin/jarviz* || true
-          export JARVIZ_CORE="$PWD/bin/jarviz"; [ "$RUNNER_OS" = Windows ] && export JARVIZ_CORE="$(cygpath -w "$PWD/bin/jarviz.exe")"
-          test -f "$JARVIZ_CORE" || { echo "core missing: $JARVIZ_CORE"; exit 1; }
+          chmod +x bin/jarwiz* || true
+          export JARWIZ_CORE="$PWD/bin/jarwiz"; [ "$RUNNER_OS" = Windows ] && export JARWIZ_CORE="$(cygpath -w "$PWD/bin/jarwiz.exe")"
+          test -f "$JARWIZ_CORE" || { echo "core missing: $JARWIZ_CORE"; exit 1; }
           R CMD build r
-          JARVIZ_REQUIRE_CORE=1 R CMD check --as-cran --no-manual jarviz_*.tar.gz
+          JARWIZ_REQUIRE_CORE=1 R CMD check --as-cran --no-manual jarwiz_*.tar.gz
       - name: check without core
         shell: bash
-        run: JARVIZ_CORE= R CMD check --no-manual jarviz_*.tar.gz
+        run: JARWIZ_CORE= R CMD check --no-manual jarwiz_*.tar.gz

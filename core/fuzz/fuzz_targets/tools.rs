@@ -2,7 +2,7 @@
 //! by a stub that only checks the generated wrapper file is readable, so nothing random runs.
 //! Never panics; installs are refused unless allowed; bad names never reach R.
 #![no_main]
-use jarviz::{lab::Lab, tools};
+use jarwiz::{lab::Lab, tools};
 use libfuzzer_sys::fuzz_target;
 use std::sync::Mutex;
 
@@ -16,9 +16,9 @@ fuzz_target!(|data: &[u8]| {
     let Ok(args) = serde_json::from_slice::<serde_json::Value>(&data[1..]) else { return };
     let mut g = LAB.lock().unwrap();
     let lab = g.get_or_insert_with(|| {
-        std::env::set_var("JARVIZ_RSCRIPT", "true"); // a no-op stands in for R
-        std::env::set_var("JARVIZ_QUIET", "1");
-        let d = std::env::temp_dir().join(format!("jarviz-fuzz-tools-{}", std::process::id()));
+        std::env::set_var("JARWIZ_RSCRIPT", "true"); // a no-op stands in for R
+        std::env::set_var("JARWIZ_QUIET", "1");
+        let d = std::env::temp_dir().join(format!("jarwiz-fuzz-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let mut l = Lab::open(d, data[0] & 4 == 4).unwrap();
         l.interactive = false;

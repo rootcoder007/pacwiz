@@ -1,6 +1,6 @@
-//! `jarviz up`: find every package manager on this machine, list what is outdated, and update.
+//! `jarwiz up`: find every package manager on this machine, list what is outdated, and update.
 //! Checks are read-only and run in parallel. Updates run only with --apply, one manager at a
-//! time with live output. Managers that need root are never run: jarviz prints the command.
+//! time with live output. Managers that need root are never run: jarwiz prints the command.
 
 use crate::lab::{exec, Out};
 use crate::prov::on_path;
@@ -609,7 +609,7 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
         }
         if m.root {
             if crate::sys::interactive()
-                && crate::sys::ask(&format!("\n{}: {} updates need root. Run `{}` now (sudo asks for your password; jarviz never sees it)?", m.name, f.items.len(), shell_join(&args)))
+                && crate::sys::ask(&format!("\n{}: {} updates need root. Run `{}` now (sudo asks for your password; jarwiz never sees it)?", m.name, f.items.len(), shell_join(&args)))
             {
                 let good = crate::sys::run_attached(&args);
                 ok &= good;

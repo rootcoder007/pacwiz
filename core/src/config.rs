@@ -1,4 +1,4 @@
-//! Settings: `jarviz config set KEY VALUE` writes them to config.json in the jarviz folder.
+//! Settings: `jarwiz config set KEY VALUE` writes them to config.json in the jarwiz folder.
 //! Order of precedence: command-line options, then environment variables, then this file, then
 //! the built-in defaults. Each setting is the environment variable of the same meaning, so the
 //! whole program reads one place (std::env) and a setting can always be overridden per run.
@@ -10,49 +10,49 @@ use std::path::{Path, PathBuf};
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
         "model",
-        "JARVIZ_MODEL",
+        "JARWIZ_MODEL",
         "model to use, e.g. ollama:qwen3.5:4b, anthropic, claude",
         "first one found",
     ),
     (
         "allow_install",
-        "JARVIZ_ALLOW_INSTALL",
+        "JARWIZ_ALLOW_INSTALL",
         "1 lets the model install into labs without --allow-install",
         "0",
     ),
     (
         "steps",
-        "JARVIZ_STEPS",
+        "JARWIZ_STEPS",
         "most model turns per question",
         "25",
     ),
     (
         "timeout",
-        "JARVIZ_TIMEOUT",
+        "JARWIZ_TIMEOUT",
         "seconds each run or install may take",
         "300",
     ),
     (
         "num_ctx",
-        "JARVIZ_NUM_CTX",
+        "JARWIZ_NUM_CTX",
         "context length asked of local Ollama models",
         "32768",
     ),
     (
         "cran",
-        "JARVIZ_CRAN",
+        "JARWIZ_CRAN",
         "CRAN mirror for R installs",
         "https://cloud.r-project.org",
     ),
     (
         "rscript",
-        "JARVIZ_RSCRIPT",
+        "JARWIZ_RSCRIPT",
         "Rscript program",
         "Rscript on PATH",
     ),
     (
         "python",
-        "JARVIZ_PYTHON",
+        "JARWIZ_PYTHON",
         "Python program for lab environments when uv is missing",
         "python3",
     ),
@@ -64,23 +64,23 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "base_url",
-        "JARVIZ_BASE_URL",
+        "JARWIZ_BASE_URL",
         "server for compat:MODEL (OpenAI-compatible)",
         "none",
     ),
     (
         "no_prompt",
-        "JARVIZ_NO_PROMPT",
+        "JARWIZ_NO_PROMPT",
         "1 never asks questions in the terminal",
         "0",
     ),
     (
         "no_fallback",
-        "JARVIZ_NO_FALLBACK",
+        "JARWIZ_NO_FALLBACK",
         "1 turns off Anthropic's refusal fallback",
         "0",
     ),
-    ("quiet", "JARVIZ_QUIET", "1 hides install progress", "0"),
+    ("quiet", "JARWIZ_QUIET", "1 hides install progress", "0"),
 ];
 
 pub fn path(home: &Path) -> PathBuf {
@@ -147,7 +147,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
     }
 }
 
-/// `jarviz config [list | get KEY | set KEY VALUE | unset KEY | path]`
+/// `jarwiz config [list | get KEY | set KEY VALUE | unset KEY | path]`
 pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let saved = read(home);
@@ -169,14 +169,14 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
         }
         ["get", k] => {
             let e = env_of(k)
-                .ok_or_else(|| format!("unknown setting {k:?}; see jarviz config list"))?;
+                .ok_or_else(|| format!("unknown setting {k:?}; see jarwiz config list"))?;
             Ok(std::env::var(e)
                 .ok()
                 .or_else(|| saved.get(*k).and_then(Value::as_str).map(String::from))
                 .unwrap_or_default())
         }
         ["set", k, v] => {
-            env_of(k).ok_or_else(|| format!("unknown setting {k:?}; see jarviz config list"))?;
+            env_of(k).ok_or_else(|| format!("unknown setting {k:?}; see jarwiz config list"))?;
             check(k, v)?;
             let mut m = saved;
             m.insert(k.to_string(), json!(v));
@@ -190,11 +190,11 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
             Ok(format!("{k} back to its default"))
         }
         ["path"] => Ok(path(home).display().to_string()),
-        _ => Err("usage: jarviz config [list | get KEY | set KEY VALUE | unset KEY | path]".into()),
+        _ => Err("usage: jarwiz config [list | get KEY | set KEY VALUE | unset KEY | path]".into()),
     }
 }
 
-/// `jarviz doctor`: what jarviz can see on this machine, and what each missing piece is for.
+/// `jarwiz doctor`: what jarwiz can see on this machine, and what each missing piece is for.
 pub fn doctor(home: &Path) -> String {
     use crate::prov::on_path;
     let ver = |cmd: &str, arg: &str| -> Option<String> {
@@ -210,7 +210,7 @@ pub fn doctor(home: &Path) -> String {
             .map(|l| l.trim().chars().take(60).collect())
     };
     let mut out = format!(
-        "jarviz {}  (labs, skills and settings in {})\n\n",
+        "jarwiz {}  (labs, skills and settings in {})\n\n",
         env!("CARGO_PKG_VERSION"),
         home.display()
     );
@@ -219,7 +219,7 @@ pub fn doctor(home: &Path) -> String {
             "R",
             "Rscript",
             "--version",
-            "R labs, jarviz add  (https://cran.r-project.org)",
+            "R labs, jarwiz add  (https://cran.r-project.org)",
         ),
         (
             "Python",
@@ -291,7 +291,7 @@ pub fn doctor(home: &Path) -> String {
     }
     out.push_str("\nmodel: ");
     out.push_str(&match crate::prov::Prov::parse(None) {
-        Ok(p) => format!("{} (change with jarviz config set model ...)\n", p.label()),
+        Ok(p) => format!("{} (change with jarwiz config set model ...)\n", p.label()),
         Err(e) => format!("none found. {e}\n"),
     });
     out
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn set_get_unset_and_validation() {
-        let h = std::env::temp_dir().join(format!("jarviz-test-config-{}", crate::lab::now_id()));
+        let h = std::env::temp_dir().join(format!("jarwiz-test-config-{}", crate::lab::now_id()));
         assert!(cli(&h, &["set".into(), "steps".into(), "40".into()]).is_ok());
         assert!(cli(&h, &["set".into(), "steps".into(), "0".into()])
             .unwrap_err()

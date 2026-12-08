@@ -1,6 +1,6 @@
-// Package jarviz is the Go client for the jarviz program. It starts `jarviz serve` and talks
+// Package jarwiz is the Go client for the jarwiz program. It starts `jarwiz serve` and talks
 // to it over MCP (JSON-RPC on stdin/stdout). No cgo, no dependencies outside the standard library.
-package jarviz
+package jarwiz
 
 import (
 	"bufio"
@@ -19,7 +19,7 @@ type Result struct {
 	IsError bool
 }
 
-// Client is one running `jarviz serve` with its own lab.
+// Client is one running `jarwiz serve` with its own lab.
 type Client struct {
 	cmd *exec.Cmd
 	in  io.WriteCloser
@@ -28,15 +28,15 @@ type Client struct {
 	mu  sync.Mutex
 }
 
-// Bin returns the jarviz program to run: $JARVIZ_CORE, else "jarviz" on PATH.
+// Bin returns the jarwiz program to run: $JARWIZ_CORE, else "jarwiz" on PATH.
 func Bin() string {
-	if b := os.Getenv("JARVIZ_CORE"); b != "" {
+	if b := os.Getenv("JARWIZ_CORE"); b != "" {
 		return b
 	}
-	return "jarviz"
+	return "jarwiz"
 }
 
-// Start runs `jarviz serve` and completes the MCP handshake.
+// Start runs `jarwiz serve` and completes the MCP handshake.
 func Start(allowInstall bool) (*Client, error) {
 	args := []string{"serve"}
 	if allowInstall {
@@ -73,7 +73,7 @@ func (c *Client) rpc(method string, params any) (json.RawMessage, error) {
 	}
 	line, err := c.out.ReadBytes('\n')
 	if err != nil {
-		return nil, fmt.Errorf("jarviz closed: %w", err)
+		return nil, fmt.Errorf("jarwiz closed: %w", err)
 	}
 	var r struct {
 		Result json.RawMessage `json:"result"`
@@ -153,7 +153,7 @@ func (c *Client) Close() error {
 	return c.cmd.Wait()
 }
 
-// Answer is what `jarviz que --json` returns.
+// Answer is what `jarwiz que --json` returns.
 type Answer struct {
 	Answer    string   `json:"answer"`
 	Model     string   `json:"model"`
@@ -165,7 +165,7 @@ type Answer struct {
 	Secs      float64  `json:"secs"`
 }
 
-// Que asks a model a question; model "" lets jarviz choose.
+// Que asks a model a question; model "" lets jarwiz choose.
 func Que(question, model string, allowInstall bool) (Answer, error) {
 	args := []string{"que", "--json", "-q"}
 	if model != "" {
@@ -178,7 +178,7 @@ func Que(question, model string, allowInstall bool) (Answer, error) {
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
 	if err != nil {
-		return Answer{}, fmt.Errorf("jarviz que: %w", err)
+		return Answer{}, fmt.Errorf("jarwiz que: %w", err)
 	}
 	var a Answer
 	return a, json.Unmarshal(b, &a)
