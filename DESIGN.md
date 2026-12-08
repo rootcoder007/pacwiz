@@ -1,0 +1,107 @@
+# jarviz (working name): design v2, 2026-12-08
+
+Licence: all rights reserved (private) until VSR picks a release licence.
+Earlier drafts: v1 (this file, R-only) and the "peira" artifact. Both critiqued in section 9.
+
+## 1. Problem (must be real, or we stop)
+Checking a result across packages is slow manual work: find candidate packages, install them
+without breaking your own library, learn each API, run the same analysis in each, compare,
+write down versions. VSR does this by hand today: crimlab tests read stored dev/ref values
+computed from rival packages; bricklayer was checked against other implementations.
+jarviz does that loop for anyone, in any language, and keeps a replayable record:
+  1. "Do fixest, plm and lm agree on this model?"         (cross-check)
+  2. "Which package fits this fastest / most accurately?"  (choose)
+  3. "Try package X on my data without touching my setup"  (explore safely)
+  4. "Did version N+1 of X change my numbers?"            (regression check)
+  5. "Rebuild the reference values for my test suite"     (crimlab dev/ref, automated)
+Success = (5) works for crimlab with zero hand edits. That is the first acceptance test.
+
+## 2. Shape: protocol first, one core, thin clients
+    jarviz core  (Rust, one static binary, no unsafe in our code)
+      - agent loop, provider clients, memory, lab (sandboxed runs), records
+      - speaks MCP (JSON-RPC 2.0) on stdio and HTTP: this IS the cross-language API
+    clients      each 100-300 lines, spawn the core and speak MCP; no FFI, no shared memory
+      - R (CRAN, pure R), Python, TypeScript/Node, Go, Java, C# , Ruby, ...
+      - C: one header, C99 (builds as C11/C17/C23); C++: header-only, C++17 (works in 20/23)
+      - any MCP client (Claude Code, Codex, Gemini CLI, Cursor) uses the core directly
+Why: FFI bindings (noqtis style) mean per-language builds and per-language memory bugs at the
+boundary. A process + protocol boundary has none, and every language that can spawn a process
+and read JSON gets support for free. MCP already won as the protocol, so clients mostly exist.
+
+Memory safety: Rust removes memory-corruption bugs, not logic bugs. Ubuntu 25.10 shipped
+Rust coreutils and sudo-rs: the date -r bug broke unattended upgrades and sudo-rs needed two
+security fixes, none of them memory bugs. So: Rust core + the test and benchmark gates below.
+
+## 3. OS support (not "kernels")
+An agent needs TLS, processes and files: user space, not kernel. Targets, each tested in CI:
+linux x86_64/aarch64 (glibc + musl), macOS arm64/x86_64, Windows x86_64/arm64, FreeBSD.
+Single static binary per target; distributed via GitHub releases, Homebrew, winget, cargo,
+npm/PyPI wheels carrying the binary.
+
+## 4. CRAN problem and fix
+CRAN cannot download binaries at install, and Rust from source compiles for minutes (vendored
+crates), which breaks "fast install". So the R package is pure R and works alone:
+  - pure-R lab (child Rscript + temp library) and providers (curl + jsonlite), always works
+  - if the core binary is on PATH, or the user runs jarviz::get_core() (explicit consent,
+    into tools::R_user_dir), the R client hands work to it for other languages + sandboxing
+  - same memory format and record format either way
+CRAN also needs a licence from the R licence list that lets CRAN redistribute forever:
+"all rights reserved" cannot go on CRAN, conda-forge, Debian or Homebrew core.
+
+## 5. Lab (the core feature)
+  - each run: new temp env per ecosystem (R lib, uv venv, npm prefix, cargo target), shared
+    download cache, binaries first (P3M / r-universe / wheels)
+  - isolation ladder, best available, always reported in the record:
+    container (podman/docker) > bubblewrap (Linux) > sandbox-exec (macOS) > AppContainer (Win)
+    > plain child process (warns: runs with your permissions)
+  - network on for install, off for run, when the isolation level allows
+  - record = question, code, outputs, package versions + sources, model, cost, isolation level;
+    replay(id) re-runs it; seal(id) signs with noqtis when present
+
+## 6. Memory (verified sources; measured, not assumed)
+ACE playbook deltas (arXiv:2510.04618) + ReasoningBank lessons from failures too
+(arXiv:2509.25140) + GEPA offline tuning, opt-in (arXiv:2507.19457).
+EvoMemBench (per peira draft) found no-memory beat memory on easy tasks, so memory is
+retrieved only when relevant and the benchmark always reports with vs without memory.
+Stored as SKILL.md folders, readable and editable by hand and by Claude Code.
+
+## 7. Rivals to benchmark (all, same model, same tasks)
+R:       ellmer+btw, mcptools, corteza+saber, gptr, hal, rairai, aisdk, LLMRagent, mini007,
+         tidyllm, agenticr, rtemis.llm
+general: Claude Code alone, Codex CLI, Gemini CLI, aider, OpenHands, smolagents, Goose
+Metrics: task success (tasks with known numeric answers, section 1 types), tokens, cost,
+wall time, install time, dependency count, load time, peak RSS, binary/tarball size,
+tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
+
+## 8. Verification (every claim measured, in CI and in BENCH.md)
+  - unit + property tests for every function; parsers fuzzed (JSON, SSE stream, MCP framing)
+  - conformance suite: one set of MCP transcripts every client must pass, run per language
+  - deterministic perf on every push: install, load, overhead, size, RSS -> bench/*.json
+  - model benchmarks (cost tokens): nightly on zeus with a local Ollama model, weekly with
+    paid models on VSR approval; results committed; BENCH.md generated, never typed by hand
+  - a number not produced by CI does not go in README or BENCH.md
+
+## 9. Critique of v1 and of the peira draft
+  1. R-only: conflicts with "every language"; fixed by core + thin clients.
+  2. No stated problem: fixed by section 1 and the crimlab acceptance test.
+  3. "Better than every rival" was asserted; now it is a benchmark that can fail.
+  4. Separate process presented as safe: it is not a sandbox; ladder + honest record.
+  5. peira: "two tools (find, run)" is right; keep it. Thousands of tools hurt retrieval.
+  6. peira: Jev typed decisions: gptr already ships typed decision models with probabilities;
+     not novel, keep only as risk gate, benchmark against gptr.
+  7. Both: "all-in-one for everyone" is how projects die. 0.1 = section 1 items 1, 3, 5 in R
+     + core, nothing else.
+  8. Both: memory may make things worse; must be measured per task type.
+
+## 10. Plan
+0.1  core: providers (OpenAI-compatible, Anthropic, claude -p), find/run, R lab, records,
+     MCP server; R client; bench harness + 3 rivals; crimlab acceptance test
+0.2  Python + Node labs, isolation ladder, memory, all R rivals benchmarked
+0.3  clients: Python, TS, Go, Java, C, C++; conformance suite; general rivals benchmarked
+0.4  GEPA tuning, Rust/Go labs, release licence decision, CRAN + registries
+
+## 11. Open
+  - name: jarviz conflicts (two Java tools named jarviz on GitHub/Maven, jarviz.com taken,
+    near-copy of the JARVIS mark)
+  - release licence (later)
+  - Rust core OK? (alternative Go: easier cross-compile, larger binary, GC)
