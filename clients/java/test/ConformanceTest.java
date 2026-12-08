@@ -16,7 +16,7 @@ public class ConformanceTest {
 
     public static void main(String[] a) throws Exception {
         try (Jarviz j = new Jarviz(false)) {
-            check(j.tools().equals(List.of("find", "help", "run", "updates")), "tools " + j.tools());
+            check(j.tools().equals(List.of("find", "help", "run", "skill", "updates")), "tools " + j.tools());
             Jarviz.Result r = j.run("cat(6 * 7)");
             check(!r.isError && r.text.equals("42"), "run -> 42: " + r);
             r = j.run("stop('boom')");

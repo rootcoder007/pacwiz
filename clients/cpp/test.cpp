@@ -18,7 +18,10 @@ int main() {
     check(v["s"].str() == "é😀\n\"", "json unicode + surrogates");
     check(v["t"].boolean() && v["n"].is_null() && v["missing"].is_null(), "json literals");
     check(dump(parse(dump(v))) == dump(v), "json round trip");
-    for (const char* bad : {"", "{", "[1,", "\"abc", "{\"a\" 1}", "tru", "[1]x", "\"\\u12\""}) {
+    check(parse("\"\\ud800x\"").str() == "\xEF\xBF\xBDx", "lone surrogate -> U+FFFD");
+    check(dump(Value(1e308 * 10)) == "null", "non-finite written as null");
+    check(parse("-0.5e-3").num() == -0.0005 && parse("0").num() == 0, "valid numbers");
+    for (const char* bad : {"", "{", "[1,", "\"abc", "{\"a\" 1}", "tru", "[1]x", "\"\\u12\"", "-e4", "2.5-3", "e23", "01", "1.", ".5", "-", "1e", "1e999", "\"a\tb\"", "\"\\x\""}) {
         bool threw = false;
         try { parse(bad); } catch (const std::runtime_error&) { threw = true; }
         check(threw, std::string("json rejects ") + bad);
@@ -32,7 +35,7 @@ int main() {
     {
         Client c;
         auto t = c.tools();
-        check(t == std::vector<std::string>{"find", "help", "run", "updates"}, "tools");
+        check(t == std::vector<std::string>{"find", "help", "run", "skill", "updates"}, "tools");
         Result r = c.run("cat(6 * 7)");
         check(!r.is_error && r.text == "42", "run -> 42: " + r.text);
         r = c.run("stop('boom')");

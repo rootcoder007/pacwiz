@@ -4,3 +4,7 @@ clients/java/build/
 clients/rust/target/
 clients/python/dist/
 __pycache__/
+core/fuzz/target/
+core/fuzz/corpus/
+core/fuzz/artifacts/
+core/fuzz/coverage/

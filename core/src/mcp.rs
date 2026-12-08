@@ -58,7 +58,7 @@ pub fn handle(st: &mut State, line: &str) -> Option<Value> {
                 "protocolVersion": v,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "jarviz", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": crate::agent::SYSTEM,
+                "instructions": crate::agent::system(),
             }))
         }
         "ping" => ok(json!({})),
@@ -128,7 +128,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r["id"], "x");
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 4);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 5);
         assert!(r["result"]["tools"][0]["inputSchema"].is_object());
         assert_eq!(handle(&mut s, "{nope").unwrap()["error"]["code"], -32700);
         assert_eq!(

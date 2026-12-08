@@ -10,7 +10,7 @@ process.env.JARVIZ_HOME = mkdtempSync(join(tmpdir(), "jz-"));
 
 test("conformance", async () => {
   const j = await Jarviz.start();
-  assert.deepEqual(await j.tools(), ["find", "help", "run", "updates"]);
+  assert.deepEqual(await j.tools(), ["find", "help", "run", "skill", "updates"]);
   assert.deepEqual(await j.run("cat(6 * 7)"), { text: "42", isError: false });
   const e = await j.run("stop('boom')");
   assert.ok(e.isError && e.text.includes("boom"));
