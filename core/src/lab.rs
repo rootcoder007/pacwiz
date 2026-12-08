@@ -296,7 +296,7 @@ pub fn valid_github(spec: &str) -> bool {
         && valid_user(parts[0])
         && parts[1..]
             .iter()
-            .all(|p| ok(p, b"._-") && *p != ".." && *p != ".")
+            .all(|p| ok(p, b"._-") && !p.contains("..") && *p != ".")
         && ok(rf, b"._-/")
         && !rf.contains("..")
 }
@@ -543,6 +543,8 @@ mod tests {
             "o/r;rm",
             "bad user/r",
             "o/r@x y",
+            "2/2..",
+            "o/..r",
         ] {
             assert!(!valid_github(bad), "{bad}");
         }
