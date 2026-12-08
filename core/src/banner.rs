@@ -393,7 +393,7 @@ pub fn welcome(
             .cloned()
             .unwrap_or_default();
         let gap = if pw > 0 { "   " } else { "" };
-        let used = 2 + pw + gap.len() + shown(&f);
+        let used = 1 + pw + gap.len() + shown(&f);
         out.push(format!(
             "{b}│{o} {p}{gap}{f}{}{b}│{o}",
             " ".repeat(w.saturating_sub(used))

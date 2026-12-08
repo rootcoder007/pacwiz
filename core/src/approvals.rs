@@ -174,21 +174,44 @@ fn show(name: &str, args: &Value) -> String {
     }
 }
 
+/// Appends one decision to the lab's decisions.jsonl: what was asked, the answer, and what
+/// gave it (no risk found, approvals off, the check model, or you). Best effort.
+fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
+    use std::io::Write;
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let line = serde_json::json!({"t": t, "step": step, "allowed": allowed, "by": by, "why": why});
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(lab.dir.join("decisions.jsonl"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// Ok: the step may go ahead. Err: why it may not (the model reads this).
 pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
     if !matches!(name, "run" | "install" | "update") {
         return Ok(());
     }
+    let (res, by, why) = verdict(lab, name, args);
+    log(lab, &show(name, args), res.is_ok(), by, &why);
+    res
+}
+
+fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static str, String) {
     let m = mode();
     if m == "off" {
-        return Ok(());
+        return (Ok(()), "approvals off", String::new());
     }
     let why = if m == "ask" {
         String::new()
     } else {
         let r = risks(name, args, lab.allow_net);
         if r.is_empty() {
-            return Ok(());
+            return (Ok(()), "no risk found", String::new());
         }
         let ctx = CTX.with(|c| c.borrow().clone());
         let (d, why) = match &ctx {
@@ -196,8 +219,11 @@ pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
             None => ("ask".into(), r.join("; ")),
         };
         match d.as_str() {
-            "allow" => return Ok(()),
-            "deny" => return Err(format!("the safety check stopped this step: {why}")),
+            "allow" => return (Ok(()), "check model", why),
+            "deny" => {
+                let e = format!("the safety check stopped this step: {why}");
+                return (Err(e), "check model", why);
+            }
             _ => format!("{} ({})", why, r.join("; ")),
         }
     };
@@ -206,12 +232,11 @@ pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
         eprintln!("  why this is asked: {why}");
     }
     if crate::sys::ask("  allow it?") {
-        Ok(())
+        (Ok(()), "you", why)
     } else {
-        Err(
-            "the user declined this step; say what you wanted to do and why, or try another way"
-                .into(),
-        )
+        let e =
+            "the user declined this step; say what you wanted to do and why, or try another way";
+        (Err(e.into()), "you", why)
     }
 }
 
@@ -240,6 +265,17 @@ pub fn request(lab: &mut Lab, what: &str, why: &str) -> (String, bool) {
         eprintln!("\n  the model asks for {label}: {why}");
         crate::sys::ask("  allow it for this session?")
     };
+    log(
+        lab,
+        &format!("permission {what}: {why}"),
+        yes,
+        if mode() == "off" {
+            "approvals off"
+        } else {
+            "you"
+        },
+        "",
+    );
     if !yes {
         let flag = match what {
             "net" => "--net",
