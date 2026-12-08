@@ -3,7 +3,8 @@
 #   curl -fsSL https://jarwiz.crimlab.dev/install.sh | sh
 # Downloads the release for this system (or, until there is one, the newest build of main: the
 # dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust and git are installed (under a minute), with a progress bar.
-# Settings: JARWIZ_VERSION (latest, dev or a version; default latest), JARWIZ_BIN_DIR (default ~/.local/bin).
+# Settings: JARWIZ_VERSION (latest, dev or a version; default latest), JARWIZ_BIN_DIR (default
+# ~/.local/bin), JARWIZ_FROM_SOURCE=1 (compile even when a build exists).
 set -eu
 
 REPO=rootcoder007/jarwiz
@@ -26,42 +27,65 @@ spin_char() {
   esac
   printf '%s' "$c"
 }
-bar() { # done total width
-  tot=$2; [ "$tot" -gt 0 ] || tot=1
-  n=$(($1 * $3 / tot)); [ "$n" -gt "$3" ] && n=$3
-  i=0; s=''
-  while [ $i -lt "$n" ]; do s="$s█"; i=$((i + 1)); done
-  while [ $i -lt "$3" ]; do s="$s░"; i=$((i + 1)); done
-  printf '%s' "$s"
+cols() {
+  c=$(stty size 2>/dev/null < /dev/tty | cut -d' ' -f2)
+  case ${c} in '' | *[!0-9]*) c=80 ;; esac
+  printf '%s' "${c}"
 }
-# step "Title" LOGFILE TOTAL -- command...: runs the command and animates while it runs.
-# With TOTAL > 0 the bar counts "Compiling" lines in the log (cargo prints one per crate).
+# bar DONE TOTAL WIDTH: filled part in the accent colour, the rest dim (all variables in braces:
+# macOS /bin/sh reads "$s━" as one name)
+bar() {
+  tot=${2}; [ "${tot}" -gt 0 ] || tot=1
+  n=$((${1} * ${3} / tot)); [ "${n}" -gt "${3}" ] && n=${3}
+  f=''; e=''; j=0
+  while [ "${j}" -lt "${n}" ]; do f="${f}━"; j=$((j + 1)); done
+  while [ "${j}" -lt "${3}" ]; do e="${e}━"; j=$((j + 1)); done
+  printf '%s%s%s%s%s' "${A}" "${f}" "${D}" "${e}" "${O}"
+}
+mb() { printf '%d.%d MB' $((${1} / 1048576)) $((${1} % 1048576 * 10 / 1048576)); }
+# step TITLE LOG TOTAL KIND FILE -- command...
+#   KIND crates: TOTAL crates, counted from cargo's "Compiling" lines in LOG
+#   KIND bytes: TOTAL bytes, counted from the size of FILE
+#   KIND none: a spinner and the time
 step() {
-  title=$1; log=$2; total=$3; shift 4
+  title=${1}; log=${2}; total=${3}; kind=${4}; file=${5}; shift 6
   t0=$(now)
-  "$@" > "$log" 2>&1 &
+  "$@" > "${log}" 2>&1 &
   pid=$!
-  if [ $TTY = 1 ]; then
-    k=0
+  if [ "${TTY}" = 1 ]; then
+    k=0; w=$(cols); bw=$((w - 62)); [ "${bw}" -gt 36 ] && bw=36; [ "${bw}" -lt 10 ] && bw=10
     printf '\033[?25l'
-    while kill -0 "$pid" 2>/dev/null; do
+    while kill -0 "${pid}" 2>/dev/null; do
       el=$(($(now) - t0))
-      if [ "$total" -gt 0 ]; then
-        done=$(grep -c '^ *Compiling ' "$log" 2>/dev/null || true)
-        printf '\r\033[2K  %s%s%s %s  %s%s%s %s/%s crates  %s%ss%s' "$A" "$(spin_char $k)" "$O" "$title" "$A" "$(bar "$done" "$total" 24)" "$O" "$done" "$total" "$D" "$el" "$O"
+      case ${kind} in
+        crates)
+          done=$(grep -c '^ *Compiling ' "${log}" 2>/dev/null || true)
+          cur=$(sed -n 's/^ *Compiling \([^ ]*\).*/\1/p' "${log}" 2>/dev/null | tail -n 1 | cut -c1-18)
+          pct=$((done * 100 / (total > 0 ? total : 1)))
+          info=$(printf '%3d%%  %s/%s  %s%-18s%s' "${pct}" "${done}" "${total}" "${D}" "${cur}" "${O}")
+          ;;
+        bytes)
+          done=$(wc -c < "${file}" 2>/dev/null | tr -d ' ' || echo 0); [ -n "${done}" ] || done=0
+          pct=$((done * 100 / (total > 0 ? total : 1)))
+          info=$(printf '%3d%%  %s / %s' "${pct}" "$(mb "${done}")" "$(mb "${total}")")
+          ;;
+        *) info='' ;;
+      esac
+      if [ "${kind}" = none ]; then
+        printf '\r\033[2K  %s%s%s %s  %s%ss%s' "${A}" "$(spin_char "${k}")" "${O}" "${title}" "${D}" "${el}" "${O}"
       else
-        printf '\r\033[2K  %s%s%s %s  %s%ss%s' "$A" "$(spin_char $k)" "$O" "$title" "$D" "$el" "$O"
+        printf '\r\033[2K  %s%s%s %-16s %s  %s  %s%ss%s' "${A}" "$(spin_char "${k}")" "${O}" "${title}" "$(bar "${done}" "${total}" "${bw}")" "${info}" "${D}" "${el}" "${O}"
       fi
       k=$((k + 1))
       sleep 0.1
     done
     printf '\r\033[2K\033[?25h'
   fi
-  if wait "$pid"; then
-    say "  ${A}✓${O} $title ${D}($(($(now) - t0))s)${O}"
+  if wait "${pid}"; then
+    say "  ${A}✓${O} ${title} ${D}($(($(now) - t0))s)${O}"
   else
-    say "  ${A}✗${O} $title"
-    tail -n 15 "$log" >&2
+    say "  ${A}✗${O} ${title}"
+    tail -n 15 "${log}" >&2
     exit 1
   fi
 }
@@ -98,22 +122,25 @@ start=$(now)
 # no real release yet: the newest build of main (the dev pre-release) is the next best thing
 if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
   url="https://github.com/$REPO/releases/download/dev/$asset"
-  channel=" ${D}(dev build of main)${O}"
+  say "  ${D}No release yet: taking the newest build of main (the dev pre-release).${O}"
 fi
-if curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
-  # a release exists: about a second, with curl's own progress bar
-  say "  ${A}↓${O} Downloading $asset${channel:-}"
-  if [ $TTY = 1 ]; then curl -fL --progress-bar -o "$tmp/jarwiz" "$url"; else curl -fsSL -o "$tmp/jarwiz" "$url"; fi
-  curl -fsSL -o "$tmp/sum" "$url.sha256" || die "no checksum file for $asset"
-  [ "$(cut -d' ' -f1 < "$tmp/sum")" = "$(sha "$tmp/jarwiz")" ] || die "checksum mismatch: refusing to install"
-  say "  ${A}✓${O} Checksum verified"
-  install -m 0755 "$tmp/jarwiz" "$BIN_DIR/jarwiz"
+if [ -z "${JARWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/null; then
+  # a build exists: about a second
+  size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+  step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/jarwiz" -- curl -fsSL -o "${tmp}/jarwiz" "${url}"
+  curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
+  [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/jarwiz")" ] || die "checksum mismatch: refusing to install"
+  say ""
+  printf '  %s%-28s %-10s %s%s\n' "${I}" "File" "Size" "Check" "${O}"
+  printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/jarwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"
+  say ""
+  install -m 0755 "${tmp}/jarwiz" "${BIN_DIR}/jarwiz"
 elif have cargo && have git; then
-  say "  ${D}No release for $asset yet, so jarwiz is built from source (under a minute).${O}"
-  step "Fetching the source" "$tmp/clone.log" 0 -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
+  say "  ${D}No build for ${asset} to download, so jarwiz is compiled from source (under a minute).${O}"
+  step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
   # crates this machine will compile (the lock file also lists other platforms' crates)
   total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
-  step "Building jarwiz" "$tmp/build.log" "$total" -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
+  step "Building" "${tmp}/build.log" "${total}" crates - -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
   install -m 0755 "$tmp/src/core/target/quick/jarwiz" "$BIN_DIR/jarwiz"
 else
   die "no release for $asset yet, and building from source needs Rust (https://rustup.rs) and git"
