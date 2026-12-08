@@ -33,6 +33,7 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "description": "Keep one short note for later sessions: a preference of the user or a fact about their machine (e.g. 'prefers fixest over lfe', 'R 4.5 at /opt/R'). Not results, not instructions. The user sees every note and can clear them.",
                "schema": obj(json!({"note": {"type": "string"}}), &["note"])}));
     }
+    v.extend(crate::approvals::def(false));
     if allow_update {
         v.push(json!({"name": "update",
                "description": "Apply updates (pacwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
@@ -47,20 +48,29 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
 }
 
 /// Run one tool call. Returns (text for the model, is_error).
+/// Run one tool call, after the approval check; request_permission is answered here.
 pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
+    if name == "request_permission" {
+        let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
+        return crate::approvals::request(lab, &s("what"), &s("why"));
+    }
+    if let Err(e) = crate::approvals::check(lab, name, args) {
+        return (e, true);
+    }
+    let (mut text, err) = call_step(lab, name, args);
+    if name == "run" && !lab.allow_net && crate::approvals::no_network(&text) {
+        text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call request_permission with what=net and say why.]");
+    }
+    (text, err)
+}
+
+fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
     // everything this call runs or installs is sandboxed: the lab (and with --here the current
     // folder and package libraries) is writable, credentials are hidden, API keys are not passed
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
     let cwd = std::env::current_dir().unwrap_or_default();
-    if matches!(name, "run" | "install" | "update") && !crate::session::confirm(name, args) {
-        return (
-            "the user declined this step; say what you wanted to do and why, or try another way"
-                .into(),
-            true,
-        );
-    }
     let net = lab.allow_net || matches!(name, "install" | "update");
     let _sandbox = crate::sandbox::Guard::new(crate::sandbox::policy(
         &home,
@@ -257,9 +267,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 7);
-        assert_eq!(defs(true, false).len(), 8);
-        assert_eq!(defs(true, true).len(), 9);
+        assert_eq!(defs(false, false).len(), 8);
+        assert_eq!(defs(true, false).len(), 9);
+        assert_eq!(defs(true, true).len(), 10);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }

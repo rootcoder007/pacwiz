@@ -35,7 +35,7 @@ int main() {
     {
         Client c;
         auto t = c.tools();
-        check(t == std::vector<std::string>{"find", "help", "run", "skill", "updates", "repos", "remember"}, "tools");
+        check(t == std::vector<std::string>{"find", "help", "run", "skill", "updates", "repos", "remember", "request_permission"}, "tools");
         Result r = c.run("cat(6 * 7)");
         check(!r.is_error && r.text == "42", "run -> 42: " + r.text);
         r = c.run("stop('boom')");
