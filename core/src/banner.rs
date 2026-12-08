@@ -1,11 +1,11 @@
-//! The banner: the flask from the jarwiz logo drawn in braille dots (smooth diagonals in any
-//! terminal font), filling with liquid over about a second and settling, centred over the
-//! name; then how to start. Animated only on a terminal; plain text for pipes, NO_COLOR and
-//! JARWIZ_NO_ANIM. The flask is rasterised from the logo's own geometry (site logo.svg, 64 units).
+//! The banner: the jarwiz mark, an engraved Hermes Trismegistus raising a sealed flask, drawn
+//! in braille dots. On a terminal the plate is cut in row by row from the top, like a burin on
+//! copper, then the red work rises in the flask; then the name and how to start. Plain text for
+//! pipes, NO_COLOR and JARWIZ_NO_ANIM. The plate is traced from Johann Theodor de Bry's 1615
+//! engraving (public domain); PLATE and REDS are generated from the trace (36 x 20 cells).
 
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
-
 const WORD: [&str; 6] = [
     "     ██╗ █████╗ ██████╗ ██╗    ██╗██╗███████╗",
     "     ██║██╔══██╗██╔══██╗██║    ██║██║╚══███╔╝",
@@ -15,133 +15,91 @@ const WORD: [&str; 6] = [
     " ╚════╝ ╚═╝  ╚═╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚═╝╚══════╝",
 ];
 
-const RED: &str = "\x1b[38;2;224;83;58m"; // #e0533a, the logo's liquid
-const CREAM: &str = "\x1b[38;2;233;227;211m"; // #e9e3d3, the logo's glass
+const RED: &str = "\x1b[38;2;224;83;58m"; // #e0533a, the work in the flask
+const CREAM: &str = "\x1b[38;2;232;214;170m"; // the figure, like the Siena inlay
 const DIM: &str = "\x1b[2m";
 const OFF: &str = "\x1b[0m";
 
-/// Canvas in braille cells (each cell is 2 x 4 dots).
-const COLS: usize = 18;
-const ROWS: usize = 12;
-/// Logo units (64-unit square) to dots, and where the logo's origin lands: the neck walls
-/// (x = 27 and 37) fall on dot centres, so both are one dot wide, and the flask is centred.
-const SCALE: f64 = 0.9;
-const OX: f64 = -10.8;
-const OY: f64 = -5.7;
-
-/// The flask outline in logo units: lip, neck, shoulders, sides, rounded foot.
-const SEGS: [((f64, f64), (f64, f64)); 10] = [
-    ((24.0, 8.0), (40.0, 8.0)),
-    ((27.0, 8.0), (27.0, 23.0)),
-    ((37.0, 8.0), (37.0, 23.0)),
-    ((27.0, 23.0), (13.0, 50.0)),
-    ((37.0, 23.0), (51.0, 50.0)),
-    ((13.0, 50.0), (14.2, 53.6)),
-    ((14.2, 53.6), (16.6, 56.0)),
-    ((16.6, 56.0), (47.4, 56.0)),
-    ((47.4, 56.0), (49.8, 53.6)),
-    ((49.8, 53.6), (51.0, 50.0)),
+const PLATE: [&str; 20] = [
+    "                                    ",
+    "     ⣀⢀                             ",
+    "  ⣠⣶⣿⣿⣟⣯⢖⡄                     ⢀⡀   ",
+    " ⢠⣿⣿⣿⣿⣟⡾⣝⡎⡆                 ⣠⢴⠺⣉⡧⡀  ",
+    " ⢸⣿⣿⣿⣿⢯⣟⢞⣎⠆               ⢀⢔⡗⣹⢾⡻⡐⢄  ",
+    " ⠈⢿⣿⣿⣿⣿⣿⣿⡿⠁             ⣀⡠⡾⢱⣒⢼⣿⢱⢁⠢⡀ ",
+    "   ⠉⠛⢿⡿⠛⠉             ⢀⠞⣹⡇⡝⢎⡦⣷⠪⡌⡂⡂⡂ ",
+    "     ⢽⣏               ⡐⣜⢷⠇⣾⣗⠝⠣⡃⡙⣦⠂⡂ ",
+    "   ⢀⣾⣑⢧⢂⢀            ⢀⢢⣷⣿⣷⣯⡓⢝⢕⢌⢂⢪⠂⡂ ",
+    "   ⡴⢯⠦⢑⡊⡘            ⡐⡘⣼⡏⢍⢙⣕⢴⡈⠢⡂⢌⠆⡂ ",
+    "    ⢸⢉⣞⠡⠈           ⠠⡨⠿⡿⡳⣷⣷⡏⣼⡘⡐⡈⠢⡃⠔ ",
+    "  ⢀⡄⡇⠼⠏⠌            ⣓⢟⣿⣳⢾⣈⣋⢼⠘⢴⠌⠜⠨⡢⠁ ",
+    "⠠⢐⢨⢶⣳⠗⢅⠁           ⡂⠹⣽⡻⡿⠟⢌⢃⠚⢧⢘⢙⡈⡂⡣⢑ ",
+    "⡼⠪⡽⡋⠢⠪⢆⠂        ⢀⢤⢡⠢⢱⡪⣭⢰⣕⣐⣔⣾⣷⢂⠊⡎⡆⡘⡐⠄",
+    "⠠⢑⠴⣮⣧⡣⢑      ⣀⢠⢚⠗⣯⣧⡚⣌⣽⠲⣕⡿⣿⣾⣿⣟⢔⡵⣙⣎⡞⣔⠕",
+    " ⢘⢸⢿⣿⢎⢐⢐⡀⢀⡠⣖⢼⠜⢷⣻⢯⣍⣎⣞⠶⣷⣫⣳⡽⡹⣹⣂⠣⡹⠾⠏⡼⢪⠣⢈",
+    "  ⡎⣿⣯⡏⢔⠄⡣⢥⢣⡫⣓⢝⣷⢻⡽⣧⢿⣶⢝⢽⣽⡐⡘⡕⣵⡸⢔⢙⠡⠨⡏⡝⠌⠔",
+    "  ⢯⠇⣿⣯⡪⠐⠄⠕⠌⣷⣳⣿⢶⣳⡿⡄⣟⡿⣕⢳⣓⡥⢹⡄⡹⡌⡎⡆⢌⢊⠇⡇⡕⢡",
+    "   ⠁⠙⠳⠅⠅⠅⢿⡈⠲⢹⣲⢟⣾⣣⣝⣞⣗⣵⢇⠯⢽⠸⢎⢪⢊⠇⡇⠡⢂⡏⡇⡪⠢",
+    "       ⠁⠡⢡⢪⢈⠢⣙⢞⢏⣷⣿⡊⡷⣍⢞⢎⢳⠩⡪⢢⠃⢷⡕⡁⡂⡇⢇⠪⠨",
 ];
-/// The inside of the flask, for the liquid.
-const BODY: [(f64, f64); 8] = [
-    (27.0, 8.0),
-    (37.0, 8.0),
-    (37.0, 23.0),
-    (51.0, 50.0),
-    (47.4, 56.0),
-    (16.6, 56.0),
-    (13.0, 50.0),
-    (27.0, 23.0),
+const REDS: [&str; 20] = [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    ".rrrrrrrrrr.........................",
+    "...rrrrrr...........................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
 ];
 
-fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
-}
+const ROWS: usize = PLATE.len();
+/// Frames spent engraving, then filling; the last frame is the finished plate.
+const CUT: usize = 16;
+const FILL: usize = 12;
+const LAST: usize = CUT + FILL;
 
-fn inside(p: (f64, f64)) -> bool {
-    let mut c = false;
-    let n = BODY.len();
-    for i in 0..n {
-        let (a, b) = (BODY[i], BODY[(i + n - 1) % n]);
-        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
-            c = !c;
-        }
-    }
-    c
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Ink {
-    None,
-    Glass,
-    Liquid,
-}
-
-/// What one dot shows at time t (t counts frames).
-fn dot(x: usize, y: usize, t: usize) -> Ink {
-    // the dot's centre in logo units
-    let p = (
-        (x as f64 + 0.5) / SCALE - OX / SCALE,
-        (y as f64 + 0.5) / SCALE - OY / SCALE,
-    );
-    if SEGS.iter().any(|&(a, b)| seg_dist(p, a, b) < 0.8) {
-        return Ink::Glass;
-    }
-    if !inside(p) {
-        return Ink::None;
-    }
-    let tf = t as f64;
-    // the liquid fills the flask from the foot (y 56) to its level (y 39) over the first 18
-    // frames, easing out, then its surface ripples gently
-    let k = (tf / 18.0).min(1.0);
-    let level = 56.0 - 17.0 * (1.0 - (1.0 - k).powi(3));
-    let surface = level + 0.7 * k * (p.0 * 0.45 + tf * 0.5).sin();
-    if p.1 > surface {
-        Ink::Liquid
-    } else {
-        Ink::None
-    }
+/// The rows of the flask that hold red, top and bottom.
+fn red_rows() -> (usize, usize) {
+    let rows: Vec<usize> = (0..ROWS).filter(|&r| REDS[r].contains('r')).collect();
+    (rows[0], rows[rows.len() - 1])
 }
 
 fn width(s: &str) -> usize {
     s.chars().count()
 }
 
-/// One frame: ROWS lines of braille, each centred over the name.
+/// One frame: the rows cut so far, the red risen so far, centred over the name.
 pub fn frame(t: usize, color: bool) -> Vec<String> {
-    // braille dot bits, by (column, row) inside a cell
-    const BIT: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
-    let pad = " ".repeat((width(WORD[0]) - COLS) / 2);
+    let pad = " ".repeat((width(WORD[0]) - width(PLATE[0])) / 2);
+    let cut = ROWS * t.min(CUT) / CUT;
+    let (top, bot) = red_rows();
+    // the red fills from the bottom row of the flask to its top row
+    let k = t.saturating_sub(CUT).min(FILL);
+    let level = bot + 1 - (bot + 1 - top) * k / FILL;
     let mut out = Vec::with_capacity(ROWS);
-    for cy in 0..ROWS {
+    for (r, (row, reds)) in PLATE.iter().zip(REDS.iter()).enumerate() {
         let mut line = pad.clone();
+        if r >= cut {
+            out.push(line);
+            continue;
+        }
         let mut last = "";
-        for cx in 0..COLS {
-            let (mut bits, mut glass, mut liquid) = (0u32, 0, 0);
-            for (dx, col) in BIT.iter().enumerate() {
-                for (dy, b) in col.iter().enumerate() {
-                    match dot(cx * 2 + dx, cy * 4 + dy, t) {
-                        Ink::None => {}
-                        Ink::Glass => {
-                            bits |= b;
-                            glass += 1;
-                        }
-                        Ink::Liquid => {
-                            bits |= b;
-                            liquid += 1;
-                        }
-                    }
-                }
-            }
-            let c = if bits == 0 {
-                ' '
-            } else {
-                char::from_u32(0x2800 + bits).unwrap_or(' ')
-            };
-            if color && bits != 0 {
-                let want = if glass > 0 || liquid == 0 { CREAM } else { RED };
+        for (c, m) in row.chars().zip(reds.chars()) {
+            if color && c != ' ' {
+                let want = if m == 'r' && r >= level { RED } else { CREAM };
                 if want != last {
                     line.push_str(want);
                     last = want;
@@ -157,7 +115,7 @@ pub fn frame(t: usize, color: bool) -> Vec<String> {
     out
 }
 
-/// The name and the words under the flask.
+/// The name and the words under the plate.
 pub fn text(color: bool) -> String {
     let (a, i, d, o) = if color {
         (RED, CREAM, DIM, OFF)
@@ -199,7 +157,7 @@ pub fn show() {
     let anim = color && std::env::var_os("JARWIZ_NO_ANIM").is_none();
     if anim {
         let _ = write!(so, "\x1b[?25l"); // hide the cursor
-        for t in 0..30 {
+        for t in 0..=LAST {
             if t > 0 {
                 let _ = write!(so, "\x1b[{ROWS}A");
             }
@@ -207,11 +165,11 @@ pub fn show() {
                 let _ = writeln!(so, "\x1b[2K{l}");
             }
             let _ = so.flush();
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(if t < CUT { 45 } else { 60 }));
         }
         let _ = write!(so, "\x1b[?25h");
     } else {
-        for l in frame(40, color) {
+        for l in frame(LAST, color) {
             let _ = writeln!(so, "{}", l.trim_end());
         }
     }
@@ -225,25 +183,37 @@ mod tests {
 
     #[test]
     fn frames_are_braille_the_same_size_and_centred() {
-        let pad = (width(WORD[0]) - COLS) / 2;
-        for t in 0..60 {
+        let pad = (width(WORD[0]) - width(PLATE[0])) / 2;
+        assert!(PLATE.iter().all(|l| width(l) == width(PLATE[0])));
+        assert!(REDS
+            .iter()
+            .zip(PLATE.iter())
+            .all(|(m, l)| width(m) == width(l)));
+        for t in 0..=LAST + 5 {
             let f = frame(t, false);
             assert_eq!(f.len(), ROWS);
             for l in &f {
-                assert_eq!(width(l), pad + COLS, "frame {t}");
+                assert!(
+                    width(l) == pad || width(l) == pad + width(PLATE[0]),
+                    "frame {t}"
+                );
                 assert!(l
                     .chars()
                     .all(|c| c == ' ' || ('\u{2800}'..='\u{28ff}').contains(&c)));
             }
         }
-        // the glass is drawn: the lip on the top rows, the foot on the bottom rows
-        let f = frame(0, false);
-        assert!(f[0].trim().chars().count() + f[1].trim().chars().count() > 4);
-        assert!(f[ROWS - 2].trim().chars().count() + f[ROWS - 1].trim().chars().count() > 10);
-        // it moves
-        assert_ne!(frame(0, false), frame(7, false));
-        // filled at the end: the bottom inside rows are solid
-        assert!(frame(40, false)[ROWS - 2].contains('⣿'));
+        // engraved from the top: nothing at first, everything at the end
+        assert!(frame(0, false).iter().all(|l| l.trim().is_empty()));
+        assert_eq!(
+            frame(LAST, false)
+                .iter()
+                .map(|l| l.trim())
+                .collect::<Vec<_>>(),
+            PLATE.iter().map(|l| l.trim()).collect::<Vec<_>>()
+        );
+        // the red rises: none before the fill, some at the end
+        assert!(!frame(CUT, true).concat().contains(RED));
+        assert!(frame(LAST, true).concat().contains(RED));
         assert!(text(false).contains("no telemetry") && !text(false).contains('\x1b'));
     }
 }
