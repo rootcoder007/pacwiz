@@ -15,6 +15,10 @@ usage:
              [--steps N] [--json] [-q] QUESTION
                                                    --here: your own R/Python, this folder, installs where packages
                                                    usually live; --data: a file to analyse
+  pacwiz que -c QUESTION                           continue the last session (its lab and earlier questions)
+  pacwiz call TOOL [JSON] [--lab DIR] [--net]      run one tool here and print the result as JSON (local tools
+                                                   for a cloud agent)
+  pacwiz memory [clear]                            the notes the model keeps between sessions
   pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
   pacwiz run [FILE|-]                              run R code in a new lab
   pacwiz replay LAB                                re-run a lab, report what changed
@@ -65,6 +69,7 @@ struct Opts {
     data: Option<PathBuf>,
     push: bool,
     net: bool,
+    cont: bool,
     rest: Vec<String>,
 }
 
@@ -85,6 +90,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         data: None,
         push: false,
         net: std::env::var("PACWIZ_NET").is_ok_and(|v| v == "1"),
+        cont: false,
         rest: vec![],
     };
     let mut it = args.iter();
@@ -100,6 +106,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--apply" => o.apply = true,
             "--here" => o.here = true,
             "--net" => o.net = true,
+            "-c" | "--continue" => o.cont = true,
             "--allow-update" => o.allow_update = true,
             "--data" => o.data = Some(PathBuf::from(val()?)),
             "--push" => o.push = true,
@@ -142,9 +149,21 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 q.push_str(&data_note(d)?);
             }
             let p = prov::Prov::parse(o.model.as_deref())?;
-            let mut lab = match o.lab {
-                Some(d) => lab::Lab::open(d, o.allow_install),
-                None => lab::Lab::new(&h, o.allow_install),
+            // -c: continue the last session (its lab and earlier questions)
+            let resume = if o.cont {
+                pacwiz::session::last(&h)
+            } else {
+                None
+            };
+            let hist = resume
+                .as_deref()
+                .map(pacwiz::session::history)
+                .unwrap_or_default();
+            let asked = q.clone();
+            let q = pacwiz::session::with_context(&hist, &q);
+            let mut lab = match (o.lab, resume) {
+                (Some(d), _) | (None, Some(d)) => lab::Lab::open(d, o.allow_install),
+                (None, None) => lab::Lab::new(&h, o.allow_install),
             }
             .map_err(|e| e.to_string())?;
             lab.live = !o.quiet;
@@ -184,6 +203,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 }
             }
             let r = agent::que(&p, &mut lab, &q, o.steps, o.quiet)?;
+            pacwiz::session::append(&h, &lab.dir, &asked, r.answer.trim());
             if o.json {
                 println!("{}", r.json());
             } else {
@@ -423,6 +443,57 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
         "__sandbox" => sandbox_launch(),
+        // one tool call, run here: for a cloud agent's local tools (e.g. a Managed Agents
+        // handle_tool body is one subprocess call). Prints {"text", "error", "lab"}.
+        "call" => {
+            let name = o
+                .rest
+                .first()
+                .ok_or("call needs a tool name: find, help, run, install, skill, updates, repos")?;
+            let args: serde_json::Value = match o.rest.get(1) {
+                Some(j) => {
+                    serde_json::from_str(j).map_err(|e| format!("arguments are not JSON: {e}"))?
+                }
+                None => serde_json::json!({}),
+            };
+            let mut lab = match o.lab {
+                Some(d) => lab::Lab::open(d, o.allow_install),
+                None => lab::Lab::new(&h, o.allow_install),
+            }
+            .map_err(|e| e.to_string())?;
+            lab.here = o.here;
+            lab.allow_net = o.net;
+            lab.allow_update = o.allow_update;
+            lab.live = false;
+            let (text, err) = pacwiz::tools::call(&mut lab, name, &args);
+            println!(
+                "{}",
+                serde_json::json!({"text": text, "error": err, "lab": lab.dir})
+            );
+            Ok(if err {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            })
+        }
+        "memory" => {
+            let f = pacwiz::session::memory_path(&h);
+            if o.rest.first().is_some_and(|a| a == "clear") {
+                let _ = std::fs::remove_file(&f);
+                println!("notes cleared");
+            } else {
+                let m = std::fs::read_to_string(&f).unwrap_or_default();
+                print!(
+                    "{}",
+                    if m.is_empty() {
+                        "no notes yet\n".to_string()
+                    } else {
+                        m
+                    }
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "chat" => {
             chat::run(&h, o.steps)?;
             Ok(ExitCode::SUCCESS)

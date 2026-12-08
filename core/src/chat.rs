@@ -10,7 +10,8 @@ pub const HELP: &str = "  /model [NAME]   show or switch the model (e.g. /model 
   /install        let the model install packages into the lab (on or off)
   /here           answer in your own R/Python and this folder (on or off)
   /net            give the model's code network access (on or off; installs always have it)
-  /new            start a fresh lab
+  /new            start a fresh session (a new lab, no earlier questions)
+  /memory         the notes the model keeps between sessions
   /up             what is out of date on this machine
   /repos          copies of this repository, and which one is real
   /skills         skills the model can read
@@ -31,6 +32,7 @@ pub enum Line<'a> {
     Up,
     Repos,
     Skills,
+    Memory,
     Setup,
     Unknown(&'a str),
     Ask(&'a str),
@@ -56,6 +58,7 @@ pub fn parse(s: &str) -> Line<'_> {
         "up" => Line::Up,
         "repos" => Line::Repos,
         "skills" => Line::Skills,
+        "memory" => Line::Memory,
         "setup" => Line::Setup,
         _ => Line::Unknown(cmd),
     }
@@ -92,10 +95,18 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         }
     };
     banner::show();
-    let mut l = lab::Lab::new(
-        home,
-        std::env::var("PACWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
-    )
+    let inst = std::env::var("PACWIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1");
+    let resume = crate::session::enabled()
+        .then(|| crate::session::last(home))
+        .flatten();
+    let mut hist = resume
+        .as_deref()
+        .map(crate::session::history)
+        .unwrap_or_default();
+    let mut l = match &resume {
+        Some(d) => lab::Lab::open(d.clone(), inst),
+        None => lab::Lab::new(home, inst),
+    }
     .map_err(|e| e.to_string())?;
     l.live = true;
     l.interactive = sys::interactive();
@@ -117,6 +128,15 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             ""
         }
     );
+    if !hist.is_empty() {
+        eprintln!(
+            "  resumed the last session: {} question(s), last \"{}\". /new starts a fresh one.",
+            hist.len(),
+            hist.last()
+                .map(|h| h.0.chars().take(60).collect::<String>())
+                .unwrap_or_default()
+        );
+    }
     eprintln!("  Type a question. /help for commands, /quit to leave.\n");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
@@ -158,6 +178,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             Line::New => {
                 let (inst, here, net) = (l.allow_install, l.here, l.allow_net);
                 drop_if_unused(&l);
+                hist.clear();
                 l = lab::Lab::new(home, inst).map_err(|e| e.to_string())?;
                 l.live = true;
                 l.interactive = sys::interactive();
@@ -176,6 +197,18 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                     eprintln!("  {:<28} {}", s.name, s.description);
                 }
             }
+            Line::Memory => {
+                let m = crate::session::memory(home);
+                eprintln!(
+                    "{}",
+                    if m.is_empty() {
+                        "  no notes yet".to_string()
+                    } else {
+                        m
+                    }
+                );
+                eprintln!("  (pacwiz memory clear removes them)");
+            }
             Line::Setup => {
                 if let Err(e) = setup::run(home) {
                     eprintln!("  {e}");
@@ -185,9 +218,17 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 }
             }
             Line::Unknown(c) => eprintln!("  no command /{c}; /help lists them"),
-            Line::Ask(q) => match agent::que(&p, &mut l, q, steps, false) {
+            Line::Ask(q) => match agent::que(
+                &p,
+                &mut l,
+                &crate::session::with_context(&hist, q),
+                steps,
+                false,
+            ) {
                 Ok(r) => {
                     println!("{}", r.answer.trim());
+                    crate::session::append(home, &l.dir, q, r.answer.trim());
+                    hist.push((q.to_string(), r.answer.trim().to_string()));
                     eprintln!(
                         "\n  [{} steps, {} tokens in, {} out, {:.1} s] {}\n",
                         r.steps,
