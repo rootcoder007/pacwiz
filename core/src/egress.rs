@@ -1,0 +1,725 @@
+//! Network for model code limited to named sites, and API keys that code never sees.
+//!
+//! With the network off, code the model writes can still reach the sites in the `hosts` setting
+//! (a name covers its subdomains), and any host the user said yes to when the model asked. Its
+//! traffic goes through a proxy in this process. On Linux the sandbox has a network of its own,
+//! with only loopback, and a relay inside it (`pacwiz __relay`) carries connections to the
+//! proxy's socket. On macOS, Seatbelt lets the sandbox reach the proxy's local port and nothing
+//! else. Windows keeps the network off.
+//!
+//! `keyhosts` names keys from keys.env and the hosts each may go to (NAME=host,host;NAME2=host).
+//! Code gets a stand-in of the same length in $NAME. For those hosts only, the proxy ends TLS
+//! itself (with a certificate from a CA made for this run, which the sandbox is told to trust),
+//! puts the real key in where the stand-in is, and puts the stand-in back in what comes back.
+//! A key goes to no other host, and code cannot read keys.env. What it cannot stop: a server on
+//! one of those hosts that sends the key back encoded (compressed, for instance) shows it to the
+//! code.
+//!
+//! The proxy refuses loopback, link-local (cloud metadata) and unspecified addresses whatever
+//! the name says, so an allowed name cannot be pointed at this machine.
+
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// One key and where it may go.
+#[derive(Clone, Debug)]
+pub struct Route {
+    pub name: String,
+    pub key: String,
+    pub stand: String,
+    pub hosts: Vec<String>,
+}
+
+static EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static BLOCKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn norm(h: &str) -> String {
+    h.trim()
+        .trim_start_matches("*.")
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+/// `host` is `pat` or one of its subdomains.
+pub fn matches(host: &str, pat: &str) -> bool {
+    let (h, p) = (norm(host), norm(pat));
+    !p.is_empty() && (h == p || h.ends_with(&format!(".{p}")))
+}
+
+fn split(s: &str) -> Vec<String> {
+    s.split(',').map(norm).filter(|h| !h.is_empty()).collect()
+}
+
+/// NAME=host,host;NAME2=host, with the keys looked up in `keys`. Names without a key, and keys
+/// too short for a stand-in that cannot be mistaken for something else, are left out.
+pub fn parse_routes(spec: &str, keys: &[(String, String)]) -> Vec<Route> {
+    spec.split(';')
+        .filter_map(|r| r.split_once('='))
+        .filter_map(|(n, hs)| {
+            let name = n.trim().to_string();
+            let key = keys.iter().find(|(k, _)| *k == name)?.1.clone();
+            let hosts = split(hs);
+            (key.len() >= 12 && !hosts.is_empty()).then(|| Route {
+                stand: stand_in(key.len()),
+                name,
+                key,
+                hosts,
+            })
+        })
+        .collect()
+}
+
+/// "pacwiz" and random hex, `n` characters long.
+fn stand_in(n: usize) -> String {
+    let mut s = String::from("pacwiz");
+    while s.len() < n {
+        let mut h = RandomState::new().build_hasher();
+        h.write_usize(s.len());
+        s.push_str(&format!("{:016x}", h.finish()));
+    }
+    s.truncate(n);
+    s
+}
+
+/// The routes of this run (keyhosts and keys.env, read once).
+pub fn routes() -> &'static [Route] {
+    static R: OnceLock<Vec<Route>> = OnceLock::new();
+    R.get_or_init(|| {
+        let spec = std::env::var("PACWIZ_KEYHOSTS").unwrap_or_default();
+        if spec.trim().is_empty() {
+            return vec![];
+        }
+        let keys = crate::secrets::read(&crate::lab::home()).unwrap_or_default();
+        let r = parse_routes(&spec, &keys);
+        for n in spec.split(';').filter_map(|r| r.split_once('=')).map(|r| r.0.trim()) {
+            if !r.iter().any(|x| x.name == n) {
+                eprintln!("  note: keyhosts names {n}, which keys.env does not hold (or it is under 12 characters); it is not sent anywhere");
+            }
+        }
+        r
+    })
+}
+
+/// Every host model code may reach with the network off.
+pub fn hosts() -> Vec<String> {
+    let mut h = split(&std::env::var("PACWIZ_HOSTS").unwrap_or_default());
+    h.extend(EXTRA.lock().unwrap().iter().cloned());
+    h.extend(routes().iter().flat_map(|r| r.hosts.iter().cloned()));
+    h
+}
+
+pub fn allowed(host: &str) -> bool {
+    hosts().iter().any(|p| matches(host, p))
+}
+
+/// The user said yes to this host for the rest of the session.
+pub fn allow(host: &str) {
+    EXTRA.lock().unwrap().push(norm(host));
+}
+
+/// Hosts refused since the last call.
+pub fn take_blocked() -> Vec<String> {
+    let mut b = BLOCKED.lock().unwrap();
+    let mut out: Vec<String> = b.drain(..).collect();
+    out.dedup();
+    out
+}
+
+/// The proxy is needed: some host is allowed and this system can confine code to it.
+pub fn wanted() -> bool {
+    cfg!(unix) && !hosts().is_empty()
+}
+
+// ---- the proxy ----
+
+trait Conn: Read + Write + Send {
+    fn dup(&self) -> io::Result<Box<dyn Conn>>;
+    fn wait(&self, d: Option<Duration>) -> io::Result<()>;
+    fn end(&self);
+}
+
+impl Conn for TcpStream {
+    fn dup(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn wait(&self, d: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(d)
+    }
+    fn end(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+#[cfg(unix)]
+impl Conn for std::os::unix::net::UnixStream {
+    fn dup(&self) -> io::Result<Box<dyn Conn>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn wait(&self, d: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(d)
+    }
+    fn end(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+/// Where the proxy listens: a local port, and on Unix a socket the Linux relay connects to.
+pub struct Proxy {
+    pub port: u16,
+    pub sock: PathBuf,
+    /// the system's CA bundle with this run's CA added, when some key is injected
+    pub ca: Option<PathBuf>,
+}
+
+/// Start the proxy (once per process).
+pub fn start() -> Result<&'static Proxy, String> {
+    static P: OnceLock<Result<Proxy, String>> = OnceLock::new();
+    P.get_or_init(|| {
+        let tcp = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
+        std::thread::spawn(move || {
+            for c in tcp.incoming().flatten() {
+                std::thread::spawn(move || serve(Box::new(c)));
+            }
+        });
+        let sock = std::env::temp_dir().join(format!("pacwiz-proxy-{}.sock", std::process::id()));
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&sock);
+            let l = std::os::unix::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
+            std::thread::spawn(move || {
+                for c in l.incoming().flatten() {
+                    std::thread::spawn(move || serve(Box::new(c)));
+                }
+            });
+        }
+        let ca = if routes().is_empty() {
+            None
+        } else {
+            ca_bundle()
+        };
+        Ok(Proxy { port, sock, ca })
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+/// Environment for sandboxed code: the proxy at `url`, the CA bundle, the stand-ins.
+pub fn env(url: &str) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+        .iter()
+        .map(|k| (k.to_string(), url.to_string()))
+        .collect();
+    for k in ["NO_PROXY", "no_proxy"] {
+        v.push((k.into(), String::new()));
+    }
+    v.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
+    if let Some(Some(ca)) = start().ok().map(|p| p.ca.as_ref()) {
+        let ca = ca.display().to_string();
+        for k in [
+            "SSL_CERT_FILE",
+            "CURL_CA_BUNDLE",
+            "REQUESTS_CA_BUNDLE",
+            "PIP_CERT",
+            "NODE_EXTRA_CA_CERTS",
+            "GIT_SSL_CAINFO",
+        ] {
+            v.push((k.into(), ca.clone()));
+        }
+        for r in routes() {
+            v.push((r.name.clone(), r.stand.clone()));
+        }
+    }
+    v
+}
+
+/// Read up to the end of the request head. Returns (head, bytes after it).
+fn head(c: &mut dyn Conn) -> io::Result<(String, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut b = [0u8; 4096];
+    loop {
+        let n = c.read(&mut b)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        buf.extend_from_slice(&b[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buf.split_off(i + 4);
+            return Ok((String::from_utf8_lossy(&buf).into_owned(), rest));
+        }
+        if buf.len() > 64 * 1024 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+}
+
+fn refuse(c: &mut dyn Conn, code: &str, why: &str) {
+    let _ = write!(
+        c,
+        "HTTP/1.1 {code}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{why}",
+        why.len()
+    );
+}
+
+/// Connect to an allowed host, never to this machine or a link-local address.
+fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+    let addrs: Vec<_> = (host, port).to_socket_addrs()?.collect();
+    let bad = |ip: IpAddr| match ip {
+        IpAddr::V4(v) => v.is_loopback() || v.is_link_local() || v.is_unspecified(),
+        IpAddr::V6(v) => {
+            v.is_loopback() || v.is_unspecified() || (v.segments()[0] & 0xffc0) == 0xfe80
+        }
+    };
+    let a = addrs
+        .into_iter()
+        .find(|a| !bad(a.ip()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "a local address"))?;
+    TcpStream::connect_timeout(&a, Duration::from_secs(20))
+}
+
+fn host_port(s: &str, default: u16) -> (String, u16) {
+    let bare = |h: &str| h.trim_matches(|c| c == '[' || c == ']').to_string();
+    match s.rsplit_once(':') {
+        // a port after a name, an IPv4 address or a bracketed IPv6 one
+        Some((h, p)) if p.parse::<u16>().is_ok() && (!h.contains(':') || h.ends_with(']')) => {
+            (bare(h), p.parse().unwrap_or(default))
+        }
+        _ => (bare(s), default),
+    }
+}
+
+fn serve(mut c: Box<dyn Conn>) {
+    let _ = c.wait(Some(Duration::from_secs(30)));
+    let Ok((h, rest)) = head(&mut *c) else { return };
+    let line = h.lines().next().unwrap_or("");
+    let mut it = line.split_whitespace();
+    let (method, target, ver) = (
+        it.next().unwrap_or(""),
+        it.next().unwrap_or(""),
+        it.next().unwrap_or("HTTP/1.1"),
+    );
+    let (host, port, path) = if method.eq_ignore_ascii_case("CONNECT") {
+        let (h, p) = host_port(target, 443);
+        (h, p, String::new())
+    } else if let Some(u) = target.strip_prefix("http://") {
+        let (auth, path) = u.split_at(u.find('/').unwrap_or(u.len()));
+        let (h, p) = host_port(auth, 80);
+        (
+            h,
+            p,
+            if path.is_empty() {
+                "/".into()
+            } else {
+                path.to_string()
+            },
+        )
+    } else {
+        refuse(
+            &mut *c,
+            "400 Bad Request",
+            "pacwiz: only proxy requests here\n",
+        );
+        return;
+    };
+    if !allowed(&host) {
+        BLOCKED.lock().unwrap().push(host.clone());
+        let why = format!(
+            "pacwiz: {host} is not on the list of sites this code may reach (the hosts setting)\n"
+        );
+        refuse(&mut *c, "403 Forbidden", &why);
+        return;
+    }
+    let up = match connect(&host, port) {
+        Ok(u) => u,
+        Err(e) => {
+            refuse(
+                &mut *c,
+                "502 Bad Gateway",
+                &format!("pacwiz: cannot reach {host}: {e}\n"),
+            );
+            return;
+        }
+    };
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = routes()
+        .iter()
+        .filter(|r| r.hosts.iter().any(|p| matches(&host, p)))
+        .map(|r| (r.stand.clone().into_bytes(), r.key.clone().into_bytes()))
+        .collect();
+    if method.eq_ignore_ascii_case("CONNECT") {
+        if c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+        if pairs.is_empty() {
+            let mut up = up;
+            if up.write_all(&rest).is_ok() {
+                splice(c, Box::new(up), vec![], vec![]);
+            }
+        } else if let Err(e) = mitm(c, up, &host, &pairs) {
+            eprintln!("  pacwiz proxy: {host}: {e}");
+        }
+    } else {
+        // plain http: the request line in origin form, the rest as it came
+        let body = h.split_once("\r\n").map_or("", |x| x.1);
+        let mut first = format!("{method} {path} {ver}\r\n{body}").into_bytes();
+        first.extend_from_slice(&rest);
+        let mut s = Swap::new(pairs.clone());
+        let mut out = s.feed(&first);
+        out.extend(s.flush());
+        let mut up = up;
+        if up.write_all(&out).is_ok() {
+            let down = pairs.iter().map(|(a, b)| (b.clone(), a.clone())).collect();
+            splice(c, Box::new(up), pairs, down);
+        }
+    }
+}
+
+/// Copy both ways until both sides are done; `up` swaps apply client to server, `down` back.
+fn splice(
+    c: Box<dyn Conn>,
+    s: Box<dyn Conn>,
+    up: Vec<(Vec<u8>, Vec<u8>)>,
+    down: Vec<(Vec<u8>, Vec<u8>)>,
+) {
+    let (Ok(c2), Ok(s2)) = (c.dup(), s.dup()) else {
+        return;
+    };
+    let t = std::thread::spawn(move || pipe(c, s, Swap::new(up)));
+    pipe(s2, c2, Swap::new(down));
+    let _ = t.join();
+}
+
+fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
+    // ponytail: a stand-in split across reads more than 100 ms apart goes out unswapped; it
+    // is held only while the bytes so far could be its start
+    let _ = from.wait(Some(Duration::from_millis(100)));
+    let mut b = [0u8; 16384];
+    let mut idle = Instant::now();
+    loop {
+        match from.read(&mut b) {
+            Ok(0) => break,
+            Ok(n) => {
+                idle = Instant::now();
+                if to.write_all(&sw.feed(&b[..n])).is_err() {
+                    break;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                let f = sw.flush();
+                if !f.is_empty() && to.write_all(&f).is_err() {
+                    break;
+                }
+                if idle.elapsed() > Duration::from_secs(600) {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = to.write_all(&sw.flush());
+    to.end();
+}
+
+/// Replaces each `from` with its `to` in a stream, holding back a tail that could be the start
+/// of one. Every pair is the same length, so lengths in headers stay right.
+pub struct Swap {
+    pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    held: Vec<u8>,
+}
+
+impl Swap {
+    pub fn new(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Swap {
+        Swap {
+            pairs,
+            held: vec![],
+        }
+    }
+
+    pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        if self.pairs.is_empty() {
+            return data.to_vec();
+        }
+        let mut buf = std::mem::take(&mut self.held);
+        buf.extend_from_slice(data);
+        let mut out = Vec::with_capacity(buf.len());
+        let mut i = 0;
+        'outer: while i < buf.len() {
+            for (f, t) in &self.pairs {
+                if buf[i..].starts_with(f) {
+                    out.extend_from_slice(t);
+                    i += f.len();
+                    continue 'outer;
+                }
+            }
+            out.push(buf[i]);
+            i += 1;
+        }
+        let keep = self
+            .pairs
+            .iter()
+            .flat_map(|(f, _)| {
+                (1..f.len()).filter(|&k| k <= out.len() && f.starts_with(&out[out.len() - k..]))
+            })
+            .max()
+            .unwrap_or(0);
+        self.held = out.split_off(out.len() - keep);
+        out
+    }
+
+    pub fn flush(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.held)
+    }
+}
+
+// ---- TLS for the hosts a key goes to ----
+
+struct Ca {
+    cert: rcgen::Certificate,
+    key: rcgen::KeyPair,
+}
+
+fn ca() -> Result<&'static Ca, String> {
+    static C: OnceLock<Result<Ca, String>> = OnceLock::new();
+    C.get_or_init(|| {
+        let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
+        let mut p =
+            rcgen::CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
+        p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
+        p.distinguished_name
+            .push(rcgen::DnType::CommonName, "pacwiz run CA");
+        let cert = p.self_signed(&key).map_err(|e| e.to_string())?;
+        Ok(Ca { cert, key })
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+/// The system's CA bundle with this run's CA after it, in a file the sandbox can read.
+fn ca_bundle() -> Option<PathBuf> {
+    let sys = [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/cert.pem",
+    ]
+    .iter()
+    .find_map(|p| std::fs::read_to_string(p).ok());
+    let Some(sys) = sys else {
+        eprintln!("  note: no system CA bundle found, so keys in keyhosts are not sent");
+        return None;
+    };
+    let ca = ca().ok()?;
+    let p = std::env::temp_dir().join(format!("pacwiz-ca-{}.pem", std::process::id()));
+    std::fs::write(&p, format!("{sys}\n{}", ca.cert.pem())).ok()?;
+    Some(p)
+}
+
+// ring, as ureq uses: aws-lc-rs (with post-quantum key exchange) needs cmake and a C toolchain
+#[allow(deprecated)]
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn mitm(
+    c: Box<dyn Conn>,
+    up: TcpStream,
+    host: &str,
+    pairs: &[(Vec<u8>, Vec<u8>)],
+) -> Result<(), String> {
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+    let ca = ca()?;
+    let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
+    let leaf = rcgen::CertificateParams::new(vec![host.to_string()])
+        .and_then(|p| p.signed_by(&key, &ca.cert, &ca.key))
+        .map_err(|e| e.to_string())?;
+    let sc = rustls::ServerConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        )
+        .map_err(|e| e.to_string())?;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut cc = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // HTTP/1.1 on both sides, where the stand-in is plain bytes (HTTP/2 compresses headers)
+    cc.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let name = ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
+    let cs = rustls::ServerConnection::new(Arc::new(sc)).map_err(|e| e.to_string())?;
+    let ss = rustls::ClientConnection::new(Arc::new(cc), name).map_err(|e| e.to_string())?;
+    let tick = Some(Duration::from_millis(30));
+    c.wait(tick).map_err(|e| e.to_string())?;
+    up.set_read_timeout(tick).map_err(|e| e.to_string())?;
+    let mut a = rustls::StreamOwned::new(cs, c);
+    let mut b = rustls::StreamOwned::new(ss, up);
+    let mut to_server = Swap::new(pairs.to_vec());
+    let mut to_code = Swap::new(pairs.iter().map(|(s, k)| (k.clone(), s.clone())).collect());
+    let mut idle = Instant::now();
+    let (mut a_done, mut b_done) = (false, false);
+    while !(a_done && b_done) && idle.elapsed() < Duration::from_secs(600) {
+        if !a_done {
+            match pump(&mut a, &mut b, &mut to_server) {
+                Some(true) => idle = Instant::now(),
+                Some(false) => {}
+                None => {
+                    a_done = true;
+                    b.conn.send_close_notify();
+                    let _ = b.flush();
+                }
+            }
+        }
+        if !b_done {
+            match pump(&mut b, &mut a, &mut to_code) {
+                Some(true) => idle = Instant::now(),
+                Some(false) => {}
+                None => {
+                    b_done = true;
+                    a.conn.send_close_notify();
+                    let _ = a.flush();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One read from `from` and its write to `to`. Some(true): bytes moved; Some(false): nothing
+/// yet; None: `from` is done.
+fn pump(from: &mut dyn Read, to: &mut dyn Write, sw: &mut Swap) -> Option<bool> {
+    let mut b = [0u8; 16384];
+    match from.read(&mut b) {
+        Ok(0) => {
+            let _ = to.write_all(&sw.flush());
+            None
+        }
+        Ok(n) => to
+            .write_all(&sw.feed(&b[..n]))
+            .and_then(|_| to.flush())
+            .ok()
+            .map(|_| true),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            let f = sw.flush();
+            if !f.is_empty() {
+                to.write_all(&f).and_then(|_| to.flush()).ok()?;
+            }
+            Some(false)
+        }
+        Err(_) => None,
+    }
+}
+
+// ---- the relay inside the Linux sandbox ----
+
+/// `pacwiz __relay SOCK -- PROGRAM ARGS`: inside the sandbox's own network, listen on a
+/// loopback port, carry each connection to the proxy's socket, and run PROGRAM with the proxy
+/// set to that port. Exits with PROGRAM's status.
+#[cfg(unix)]
+pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
+    use std::os::unix::net::UnixStream;
+    let i = args
+        .iter()
+        .position(|a| a == "--")
+        .ok_or("__relay SOCK -- PROGRAM ...")?;
+    let sock = PathBuf::from(args.first().ok_or("no socket")?);
+    let prog = args.get(i + 1).ok_or("no program")?;
+    let l = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("relay: {e}"))?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            let sock = sock.clone();
+            std::thread::spawn(move || {
+                if let Ok(u) = UnixStream::connect(&sock) {
+                    splice(Box::new(c), Box::new(u), vec![], vec![]);
+                }
+            });
+        }
+    });
+    let url = format!("http://127.0.0.1:{port}");
+    let mut cmd = std::process::Command::new(prog);
+    cmd.args(&args[i + 2..]);
+    for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+        cmd.env(k, &url);
+    }
+    let st = cmd
+        .status()
+        .map_err(|e| format!("{}: {e}", prog.to_string_lossy()))?;
+    use std::os::unix::process::ExitStatusExt;
+    Ok(st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_cover_their_subdomains_only() {
+        assert!(matches("cran.r-project.org", "r-project.org"));
+        assert!(matches("R-Project.org", "*.r-project.org"));
+        assert!(!matches("evilr-project.org", "r-project.org"));
+        assert!(!matches("r-project.org.evil.com", "r-project.org"));
+        assert!(!matches("x.org", ""));
+    }
+
+    #[test]
+    fn routes_need_a_stored_long_key() {
+        let keys = vec![
+            ("A".to_string(), "abcdefghijklmnop".to_string()),
+            ("B".to_string(), "short".to_string()),
+        ];
+        let r = parse_routes("A=api.x.org, y.org; B=z.org; C=q.org", &keys);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].hosts, vec!["api.x.org", "y.org"]);
+        assert_eq!(r[0].stand.len(), 16);
+        assert!(r[0].stand.starts_with("pacwiz") && r[0].stand != r[0].key);
+    }
+
+    #[test]
+    fn swap_replaces_across_reads_and_keeps_lengths() {
+        let pairs = vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())];
+        let mut s = Swap::new(pairs);
+        let mut out = s.feed(b"GET /?k=pac");
+        assert_eq!(out, b"GET /?k=", "a possible start is held back");
+        out.extend(s.feed(b"wiz0123&x=1 HTTP/1.1\r\n\r\n"));
+        out.extend(s.flush());
+        assert_eq!(out, b"GET /?k=SECRETKEY9&x=1 HTTP/1.1\r\n\r\n");
+        let mut s = Swap::new(vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())]);
+        let mut o = s.feed(b"no stand-in here, ends with pa");
+        o.extend(s.flush());
+        assert_eq!(
+            o, b"no stand-in here, ends with pa",
+            "held bytes come back unchanged"
+        );
+    }
+
+    #[test]
+    fn host_ports_parse() {
+        assert_eq!(
+            host_port("cran.r-project.org:443", 1),
+            ("cran.r-project.org".into(), 443)
+        );
+        assert_eq!(host_port("x.org", 80), ("x.org".into(), 80));
+        assert_eq!(host_port("[::1]:8080", 80), ("::1".into(), 8080));
+    }
+}

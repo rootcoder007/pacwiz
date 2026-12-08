@@ -33,6 +33,18 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "0",
     ),
     (
+        "hosts",
+        "PACWIZ_HOSTS",
+        "sites model code may reach with the network off, comma-separated; a name covers its subdomains",
+        "",
+    ),
+    (
+        "keyhosts",
+        "PACWIZ_KEYHOSTS",
+        "keys from keys.env and the only sites each goes to: NAME=host,host;NAME2=host (code sees a stand-in)",
+        "",
+    ),
+    (
         "sandbox",
         "PACWIZ_SANDBOX",
         "model code runs sandboxed: auto (when the system has one), require, off",

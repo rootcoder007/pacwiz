@@ -52,14 +52,27 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
 pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
     if name == "permission" {
         let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
-        return crate::approvals::request(lab, &s("what"), &s("why"));
+        return crate::approvals::request(lab, &s("what"), &s("why"), &s("host"));
     }
     if let Err(e) = crate::approvals::check(lab, name, args) {
         return (e, true);
     }
     let (mut text, err) = call_step(lab, name, args);
+    let blocked = crate::egress::take_blocked();
+    if !blocked.is_empty() {
+        for h in &blocked {
+            crate::approvals::log(
+                lab,
+                &format!("reach {h}"),
+                false,
+                "hosts setting",
+                "not on the list",
+            );
+        }
+        text.push_str(&format!("\n[pacwiz: blocked {}: not among the sites this code may reach. If one is needed, call permission with what=host and that host, and say why.]", blocked.join(", ")));
+    }
     if name == "run" && !lab.allow_net && crate::approvals::no_network(&text) {
-        text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call permission with what=net and say why.]");
+        text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call permission with what=host and the site (or what=net for any site), and say why.]");
     }
     (text, err)
 }

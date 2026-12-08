@@ -15,6 +15,18 @@ pub const NAMES: [&str; 5] = [
     "PACWIZ_API_KEY",
 ];
 
+/// A name keys.env may hold: one pacwiz knows, or one for a site's API (sent only to the hosts
+/// keyhosts gives it, egress.rs), like CENSUS_API_KEY.
+pub fn name_ok(k: &str) -> bool {
+    NAMES.contains(&k)
+        || ((3..=64).contains(&k.len())
+            && k.starts_with(|c: char| c.is_ascii_uppercase())
+            && k.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            // never PATH, LD_PRELOAD and the like: the name becomes a variable in the sandbox
+            && ["_KEY", "_TOKEN", "_SECRET"].iter().any(|e| k.ends_with(e)))
+}
+
 pub fn path(home: &Path) -> PathBuf {
     home.join("keys.env")
 }
@@ -52,7 +64,7 @@ pub fn read(home: &Path) -> Result<Vec<(String, String)>, String> {
     }
     Ok(s.lines()
         .filter_map(|l| l.split_once('='))
-        .filter(|(k, v)| NAMES.contains(&k.trim()) && valid(v.trim()))
+        .filter(|(k, v)| name_ok(k.trim()) && valid(v.trim()))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect())
 }
@@ -61,7 +73,8 @@ pub fn read(home: &Path) -> Result<Vec<(String, String)>, String> {
 pub fn apply(home: &Path) {
     match read(home) {
         Ok(ks) => {
-            for (k, v) in ks {
+            // provider keys only: a site's key stays out of the environment (egress.rs sends it)
+            for (k, v) in ks.into_iter().filter(|(k, _)| NAMES.contains(&k.as_str())) {
                 if std::env::var_os(&k).is_none() {
                     std::env::set_var(k, v);
                 }
@@ -73,7 +86,7 @@ pub fn apply(home: &Path) {
 
 /// Store (or replace) one key. The file is created 0600 before anything is written to it.
 pub fn set(home: &Path, name: &str, value: &str) -> Result<(), String> {
-    if !NAMES.contains(&name) {
+    if !name_ok(name) {
         return Err(format!("{name} is not a key pacwiz stores"));
     }
     if !valid(value) {
@@ -195,6 +208,8 @@ mod tests {
     fn keys_are_private_validated_and_never_other_names() {
         let h = std::env::temp_dir().join(format!("pacwiz-keys-{}", crate::lab::now_id()));
         assert!(set(&h, "PATH", "abcdefghij").is_err());
+        assert!(set(&h, "LD_PRELOAD", "abcdefghij").is_err());
+        assert!(name_ok("CENSUS_API_KEY") && !name_ok("census_key"));
         assert!(set(&h, "OPENAI_API_KEY", "short").is_err());
         assert!(set(&h, "OPENAI_API_KEY", "sk-abc def ghi").is_err());
         assert!(set(&h, "OPENAI_API_KEY", "sk-line1\nEVIL=1").is_err());

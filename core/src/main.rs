@@ -131,6 +131,20 @@ fn main() -> ExitCode {
 }
 
 fn go(args: &[String]) -> Result<ExitCode, String> {
+    // the sandbox launchers: their arguments are another program's, so no option parsing, and
+    // no settings or keys loaded
+    match args.first().map(String::as_str) {
+        // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
+        Some("__sandbox") => return sandbox_launch(),
+        // pacwiz __relay SOCK -- PROGRAM ARGS...: inside the Linux sandbox, to the proxy (egress.rs)
+        #[cfg(unix)]
+        Some("__relay") => {
+            let a: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+            let code = pacwiz::egress::relay(&a)?;
+            return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+        }
+        _ => {}
+    }
     config::apply(&lab::home());
     secrets::apply(&lab::home());
     // `pacwiz` alone in a terminal opens the interactive screen; piped, it prints the banner
@@ -443,8 +457,6 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
-        "__sandbox" => sandbox_launch(),
         // one tool call, run here: for a cloud agent's local tools (e.g. a Managed Agents
         // handle_tool body is one subprocess call). Prints {"text", "error", "lab"}.
         "call" => {
