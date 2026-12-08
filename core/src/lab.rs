@@ -123,6 +123,9 @@ pub fn exec_live(
     limit: Duration,
     live: Option<fn(&str) -> bool>,
 ) -> io::Result<Out> {
+    // inside the sandbox when a model tool call is in progress (see sandbox.rs)
+    let mut wrapped = crate::sandbox::wrap(cmd).map_err(io::Error::other)?;
+    let cmd = &mut wrapped;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

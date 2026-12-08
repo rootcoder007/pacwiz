@@ -1,0 +1,397 @@
+//! The sandbox around code a model asked pacwiz to run or install. The model writes the code, and
+//! what it reads (package READMEs, help pages, data) can carry instructions, so its processes:
+//! - write only to the lab, temporary folders and package caches (with --here also the current
+//!   folder and your package libraries);
+//! - cannot read credentials: ~/.ssh, cloud and registry logins, keychains, pacwiz's keys.env;
+//! - do not inherit API keys from the environment.
+//!
+//! Network stays on: installs and data downloads need it.
+//! macOS: Seatbelt (sandbox-exec). Linux: bubblewrap (bwrap). PACWIZ_SANDBOX: auto (default;
+//! warn once when neither is there), require (refuse to run without one), off.
+//! Commands the user types (`pacwiz add`, `pacwiz up`) are not sandboxed: only model tool calls.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What the processes of one tool call may write, and what they may not see.
+#[derive(Clone, Debug, Default)]
+pub struct Policy {
+    pub write: Vec<PathBuf>,
+    pub hide: Vec<PathBuf>,
+}
+
+thread_local! {
+    // per thread: a tool call wraps its commands on the thread that set the policy
+    static POLICY: RefCell<Option<Policy>> = const { RefCell::new(None) };
+}
+static WARNED: std::sync::Once = std::sync::Once::new();
+
+/// Environment variables a sandboxed process never gets.
+pub const SECRET_ENV: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OLLAMA_API_KEY",
+    "PACWIZ_API_KEY",
+    "PACWIZ_MOCK",
+];
+
+/// Files and folders under home that hold credentials.
+const HIDE: [&str; 17] = [
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".azure",
+    ".config/gcloud",
+    ".config/gh",
+    ".netrc",
+    ".git-credentials",
+    ".docker/config.json",
+    ".kube",
+    ".pypirc",
+    ".cargo/credentials.toml",
+    ".gem/credentials",
+    ".claude/.credentials.json",
+    ".hermes/.env",
+    "Library/Keychains",
+    ".password-store",
+];
+
+/// Package caches installs write to.
+const CACHES: [&str; 9] = [
+    ".cache",
+    "Library/Caches",
+    ".npm",
+    ".cargo/registry",
+    ".cargo/git",
+    "go/pkg/mod",
+    ".m2",
+    ".gem",
+    ".local/share/renv",
+];
+
+/// Where packages usually live, writable with --here.
+const LIBS: [&str; 7] = [
+    "Library/R",
+    "R",
+    ".local",
+    "Library/Python",
+    ".cargo/bin",
+    "go/bin",
+    ".npm-global",
+];
+
+/// One line for `pacwiz que` and `pacwiz doctor`: what protects your files from model code.
+pub fn describe() -> String {
+    match (mode().as_str(), kind()) {
+        ("off", _) => "sandbox off (PACWIZ_SANDBOX=off): model code runs with your permissions".into(),
+        (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab, cannot read your credentials and gets no API keys"),
+        ("require", None) => "no working sandbox here, and PACWIZ_SANDBOX=require: model code will not run".into(),
+        _ => "no sandbox here (Linux: install bubblewrap): model code runs with your permissions".into(),
+    }
+}
+
+pub fn mode() -> String {
+    std::env::var("PACWIZ_SANDBOX").unwrap_or_else(|_| "auto".into())
+}
+
+/// The policy for a lab: its folder, temp and caches; with `here`, also `cwd` and the libraries.
+pub fn policy(home: &Path, lab: &Path, here: bool, cwd: &Path, pacwiz_home: &Path) -> Policy {
+    let mut write = vec![
+        lab.to_path_buf(),
+        std::env::temp_dir(),
+        PathBuf::from("/tmp"),
+    ];
+    write.extend(CACHES.iter().map(|c| home.join(c)));
+    if here {
+        write.push(cwd.to_path_buf());
+        write.extend(LIBS.iter().map(|c| home.join(c)));
+        for v in ["VIRTUAL_ENV", "CONDA_PREFIX", "R_LIBS_USER"] {
+            if let Some(p) = std::env::var_os(v) {
+                write.push(PathBuf::from(p));
+            }
+        }
+    }
+    let mut hide: Vec<PathBuf> = HIDE.iter().map(|h| home.join(h)).collect();
+    hide.push(pacwiz_home.join("keys.env"));
+    Policy { write, hide }
+}
+
+/// Set (or clear) the policy for the tool call in progress; cleared when the guard drops.
+pub struct Guard;
+impl Guard {
+    pub fn new(p: Policy) -> Guard {
+        POLICY.with(|c| *c.borrow_mut() = Some(p));
+        Guard
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        POLICY.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+/// bubblewrap is installed and can start here (Ubuntu 24.04 can block its user namespaces).
+fn bwrap_works() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        crate::prov::on_path("bwrap")
+            && Command::new("bwrap")
+                .args([
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--dev",
+                    "/dev",
+                    "--proc",
+                    "/proc",
+                    "--unshare-pid",
+                    "--",
+                    "true",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+    })
+}
+
+/// The sandbox this system has, if any.
+pub fn kind() -> Option<&'static str> {
+    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
+        Some("seatbelt")
+    } else if cfg!(target_os = "linux") && bwrap_works() {
+        Some("bubblewrap")
+    } else {
+        None
+    }
+}
+
+/// A Seatbelt string literal: backslashes and quotes escaped.
+fn lit(p: &Path) -> String {
+    p.display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// The Seatbelt profile: everything allowed, then writes denied except the policy's folders,
+/// then reads of the hidden paths denied (later rules win).
+pub fn seatbelt(p: &Policy) -> String {
+    let mut s =
+        String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
+    s.push_str("  (literal \"/dev/null\") (literal \"/dev/zero\") (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\")\n");
+    s.push_str("  (subpath \"/private/tmp\") (subpath \"/private/var/folders\")\n");
+    for w in &p.write {
+        s.push_str(&format!("  (subpath \"{}\")\n", lit(w)));
+        if let Ok(c) = w.canonicalize() {
+            s.push_str(&format!("  (subpath \"{}\")\n", lit(&c)));
+        }
+    }
+    s.push_str(")\n(deny file-read* file-write*\n");
+    for h in &p.hide {
+        s.push_str(&format!("  (subpath \"{}\")\n", lit(h)));
+    }
+    s.push_str(")\n");
+    s
+}
+
+/// The bubblewrap arguments: the whole system read-only, the policy's folders writable, hidden
+/// paths replaced by empty ones, its own process and IPC namespaces, dead when pacwiz dies.
+pub fn bwrap_args(p: &Policy, cwd: Option<&Path>) -> Vec<String> {
+    let mut a: Vec<String> = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        .map(String::from)
+        .to_vec();
+    for w in &p.write {
+        if w.exists() {
+            let w = w.display().to_string();
+            a.extend(["--bind".into(), w.clone(), w]);
+        }
+    }
+    for h in &p.hide {
+        if h.is_dir() {
+            a.extend(["--tmpfs".into(), h.display().to_string()]);
+        } else if h.exists() {
+            a.extend([
+                "--ro-bind".into(),
+                "/dev/null".into(),
+                h.display().to_string(),
+            ]);
+        }
+    }
+    a.extend(
+        [
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--die-with-parent",
+            "--new-session",
+        ]
+        .map(String::from),
+    );
+    if let Some(d) = cwd {
+        a.extend(["--chdir".into(), d.display().to_string()]);
+    }
+    a.push("--".into());
+    a
+}
+
+/// `cmd`, run inside the sandbox when a policy is set (a model tool call is in progress), with
+/// API keys removed from its environment. Err: PACWIZ_SANDBOX=require and no sandbox here.
+pub fn wrap(cmd: &Command) -> Result<Command, String> {
+    let pol = POLICY.with(|c| c.borrow().clone());
+    let Some(pol) = pol else {
+        return Ok(clone(cmd));
+    };
+    let m = mode();
+    let k = if m == "off" { None } else { kind() };
+    let mut out = match k {
+        Some("seatbelt") => {
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.arg("-p")
+                .arg(seatbelt(&pol))
+                .arg(cmd.get_program())
+                .args(cmd.get_args());
+            c
+        }
+        Some(_) => {
+            let mut c = Command::new("bwrap");
+            c.args(bwrap_args(&pol, cmd.get_current_dir()))
+                .arg(cmd.get_program())
+                .args(cmd.get_args());
+            c
+        }
+        None => {
+            if m == "require" {
+                return Err("PACWIZ_SANDBOX=require, and this system has no working sandbox (Linux: install bubblewrap)".into());
+            }
+            if m != "off" {
+                WARNED.call_once(|| {
+                    eprintln!("  note: no sandbox here (Linux: install bubblewrap), so model code runs with your permissions");
+                });
+            }
+            Command::new(cmd.get_program())
+        }
+    };
+    if k.is_none() {
+        out.args(cmd.get_args());
+    }
+    copy_env_dir(cmd, &mut out);
+    for v in SECRET_ENV {
+        out.env_remove(v);
+    }
+    Ok(out)
+}
+
+fn clone(cmd: &Command) -> Command {
+    let mut c = Command::new(cmd.get_program());
+    c.args(cmd.get_args());
+    copy_env_dir(cmd, &mut c);
+    c
+}
+
+fn copy_env_dir(from: &Command, to: &mut Command) {
+    for (k, v) in from.get_envs() {
+        match v {
+            Some(v) => to.env(k, v),
+            None => to.env_remove(k),
+        };
+    }
+    if let Some(d) = from.get_current_dir() {
+        to.current_dir(d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_and_args_say_what_they_should() {
+        let home = Path::new("/home/u");
+        let p = policy(
+            home,
+            Path::new("/home/u/.pacwiz/labs/1"),
+            false,
+            Path::new("/home/u/w"),
+            Path::new("/home/u/.pacwiz"),
+        );
+        assert!(p.write.iter().any(|w| w.ends_with("labs/1")));
+        assert!(
+            !p.write.iter().any(|w| w.ends_with("w")),
+            "cwd only with --here"
+        );
+        assert!(p.hide.iter().any(|h| h.ends_with(".ssh")));
+        assert!(p.hide.iter().any(|h| h.ends_with("keys.env")));
+        let s = seatbelt(&p);
+        assert!(s.contains("(deny file-write*)") && s.contains("/home/u/.ssh"));
+        assert!(
+            s.find("(deny file-write*)") < s.find("(allow file-write*"),
+            "allow comes after the deny"
+        );
+        let here = policy(
+            home,
+            Path::new("/l"),
+            true,
+            Path::new("/home/u/w"),
+            Path::new("/home/u/.pacwiz"),
+        );
+        assert!(here.write.iter().any(|w| w == Path::new("/home/u/w")));
+        assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");
+    }
+
+    /// End to end with the real sandbox of this system (skipped when there is none).
+    #[test]
+    fn sandboxed_code_cannot_write_outside_or_read_secrets() {
+        if kind().is_none() {
+            return;
+        }
+        // under the build folder, not the temporary folder (which the sandbox leaves writable)
+        let t = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("sbx-{}", crate::lab::now_id()));
+        let (lab, home) = (t.join("lab"), t.join("home"));
+        std::fs::create_dir_all(&lab).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh").join("id"), "SECRET").unwrap();
+        std::fs::write(home.join("notes.txt"), "mine").unwrap();
+        // the temporary folder is writable by design, so the "outside" file is in home
+        let _g = Guard::new(policy(&home, &lab, false, &t, &home.join(".pacwiz")));
+        let run = |sh: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", sh])
+                .env("OPENAI_API_KEY", "sk-should-not-pass");
+            let o = wrap(&c).unwrap().output().unwrap();
+            (
+                o.status.success(),
+                String::from_utf8_lossy(&o.stdout).to_string(),
+            )
+        };
+        let lab_s = lab.display().to_string();
+        assert!(
+            run(&format!("echo ok > '{lab_s}/x'")).0,
+            "the lab is writable"
+        );
+        assert!(
+            !run(&format!("echo no > '{}'", home.join("notes.txt").display())).0,
+            "home is not"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("notes.txt")).unwrap(),
+            "mine"
+        );
+        let (_, got) = run(&format!(
+            "cat '{}' 2>/dev/null; true",
+            home.join(".ssh/id").display()
+        ));
+        assert!(!got.contains("SECRET"), "credentials are hidden: {got:?}");
+        assert_eq!(
+            run("printf %s \"$OPENAI_API_KEY\"").1,
+            "",
+            "API keys are not inherited"
+        );
+        let _ = std::fs::remove_dir_all(&t);
+    }
+}

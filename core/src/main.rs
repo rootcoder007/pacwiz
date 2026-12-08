@@ -169,7 +169,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                         }
                     );
                 }
-                eprintln!("  note: code runs as you, in a separate process (no sandbox yet)");
+                eprintln!("  {}", pacwiz::sandbox::describe());
                 match up::days_since(&h) {
                     Some(d) if d < 7 => {}
                     Some(d) => eprintln!("  tip: last update check {d} days ago: run `pacwiz up`"),

@@ -32,8 +32,9 @@ que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
 Models: a local Ollama model, Anthropic, OpenAI, OpenRouter, any OpenAI-compatible
 server, or Claude Code. With no setting, pacwiz uses the first one it finds.
 
-Your own R library is never changed. R code runs as you, in a separate process:
-that is not a security sandbox yet.
+Code the model runs or installs is sandboxed (Seatbelt on macOS, bubblewrap on
+Linux): it writes only to its lab, cannot read your credentials and gets no API keys.
+Your own libraries change only when you ask (`pacwiz add`, or `--here`).
 
 ## Layout
 
