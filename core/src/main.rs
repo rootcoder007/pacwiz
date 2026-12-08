@@ -392,6 +392,9 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "repos" => {
+            if !pacwiz::prov::on_path("git") {
+                return Err("git is not installed, so there are no clones to look at. `pacwiz add git` installs it.".into());
+            }
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
             let sub = o.rest.first().map(String::as_str).unwrap_or("");
             let arg = |i: usize| {
@@ -675,6 +678,11 @@ fn models() -> String {
 
 /// Install where packages usually live (pkgs::add), offering missing system libraries.
 fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
+    // `pacwiz add git`: the tool, from the system's package manager (CRAN has no package "git")
+    if pkgs == ["git"] {
+        eprintln!("{}", sys::install_git()?);
+        return Ok(true);
+    }
     let mut out = pacwiz::pkgs::add(pkgs, true);
     if !out.ok() && sys::offer(&format!("{}\n{}", out.stdout, out.stderr)) {
         out = pacwiz::pkgs::add(pkgs, true);

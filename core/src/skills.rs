@@ -224,24 +224,72 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+use std::io::Read as _;
+
+/// A GitHub repository without git: its .tar.gz from codeload.github.com, unpacked with tar
+/// (on macOS, Linux and Windows 10 and later) into `to`.
+fn tarball(url: &str, rf: Option<&str>, to: &Path) -> Result<(), String> {
+    let repo = url
+        .strip_prefix("https://github.com/")
+        .map(|r| r.trim_end_matches(".git"))
+        .filter(|r| crate::lab::valid_github(r))
+        .ok_or("git is not installed, and only GitHub repositories can be fetched without it")?;
+    let r = rf.unwrap_or("HEAD");
+    if !r
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
+    {
+        return Err(format!("not a plain ref: {r:?}"));
+    }
+    let resp = ureq::get(&format!("https://codeload.github.com/{repo}/tar.gz/{r}"))
+        .timeout(std::time::Duration::from_secs(120))
+        .call()
+        .map_err(|e| format!("download of {repo} failed: {e}"))?;
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let file = to.with_extension("tar.gz");
+    let mut f = fs::File::create(&file).map_err(|e| e.to_string())?;
+    std::io::copy(&mut resp.into_reader().take(200 << 20), &mut f).map_err(|e| e.to_string())?;
+    let st = Command::new("tar")
+        .arg("-xzf")
+        .arg(&file)
+        .arg("-C")
+        .arg(to)
+        .arg("--strip-components=1")
+        .status()
+        .map_err(|e| format!("cannot run tar: {e}"))?;
+    let _ = fs::remove_file(&file);
+    st.success()
+        .then_some(())
+        .ok_or_else(|| "the archive did not unpack".into())
+}
+
 /// Install every skill found in a repository (or under its path) into pacwiz's skills folder.
 /// Returns the names installed. Each gets a SOURCE file saying where it came from.
 pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
     let (url, sub, rf) = parse_source(spec)?;
     let tmp = std::env::temp_dir().join(format!("pacwiz-skill-{}", crate::lab::now_id()));
-    let mut c = Command::new("git");
-    c.args(["clone", "--quiet", "--depth", "1"]);
-    if let Some(r) = &rf {
-        c.args(["--branch", r]);
-    }
-    let st = c
-        .arg(&url)
-        .arg(&tmp)
-        .status()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !st.success() {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(format!("git clone {url} failed"));
+    if crate::prov::on_path("git") {
+        let mut c = Command::new("git");
+        c.args(["clone", "--quiet", "--depth", "1"]);
+        if let Some(r) = &rf {
+            c.args(["--branch", r]);
+        }
+        let st = c
+            .arg(&url)
+            .arg(&tmp)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .status()
+            .map_err(|e| format!("cannot run git: {e}"))?;
+        if !st.success() {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(format!("git clone {url} failed"));
+        }
+    } else {
+        // no git: GitHub serves every repository as an archive
+        tarball(&url, rf.as_deref(), &tmp).map_err(|e| {
+            let _ = fs::remove_dir_all(&tmp);
+            format!("{e} (or install git: pacwiz add git)")
+        })?;
     }
     let base = tmp.join(&sub);
     let mut files = vec![];
