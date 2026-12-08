@@ -5,7 +5,7 @@
 //! traffic goes through a proxy in this process. On Linux the sandbox has a network of its own,
 //! with only loopback, and a relay inside it (`pacwiz __relay`) carries connections to the
 //! proxy's socket. On macOS, Seatbelt lets the sandbox reach the proxy's local port and nothing
-//! else. Windows keeps the network off.
+//! else. Windows: the same once an administrator lets the sandbox reach loopback (win_loopback).
 //!
 //! `keyhosts` names keys from keys.env and the hosts each may go to (NAME=host,host;NAME2=host).
 //! Code gets a stand-in of the same length in $NAME. For those hosts only, the proxy ends TLS
@@ -132,7 +132,28 @@ pub fn take_blocked() -> Vec<String> {
 
 /// The proxy is needed: some host is allowed and this system can confine code to it.
 pub fn wanted() -> bool {
-    cfg!(unix) && !hosts().is_empty()
+    !hosts().is_empty() && (cfg!(unix) || win_loopback())
+}
+
+/// Windows: an AppContainer may not reach loopback, so not the proxy either, until an
+/// administrator exempts the pacwiz.sandbox container once:
+///   CheckNetIsolation LoopbackExempt -a -n=pacwiz.sandbox
+/// Without it the network stays off and pacwiz says how to turn the sites on.
+pub fn win_loopback() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        if !cfg!(windows) {
+            return false;
+        }
+        let ok = std::process::Command::new("CheckNetIsolation")
+            .args(["LoopbackExempt", "-s"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("pacwiz.sandbox"));
+        if !ok {
+            eprintln!("  note: on Windows the sites in `hosts` need one step as administrator: CheckNetIsolation LoopbackExempt -a -n=pacwiz.sandbox (until then the network stays off)");
+        }
+        ok
+    })
 }
 
 // ---- the proxy ----

@@ -280,7 +280,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     let m = mode();
     let k = if m == "off" { None } else { kind() };
     // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
-    let proxy = if pol.proxy && k != Some("appcontainer") {
+    let proxy = if pol.proxy && (k != Some("appcontainer") || crate::egress::win_loopback()) {
         crate::egress::start()
             .map_err(|e| eprintln!("  note: the proxy for allowed sites did not start: {e}"))
             .ok()
@@ -390,7 +390,10 @@ mod tests {
         assert!(p.hide.iter().any(|h| h.ends_with(".ssh")));
         assert!(p.hide.iter().any(|h| h.ends_with("keys.env")));
         let s = seatbelt(&p, None);
-        assert!(s.contains("(deny file-write*)") && s.contains("/home/u/.ssh"));
+        assert!(
+            s.contains("(deny file-write*)")
+                && s.contains(&home.join(".ssh").display().to_string())
+        );
         assert!(
             s.find("(deny file-write*)") < s.find("(allow file-write*"),
             "allow comes after the deny"

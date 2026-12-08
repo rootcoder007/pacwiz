@@ -256,9 +256,9 @@ pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, boo
         if lab.allow_net || crate::egress::allowed(h) {
             return (format!("{h} can already be reached"), false);
         }
-        if cfg!(windows) {
+        if cfg!(windows) && !crate::egress::win_loopback() {
             return (
-                "single sites need Linux or macOS; ask for net instead".into(),
+                "single sites on Windows need one step from the user as administrator (CheckNetIsolation LoopbackExempt -a -n=pacwiz.sandbox); tell them, or ask for net instead".into(),
                 true,
             );
         }

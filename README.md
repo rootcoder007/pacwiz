@@ -1,10 +1,11 @@
 # pacwiz
 
-Ask a research question in plain words. An AI model finds packages (R, Python, Node),
-reads their help, installs them into a throwaway lab, runs the code in separate processes
-and answers with the numbers and the code. Every step is recorded and can be replayed.
-`pacwiz up` checks and updates every package manager on the machine; `pacwiz add` installs
-R packages from CRAN, r-universe or GitHub with their dependencies.
+An AI package manager and research agent. The package manager needs no AI: `pacwiz add`
+installs packages for R, Python, Node, Rust, Go, Ruby and Java where each language keeps them,
+`pacwiz up` finds updates for every package manager on the machine (and the git clones and
+GitHub installs no manager tracks), and `pacwiz repos` says which copy of a repository is the
+real one. Add a model and it answers research questions by running code in a sandbox, with the
+numbers and the code that produced them; every step is recorded and can be replayed.
 
 Install (Linux and macOS; Windows: `irm https://pacwiz.crimlab.dev/install.ps1 | iex`):
 
@@ -29,12 +30,20 @@ library(pacwiz)
 que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
 ```
 
-Models: a local Ollama model, Anthropic, OpenAI, OpenRouter, any OpenAI-compatible
-server, or Claude Code. With no setting, pacwiz uses the first one it finds.
+Models: a local Ollama model, Ollama cloud, Anthropic, OpenAI, OpenRouter, any
+OpenAI-compatible server, or Claude Code. `pacwiz setup` finds what you have, and `pacwiz
+import` brings over memories, MCP servers and keys from Claude Code, Codex and Hermes.
 
-Code the model runs or installs is sandboxed (Seatbelt on macOS, bubblewrap on
-Linux): it writes only to its lab, cannot read your credentials and gets no API keys.
-Your own libraries change only when you ask (`pacwiz add`, or `--here`).
+Code the model runs or installs is sandboxed (Seatbelt on macOS, bubblewrap on Linux, an
+AppContainer on Windows): it writes only to its lab, cannot read your credentials, gets no API
+keys, and reaches no network except the sites you name. Keys it needs reach their own site
+only, swapped in on the way out. Risky steps wait for you, and every decision is logged.
+
+The interactive screen (`pacwiz`) runs several agents at once: subtasks the model starts,
+questions sent to the background with `/bg`, each one listed by `/agents` and opened with
+`/open N`. Other MCP servers' tools can be added with `pacwiz mcp add`.
+
+Documentation: https://pacwiz.crimlab.dev
 
 ## Layout
 
