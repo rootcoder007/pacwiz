@@ -24,7 +24,7 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_install {
         v.push(json!({"name": "install",
-               "description": "Install R packages into this lab's throwaway library (the user's own library is never changed). Give CRAN names, or user/pkg for a package from that user's r-universe (as find shows it). Already installed packages are skipped.",
+               "description": "Install R packages into this lab's throwaway library (the user's own library is never changed). Give CRAN names, user/pkg for a package from that user's r-universe (as find shows it), or github:owner/repo[/subdir][@ref] for a GitHub-only package. Already installed packages are skipped.",
                "schema": obj(json!({"pkgs": {"type": "array", "items": {"type": "string"}}}), &["pkgs"])}));
     }
     v

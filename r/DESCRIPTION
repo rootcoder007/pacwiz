@@ -8,9 +8,11 @@ Description: Asks a large language model a research question and lets it
     R processes, keeping a record of every step that can be replayed later.
     Works with local models through 'Ollama' and with hosted models from
     'Anthropic', 'OpenAI' and 'OpenRouter', and with 'Claude Code'. Needs the
-    'jarviz' core program.
+    'jarviz' program, which install_core() downloads after asking.
 License: Apache License (>= 2)
 Encoding: UTF-8
 Depends: R (>= 4.1)
 Imports: jsonlite, tools
-SystemRequirements: jarviz core program
+SystemRequirements: jarviz program (install_core() downloads it)
+URL: https://github.com/rootcoder007/jarviz
+BugReports: https://github.com/rootcoder007/jarviz/issues

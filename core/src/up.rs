@@ -549,6 +549,23 @@ pub fn report(fs: &[Found]) -> (String, Value) {
     (s, json!({"managers": js, "total": total}))
 }
 
+/// Join a command for display so it can be pasted into a shell as is.
+pub fn shell_join(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if !a.is_empty()
+                && a.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_./=:@+%,".contains(&c))
+            {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn ollama_models() -> Vec<String> {
     let o = Command::new("ollama")
         .arg("list")
@@ -591,11 +608,15 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
             }
         }
         if m.root {
-            println!(
-                "\n{}: needs root, run it yourself:\n  {}",
-                m.name,
-                args.join(" ")
-            );
+            if crate::sys::interactive()
+                && crate::sys::ask(&format!("\n{}: {} updates need root. Run `{}` now (sudo asks for your password; jarviz never sees it)?", m.name, f.items.len(), shell_join(&args)))
+            {
+                let good = crate::sys::run_attached(&args);
+                ok &= good;
+                log.push(json!({"manager": m.name, "ok": good}));
+            } else {
+                println!("\n{}: needs root, run it yourself:\n  {}", m.name, shell_join(&args));
+            }
             continue;
         }
         if m.name == "ollama" {
@@ -610,7 +631,7 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
         println!(
             "\n== {}: {}",
             m.name,
-            args.join(" ").chars().take(120).collect::<String>()
+            shell_join(&args).chars().take(120).collect::<String>()
         );
         let st = Command::new(&args[0]).args(&args[1..]).status();
         let good = st.as_ref().map(|s| s.success()).unwrap_or(false);
@@ -675,6 +696,24 @@ mod tests {
             vec![it("git", "2.40", "2.47")]
         );
         assert!(p_brew("not json").is_empty() && p_npm("").is_empty());
+    }
+
+    #[test]
+    fn display_is_paste_safe() {
+        let a: Vec<String> = [
+            "sudo",
+            "sh",
+            "-c",
+            "apt-get update && apt-get upgrade",
+            "it's",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            shell_join(&a),
+            "sudo sh -c 'apt-get update && apt-get upgrade' 'it'\\''s'"
+        );
     }
 
     #[test]

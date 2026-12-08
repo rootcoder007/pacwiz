@@ -14,8 +14,19 @@ for f in (root / "dev" / "ref").glob("*.R"):
     for line in f.read_text().splitlines():
         if line.startswith("need <- "):
             need.update(re.findall(r'"([A-Za-z][A-Za-z0-9.]*)"', line))
-own = {"rmorie", "rmoriebricklayer"}  # not on CRAN: from the author's r-universe
-pkgs = sorted(f"rootcoder007/{p}" if p in own else p for p in need)
+# not on CRAN: the author's r-universe, or GitHub
+where = {"rmorie": "rootcoder007/rmorie", "rmoriebricklayer": "rootcoder007/rmoriebricklayer",
+         "euroformix": "github:oyvble/euroformix@master"}
+# crimlab itself (sp.R and tst.R load it) needs its own dependencies first; tst.R needs testthat
+desc = (root / "DESCRIPTION").read_text()
+for field in ("Depends", "Imports", "LinkingTo"):
+    m = re.search(rf"^{field}:(.*?)(?=^\S|\Z)", desc, re.M | re.S)
+    if m:
+        need.update(x.split("(")[0].strip() for x in m.group(1).split(",") if x.strip())
+need.discard("R")
+need.add("testthat")
+base = {"stats", "utils", "methods", "graphics", "grDevices", "tools", "parallel", "splines", "grid", "stats4", "tcltk", "compiler", "datasets"}
+pkgs = sorted(where.get(p, p) for p in need - base)
 
 p = subprocess.Popen([jz, "serve", "--allow-install"], stdin=subprocess.PIPE,
                      stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -35,6 +46,7 @@ def tool(name, **args):
 call("initialize", {"protocolVersion": "2025-06-18"})
 res = {"packages": pkgs}
 res["install"] = tool("install", pkgs=pkgs)
+res["crimlab"] = tool("run", code=f"install.packages({json.dumps(str(root))}, repos = NULL, type = 'source', lib = .libPaths()[1], quiet = TRUE)\ncat(format(packageVersion('crimlab', lib.loc = .libPaths()[1])))")
 code = f"""setwd({json.dumps(str(root))})
 new <- file.path(tempdir(), "ref-new")
 s1 <- system2(file.path(R.home("bin"), "Rscript"), c("dev/ref/all.R", new))
@@ -48,8 +60,9 @@ if (s2 != 0) quit(status = 1)
 res["rebuild"] = tool("run", code=code)
 p.stdin.close()
 p.wait()
-res["pass"] = res["install"][1] and res["rebuild"][1]
+res["pass"] = res["rebuild"][1]  # pass = every fixture rebuilt within tolerance; install notes stay in the record
 pathlib.Path(out).write_text(json.dumps(res, indent=1))
 print(res["rebuild"][0][-3000:])
-print("PASS" if res["pass"] else "FAIL", "| install", res["install"][2], "s | rebuild", res["rebuild"][2], "s")
+print("crimlab install:", "ok" if res["crimlab"][1] else "FAILED", res["crimlab"][0][-300:])
+print("PASS" if res["pass"] else "FAIL", "| install", res["install"][2], "s | crimlab", res["crimlab"][2], "s | rebuild", res["rebuild"][2], "s")
 sys.exit(0 if res["pass"] else 1)
