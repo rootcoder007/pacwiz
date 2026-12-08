@@ -108,7 +108,7 @@ jobs:
         run: |
           san=""; [ "$RUNNER_OS" = Linux ] && san="-fsanitize=address,undefined -fno-omit-frame-pointer"
           for cxx in g++ clang++; do for std in 17 20 23; do
-            $cxx -std=c++$std -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror -O1 -g $san test.cpp -o t
+            $cxx -std=c++$std -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror -O1 -g $san test.cpp -o t
             ./t
           done; done
       - uses: ilammy/msvc-dev-cmd@v1
