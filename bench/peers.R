@@ -10,7 +10,7 @@ rs <- file.path(R.home("bin"), "Rscript")
 peers <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
             "rairai", "aisdk", "LLMRagent", "mini007", "tidyllm", "agenticr", "rtemis.llm")
 pkgs <- c("jsonlite", peers)   # jsonlite = the jarviz R client's only dependency
-repo <- "https://cloud.r-project.org"
+repo <- Sys.getenv("BENCH_CRAN", "https://cloud.r-project.org")
 t_inst <- system.time(
   install.packages(setdiff(pkgs, rownames(installed.packages(lib))), lib = lib, repos = repo,
                    Ncpus = max(1L, parallel::detectCores() - 1L), quiet = TRUE)
