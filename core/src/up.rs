@@ -1,0 +1,693 @@
+//! `jarviz up`: find every package manager on this machine, list what is outdated, and update.
+//! Checks are read-only and run in parallel. Updates run only with --apply, one manager at a
+//! time with live output. Managers that need root are never run: jarviz prints the command.
+
+use crate::lab::{exec, Out};
+use crate::prov::on_path;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
+pub struct Mgr {
+    pub name: &'static str,
+    pub bin: &'static str,
+    pub what: &'static str,
+    /// read-only check command; empty = this manager cannot list updates
+    pub check: &'static [&'static str],
+    pub parse: fn(&str) -> Vec<Item>,
+    /// update command; "{items}" expands to the outdated names (npm)
+    pub apply: &'static [&'static str],
+    /// needs root: printed, never run
+    pub root: bool,
+    /// big downloads: only when named
+    pub heavy: bool,
+}
+
+const R_CHECK: &str = r#"r <- getOption("repos"); if (is.null(r) || identical(unname(r["CRAN"]), "@CRAN@")) r <- c(CRAN = "https://cloud.r-project.org")
+w <- .libPaths()[file.access(.libPaths(), 2) == 0]
+o <- old.packages(lib.loc = w, repos = r)
+if (!is.null(o)) cat(sprintf("%s\t%s\t%s\n", o[, "Package"], o[, "Installed"], o[, "ReposVer"]), sep = "")"#;
+const R_APPLY: &str = r#"r <- getOption("repos"); if (is.null(r) || identical(unname(r["CRAN"]), "@CRAN@")) r <- c(CRAN = "https://cloud.r-project.org")
+w <- .libPaths()[file.access(.libPaths(), 2) == 0]
+for (l in w) update.packages(lib.loc = l, instlib = l, repos = r, ask = FALSE, checkBuilt = TRUE, Ncpus = max(1L, parallel::detectCores() - 1L))"#;
+
+pub fn mgrs() -> Vec<Mgr> {
+    vec![
+        Mgr {
+            name: "r",
+            bin: "Rscript",
+            what: "R packages in your writable libraries",
+            check: &["Rscript", "-e", R_CHECK],
+            parse: p_tabs,
+            apply: &["Rscript", "-e", R_APPLY],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "brew",
+            bin: "brew",
+            what: "Homebrew formulae and casks",
+            check: &["brew", "outdated", "--json=v2"],
+            parse: p_brew,
+            apply: &["brew", "upgrade"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "npm",
+            bin: "npm",
+            what: "global npm packages",
+            check: &["npm", "outdated", "-g", "--json"],
+            parse: p_npm,
+            apply: &["npm", "install", "-g", "{items}"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "uv",
+            bin: "uv",
+            what: "uv tools",
+            check: &["uv", "tool", "list", "--outdated"],
+            parse: p_uv,
+            apply: &["uv", "tool", "upgrade", "--all"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "pipx",
+            bin: "pipx",
+            what: "pipx apps",
+            check: &[],
+            parse: p_none,
+            apply: &["pipx", "upgrade-all"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "rustup",
+            bin: "rustup",
+            what: "Rust toolchains",
+            check: &["rustup", "check"],
+            parse: p_rustup,
+            apply: &["rustup", "update"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "cargo",
+            bin: "cargo-install-update",
+            what: "cargo-installed programs",
+            check: &["cargo", "install-update", "--list"],
+            parse: p_cargo,
+            apply: &["cargo", "install-update", "--all"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "gem",
+            bin: "gem",
+            what: "Ruby gems",
+            check: &["gem", "outdated"],
+            parse: p_gem,
+            apply: &["gem", "update"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "tlmgr",
+            bin: "tlmgr",
+            what: "TeX Live packages",
+            check: &["tlmgr", "update", "--list"],
+            parse: p_tlmgr,
+            apply: &["tlmgr", "update", "--self", "--all"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "gh",
+            bin: "gh",
+            what: "GitHub CLI extensions",
+            check: &["gh", "extension", "upgrade", "--all", "--dry-run"],
+            parse: p_lines,
+            apply: &["gh", "extension", "upgrade", "--all"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "flatpak",
+            bin: "flatpak",
+            what: "Flatpak apps",
+            check: &[
+                "flatpak",
+                "remote-ls",
+                "--updates",
+                "--columns=application,version",
+            ],
+            parse: p_ws2,
+            apply: &["flatpak", "update", "-y"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "scoop",
+            bin: "scoop",
+            what: "Scoop apps",
+            check: &["scoop", "status"],
+            parse: p_lines,
+            apply: &["scoop", "update", "*"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "winget",
+            bin: "winget",
+            what: "Windows apps (winget)",
+            check: &["winget", "upgrade", "--accept-source-agreements"],
+            parse: p_lines,
+            apply: &[
+                "winget",
+                "upgrade",
+                "--all",
+                "--silent",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "mas",
+            bin: "mas",
+            what: "Mac App Store apps",
+            check: &["mas", "outdated"],
+            parse: p_lines,
+            apply: &["mas", "upgrade"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "claude",
+            bin: "claude",
+            what: "Claude Code",
+            check: &[],
+            parse: p_none,
+            apply: &["claude", "update"],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
+            name: "ollama",
+            bin: "ollama",
+            what: "local Ollama models (large downloads)",
+            check: &[],
+            parse: p_none,
+            apply: &["ollama", "pull", "{models}"],
+            root: false,
+            heavy: true,
+        },
+        Mgr {
+            name: "conda",
+            bin: "conda",
+            what: "conda base environment",
+            check: &[],
+            parse: p_none,
+            apply: &["conda", "update", "--all", "-y"],
+            root: false,
+            heavy: true,
+        },
+        Mgr {
+            name: "apt",
+            bin: "apt",
+            what: "Debian/Ubuntu system packages",
+            check: &["apt", "list", "--upgradable"],
+            parse: p_apt,
+            apply: &["sudo", "sh", "-c", "apt-get update && apt-get upgrade"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
+            name: "dnf",
+            bin: "dnf",
+            what: "Fedora/RHEL system packages",
+            check: &["dnf", "check-update", "-q"],
+            parse: p_ws3,
+            apply: &["sudo", "dnf", "upgrade"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
+            name: "pacman",
+            bin: "checkupdates",
+            what: "Arch system packages",
+            check: &["checkupdates"],
+            parse: p_arrow,
+            apply: &["sudo", "pacman", "-Syu"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
+            name: "snap",
+            bin: "snap",
+            what: "snaps",
+            check: &["snap", "refresh", "--list"],
+            parse: p_ws2h,
+            apply: &["sudo", "snap", "refresh"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
+            name: "macos",
+            bin: "softwareupdate",
+            what: "macOS system updates",
+            check: &["softwareupdate", "-l"],
+            parse: p_softup,
+            apply: &["sudo", "softwareupdate", "-i", "-a"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
+            name: "choco",
+            bin: "choco",
+            what: "Chocolatey packages (admin)",
+            check: &["choco", "outdated", "-r"],
+            parse: p_choco,
+            apply: &["choco", "upgrade", "all", "-y"],
+            root: true,
+            heavy: false,
+        },
+    ]
+}
+
+fn it(n: &str, f: &str, t: &str) -> Item {
+    Item {
+        name: n.trim().into(),
+        from: f.trim().into(),
+        to: t.trim().into(),
+    }
+}
+
+pub fn p_none(_: &str) -> Vec<Item> {
+    vec![]
+}
+fn p_tabs(s: &str) -> Vec<Item> {
+    s.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split('\t').collect();
+            (v.len() >= 3).then(|| it(v[0], v[1], v[2]))
+        })
+        .collect()
+}
+fn p_brew(s: &str) -> Vec<Item> {
+    let v: Value = serde_json::from_str(s).unwrap_or(Value::Null);
+    ["formulae", "casks"]
+        .iter()
+        .flat_map(|k| v[k].as_array().cloned().unwrap_or_default())
+        .map(|x| {
+            it(
+                x["name"].as_str().unwrap_or("?"),
+                x["installed_versions"][0].as_str().unwrap_or("?"),
+                x["current_version"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect()
+}
+fn p_npm(s: &str) -> Vec<Item> {
+    let v: Value = serde_json::from_str(s).unwrap_or(Value::Null);
+    v.as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, x)| {
+            it(
+                k,
+                x["current"].as_str().unwrap_or("?"),
+                x["latest"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect()
+}
+fn p_uv(s: &str) -> Vec<Item> {
+    // "open-webui v0.11.0 [latest: 0.14.0]"
+    s.lines()
+        .filter_map(|l| {
+            let (a, b) = l.split_once(" [latest: ")?;
+            let (n, f) = a.split_once(' ')?;
+            Some(it(n, f.trim_start_matches('v'), b.trim_end_matches(']')))
+        })
+        .collect()
+}
+fn p_rustup(s: &str) -> Vec<Item> {
+    // "stable-aarch64-unknown-linux-gnu - update available: 1.96.1 (..) -> 1.100.1 (..)"
+    s.lines()
+        .filter_map(|l| {
+            let (n, r) = l.split_once(" - update available")?;
+            let (f, t) = r.trim_start_matches([' ', ':']).split_once(" -> ")?;
+            Some(it(n, f.split(' ').next()?, t.split(' ').next()?))
+        })
+        .collect()
+}
+fn p_cargo(s: &str) -> Vec<Item> {
+    // table: Package  Installed  Latest  Needs update   (rows ending in Yes)
+    s.lines()
+        .filter(|l| l.trim_end().ends_with("Yes"))
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            (v.len() >= 4).then(|| it(v[0], v[1], v[2]))
+        })
+        .collect()
+}
+fn p_gem(s: &str) -> Vec<Item> {
+    // "bundler (4.0.11 < 4.1.1)"
+    s.lines()
+        .filter_map(|l| {
+            let (n, r) = l.split_once(" (")?;
+            let (f, t) = r.trim_end_matches(')').split_once(" < ")?;
+            Some(it(n, f, t))
+        })
+        .collect()
+}
+fn p_tlmgr(s: &str) -> Vec<Item> {
+    // "update:   pkgname    [123k]: local:    76000, source:    76773"
+    s.lines()
+        .filter_map(|l| {
+            let r = l.strip_prefix("update:")?;
+            let n = r.split_whitespace().next()?;
+            let f = r.split("local:").nth(1)?.split(',').next()?;
+            let t = r.split("source:").nth(1)?;
+            Some(it(n, f, t))
+        })
+        .collect()
+}
+fn p_apt(s: &str) -> Vec<Item> {
+    // "bluez-firmware/stable,stable 1.2-13+rpt3 all [upgradable from: 1.2-13+rpt2]"
+    s.lines()
+        .filter_map(|l| {
+            let (n, r) = l.split_once('/')?;
+            let to = r.split_whitespace().nth(1)?;
+            let f = r.split("from: ").nth(1)?.trim_end_matches(']');
+            Some(it(n, f, to))
+        })
+        .collect()
+}
+fn p_arrow(s: &str) -> Vec<Item> {
+    // "name 1.0 -> 1.1"
+    s.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            (v.len() == 4 && v[2] == "->").then(|| it(v[0], v[1], v[3]))
+        })
+        .collect()
+}
+fn p_ws2(s: &str) -> Vec<Item> {
+    s.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            (v.len() >= 2).then(|| it(v[0], "", v[1]))
+        })
+        .collect()
+}
+fn p_ws2h(s: &str) -> Vec<Item> {
+    p_ws2(&s.lines().skip(1).collect::<Vec<_>>().join("\n"))
+}
+fn p_ws3(s: &str) -> Vec<Item> {
+    s.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            (v.len() == 3).then(|| it(v[0], "", v[1]))
+        })
+        .collect()
+}
+fn p_choco(s: &str) -> Vec<Item> {
+    s.lines()
+        .filter_map(|l| {
+            let v: Vec<&str> = l.split('|').collect();
+            (v.len() >= 3).then(|| it(v[0], v[1], v[2]))
+        })
+        .collect()
+}
+fn p_softup(s: &str) -> Vec<Item> {
+    s.lines()
+        .filter_map(|l| l.trim().strip_prefix("* Label: ").map(|n| it(n, "", "")))
+        .collect()
+}
+/// Fallback for tables: every non-empty line that is not a header or rule.
+fn p_lines(s: &str) -> Vec<Item> {
+    s.lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.starts_with("Name")
+                && !l.starts_with("No ")
+                && !l.contains("upgrades available")
+                && !l.starts_with("Scoop")
+        })
+        .map(|l| it(l, "", ""))
+        .collect()
+}
+
+pub struct Found {
+    pub mgr: Mgr,
+    pub out: Option<Out>,
+    pub items: Vec<Item>,
+}
+
+pub fn found() -> Vec<Mgr> {
+    mgrs().into_iter().filter(|m| on_path(m.bin)).collect()
+}
+
+/// Run every check in parallel, each with a time limit.
+pub fn check(sel: &[String]) -> Vec<Found> {
+    let ms: Vec<Mgr> = found()
+        .into_iter()
+        .filter(|m| sel.is_empty() || sel.iter().any(|s| s == m.name))
+        .collect();
+    let hs: Vec<_> = ms
+        .into_iter()
+        .map(|m| {
+            std::thread::spawn(move || {
+                if m.check.is_empty() {
+                    return Found {
+                        mgr: m,
+                        out: None,
+                        items: vec![],
+                    };
+                }
+                let mut c = Command::new(m.check[0]);
+                c.args(&m.check[1..]);
+                let out = exec(&mut c, Duration::from_secs(300)).unwrap_or_else(|e| Out {
+                    status: -1,
+                    stderr: e.to_string(),
+                    ..Default::default()
+                });
+                let items = (m.parse)(&out.stdout);
+                Found {
+                    mgr: m,
+                    out: Some(out),
+                    items,
+                }
+            })
+        })
+        .collect();
+    hs.into_iter().filter_map(|h| h.join().ok()).collect()
+}
+
+pub fn report(fs: &[Found]) -> (String, Value) {
+    let mut s = String::new();
+    let mut js = vec![];
+    let total: usize = fs.iter().map(|f| f.items.len()).sum();
+    for f in fs {
+        let m = &f.mgr;
+        let state = match &f.out {
+            None => "cannot list updates; --apply updates everything".to_string(),
+            Some(o) if o.timed_out => "check timed out".into(),
+            Some(_) if !f.items.is_empty() => format!("{} outdated", f.items.len()),
+            Some(o) if o.status != 0 && !(m.name == "npm" || m.name == "dnf") => format!(
+                "check failed: {}",
+                o.stderr.lines().last().unwrap_or("").trim()
+            ),
+            Some(_) => "up to date".into(),
+        };
+        s.push_str(&format!(
+            "{:<8} {:<40} {}{}\n",
+            m.name,
+            m.what,
+            state,
+            if m.root {
+                "  [needs root]"
+            } else if m.heavy {
+                "  [only when named]"
+            } else {
+                ""
+            }
+        ));
+        for i in f.items.iter().take(12) {
+            let arrow = if i.from.is_empty() && i.to.is_empty() {
+                String::new()
+            } else {
+                format!("{} -> {}", i.from, i.to)
+            };
+            s.push_str(&format!("           {:<32} {}\n", i.name, arrow));
+        }
+        if f.items.len() > 12 {
+            s.push_str(&format!("           ... and {} more\n", f.items.len() - 12));
+        }
+        js.push(json!({"manager": m.name, "what": m.what, "root": m.root, "state": state,
+                       "items": f.items.iter().map(|i| json!({"name": i.name, "from": i.from, "to": i.to})).collect::<Vec<_>>()}));
+    }
+    s.push_str(&format!(
+        "\n{total} updates found across {} package managers.\n",
+        fs.len()
+    ));
+    (s, json!({"managers": js, "total": total}))
+}
+
+fn ollama_models() -> Vec<String> {
+    let o = Command::new("ollama")
+        .arg("list")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    o.lines()
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|n| !n.contains("cloud"))
+        .map(String::from)
+        .collect()
+}
+
+/// Update. Records the check results first, so there is a list of what changed.
+pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
+    let fs = check(sel);
+    let (txt, js) = report(&fs);
+    print!("{txt}");
+    let dir = home.join("up");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = crate::lab::now_id();
+    let _ = std::fs::write(dir.join(format!("{stamp}-before.json")), js.to_string());
+    let mut ok = true;
+    let mut log = vec![];
+    for f in &fs {
+        let m = &f.mgr;
+        if m.heavy && !sel.iter().any(|s| s == m.name) {
+            continue;
+        }
+        if f.out.is_some() && f.items.is_empty() {
+            continue;
+        }
+        let mut args: Vec<String> = vec![];
+        for a in m.apply {
+            match *a {
+                "{items}" => args.extend(f.items.iter().map(|i| format!("{}@latest", i.name))),
+                "{models}" => args.extend(ollama_models()),
+                a => args.push(a.into()),
+            }
+        }
+        if m.root {
+            println!(
+                "\n{}: needs root, run it yourself:\n  {}",
+                m.name,
+                args.join(" ")
+            );
+            continue;
+        }
+        if m.name == "ollama" {
+            // one pull per model
+            for model in ollama_models() {
+                println!("\n== ollama pull {model}");
+                let st = Command::new("ollama").args(["pull", &model]).status();
+                ok &= st.map(|s| s.success()).unwrap_or(false);
+            }
+            continue;
+        }
+        println!(
+            "\n== {}: {}",
+            m.name,
+            args.join(" ").chars().take(120).collect::<String>()
+        );
+        let st = Command::new(&args[0]).args(&args[1..]).status();
+        let good = st.as_ref().map(|s| s.success()).unwrap_or(false);
+        ok &= good;
+        log.push(json!({"manager": m.name, "ok": good}));
+        println!("== {}: {}", m.name, if good { "done" } else { "FAILED" });
+    }
+    let _ = std::fs::write(
+        dir.join(format!("{stamp}-applied.json")),
+        json!(log).to_string(),
+    );
+    let _ = std::fs::write(dir.join("last"), &stamp);
+    Ok(ok)
+}
+
+/// Days since the last check, for the reminder in `que`.
+pub fn days_since(home: &Path) -> Option<u64> {
+    let t = std::fs::metadata(home.join("up").join("last"))
+        .ok()?
+        .modified()
+        .ok()?;
+    Some(t.elapsed().ok()?.as_secs() / 86_400)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parsers_on_real_output() {
+        assert_eq!(
+            p_uv("open-webui v0.11.0 [latest: 0.14.0]\n- open-webui\n"),
+            vec![it("open-webui", "0.11.0", "0.14.0")]
+        );
+        assert_eq!(
+            p_rustup("stable-aarch64-unknown-linux-gnu - update available: 1.96.1 (31fca3adb 2026-06-26) -> 1.100.1 (20ddd0171 2026-11-25)\nrustup - update available : 1.29.0 -> 1.29.3\n"),
+            vec![it("stable-aarch64-unknown-linux-gnu", "1.96.1", "1.100.1"), it("rustup", "1.29.0", "1.29.3")]
+        );
+        assert_eq!(p_apt("Listing...\nbluez-firmware/stable,stable 1.2-13+rpt3 all [upgradable from: 1.2-13+rpt2]\n"), vec![it("bluez-firmware", "1.2-13+rpt2", "1.2-13+rpt3")]);
+        assert_eq!(
+            p_gem("bundler (4.0.11 < 4.1.1)\n"),
+            vec![it("bundler", "4.0.11", "4.1.1")]
+        );
+        assert_eq!(
+            p_npm(r#"{"npm":{"current":"12.2.0","wanted":"12.2.3","latest":"12.2.3"}}"#),
+            vec![it("npm", "12.2.0", "12.2.3")]
+        );
+        assert_eq!(
+            p_brew(r#"{"formulae":[{"name":"abseil","installed_versions":["20260107.1"],"current_version":"20260817.0"}],"casks":[{"name":"dotnet-sdk","installed_versions":["10.0.300"],"current_version":"11.0.100"}]}"#).len(),
+            2
+        );
+        assert_eq!(
+            p_tabs("fixest\t0.12.1\t0.13.0\n"),
+            vec![it("fixest", "0.12.1", "0.13.0")]
+        );
+        assert_eq!(
+            p_arrow("linux 6.1 -> 6.2\n"),
+            vec![it("linux", "6.1", "6.2")]
+        );
+        assert_eq!(
+            p_choco("git|2.40|2.47|false\n"),
+            vec![it("git", "2.40", "2.47")]
+        );
+        assert!(p_brew("not json").is_empty() && p_npm("").is_empty());
+    }
+
+    #[test]
+    fn root_managers_never_run_and_names_unique() {
+        let ms = mgrs();
+        for m in &ms {
+            assert_eq!(
+                m.root,
+                m.apply[0] == "sudo" || m.name == "choco",
+                "{}",
+                m.name
+            );
+            assert_eq!(ms.iter().filter(|x| x.name == m.name).count(), 1);
+        }
+    }
+}

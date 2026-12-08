@@ -73,6 +73,16 @@ md <- c(
   "| package | version | hard deps | compiled code |", "|---|---|---|---|",
   sprintf("| %s | %s | %d | %s |", tab$package, tab$version, tab$hard_deps, tab$compiled),
   "",
+  "## Load time and installed size (package + recursive hard dependencies)",
+  "",
+  if (!file.exists("bench/out/rivals.json")) "Not run yet (`bench/rivals.R`)." else {
+    rv <- jsonlite::fromJSON("bench/out/rivals.json")
+    c(sprintf("Run %s on %s; bare `Rscript -e 1` = %d ms.", rv$date, rv$machine, rv$bare_rscript_ms), "",
+      "| package | installed | library() ms | over bare R ms | size MB |", "|---|---|---|---|---|",
+      sprintf("| %s | %s | %s | %s | %s |", rv$rivals$package, rv$rivals$installed, rv$rivals$load_ms,
+              rv$rivals$load_over_bare_ms, rv$rivals$size_mb))
+  },
+  "",
   "## Acceptance: rebuild crimlab reference values (no model, no hand edits)",
   "",
   if (is.null(crim)) "Not run yet." else c(
@@ -83,7 +93,6 @@ md <- c(
   "## Not measured yet",
   "",
   "- task success, tokens, cost and time against rivals with the same model (needs the task set and model budget)",
-  "- install and load time of rivals (needs CI with binary packages)",
   "- other operating systems (needs CI)"
 )
 writeLines(md, "BENCH.md")
