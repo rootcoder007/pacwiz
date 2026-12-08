@@ -9,7 +9,7 @@ Description: Asks a large language model a research question and lets it
     Works with local models through 'Ollama' and with hosted models from
     'Anthropic', 'OpenAI' and 'OpenRouter', and with 'Claude Code'. Needs the
     'jarviz' program, which install_core() downloads after asking.
-License: Apache License (>= 2)
+License: file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1)
 Imports: jsonlite, tools

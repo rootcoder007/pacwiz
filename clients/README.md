@@ -1,6 +1,6 @@
 # jarviz clients
 
-Thin clients for the jarviz program, licensed Apache-2.0 (see `LICENSE`). Each starts
+Thin clients for the jarviz program. All rights reserved for now (see `LICENSE`); not published anywhere. Each starts
 `jarviz serve` and talks MCP (JSON-RPC lines on stdin/stdout). No client links to the program,
 so there is no shared memory between languages. The program is found through `JARVIZ_CORE`,
 else `jarviz` on `PATH`.

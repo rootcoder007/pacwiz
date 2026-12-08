@@ -1,6 +1,6 @@
 // jarviz.hpp: C++ client for the jarviz program. One header, C++17 or later (also C++20, C++23),
 // standard library plus the OS process API. Starts `jarviz serve` and talks MCP (JSON-RPC lines).
-// Licence: Apache-2.0.
+// Licence: all rights reserved (see LICENSE).
 #ifndef JARVIZ_HPP
 #define JARVIZ_HPP
 

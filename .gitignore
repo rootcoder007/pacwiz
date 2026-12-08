@@ -1,3 +1,6 @@
 core/target/
 bench/out/
 clients/java/build/
+clients/rust/target/
+clients/python/dist/
+__pycache__/

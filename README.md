@@ -29,8 +29,8 @@ that is not a security sandbox yet.
 
 | folder | what | licence |
 |---|---|---|
-| `core/` | the jarviz program (Rust) | proprietary, all rights reserved |
-| `r/` | R client | Apache-2.0 (planned, on release) |
+| `core/` | the jarviz program (Rust) | all rights reserved |
+| `r/`, `clients/` | R, C++, Go, TypeScript, Java, Python and Rust clients | all rights reserved for now |
 | `bench/` | benchmarks and acceptance tests; results in `BENCH.md` | |
 
 Measured numbers are in [BENCH.md](BENCH.md), produced by the scripts, never typed.
