@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 /// (key, environment variable, what it does, default shown to people)
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
+        "net",
+        "PACWIZ_NET",
+        "1 gives code the model writes network access (installs always have it)",
+        "0",
+    ),
+    (
         "sandbox",
         "PACWIZ_SANDBOX",
         "model code runs sandboxed: auto (when the system has one), require, off",

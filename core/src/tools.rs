@@ -16,7 +16,7 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "description": "Read documentation of an installed package. lang r (default): with only pkg, version, title and exported functions; with topic, the help page. python: pydoc of the module (or module.topic). node: the package README. go: go doc of the package (or package.Symbol). rust, ruby, java: where their documentation lives.",
                "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node", "go", "rust", "ruby", "java"]}}), &["pkg"])}),
         json!({"name": "run",
-               "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own environment), node (an ES module with the lab's node_modules), rust (src/main.rs of the lab's cargo project), go (main.go of the lab's module), ruby, or java (a class Main, or statements that become its main method). Nothing persists between calls: load packages and data in every call. Print only what you need.",
+               "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own environment), node (an ES module with the lab's node_modules), rust (src/main.rs of the lab's cargo project), go (main.go of the lab's module), ruby, or java (a class Main, or statements that become its main method). Nothing persists between calls: load packages and data in every call. Print only what you need. The code has no network unless the user allowed it (pacwiz --net): use data from installed packages or local files, and if you need a download, say so.",
                "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
@@ -49,10 +49,12 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
     let cwd = std::env::current_dir().unwrap_or_default();
+    let net = lab.allow_net || matches!(name, "install" | "update");
     let _sandbox = crate::sandbox::Guard::new(crate::sandbox::policy(
         &home,
         &lab.dir,
         lab.here,
+        net,
         &cwd,
         &crate::lab::home(),
     ));

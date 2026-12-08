@@ -11,6 +11,18 @@ description = "Research lab agent: lets any LLM try packages in a throwaway libr
 ureq = { version = "2", features = ["json"] }
 serde_json = "1"
 
+# the Windows sandbox (winbox.rs): AppContainer, ACLs, a job object; already in the lock file
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [profile.release]
 lto = true
 codegen-units = 1

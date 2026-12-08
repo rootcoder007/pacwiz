@@ -13,6 +13,7 @@ pub struct State {
     pub allow_install: bool,
     pub here: bool,
     pub allow_update: bool,
+    pub allow_net: bool,
     lab: Option<Lab>,
 }
 
@@ -24,6 +25,7 @@ impl State {
             allow_install,
             here: false,
             allow_update: false,
+            allow_net: std::env::var("PACWIZ_NET").is_ok_and(|v| v == "1"),
             lab: None,
         }
     }
@@ -37,6 +39,7 @@ impl State {
             if let Some(l) = self.lab.as_mut() {
                 l.here = self.here;
                 l.allow_update = self.allow_update;
+                l.allow_net = self.allow_net;
                 l.live = false; // stdout is the protocol; progress would only reach stderr anyway
             }
         }

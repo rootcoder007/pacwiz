@@ -232,7 +232,7 @@ pub fn scan(roots: &[PathBuf], depth: usize) -> Vec<PathBuf> {
 }
 
 /// Where to look: PACWIZ_REPO_ROOTS (folders separated by ':'), else the usual places under home,
-/// plus the parent of the repository the command runs in.
+/// plus the two folders above the repository the command runs in.
 pub fn roots(cwd: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = match std::env::var("PACWIZ_REPO_ROOTS") {
         Ok(s) if !s.trim().is_empty() => s.split(':').map(expand).collect(),
@@ -256,11 +256,18 @@ pub fn roots(cwd: &Path) -> Vec<PathBuf> {
             .collect()
         }
     };
+    // the folder around this repository and the one above it, so a copy made one level deeper
+    // (~/work/tmp/x next to ~/work/x) still finds the main copy, wherever the command runs
     if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
-        if let Some(p) = Path::new(&top).parent() {
-            v.push(p.to_path_buf());
+        let p = Path::new(&top);
+        for a in p.ancestors().skip(1).take(2) {
+            if a.parent().is_some() {
+                v.push(a.to_path_buf());
+            }
         }
     }
+    v.sort();
+    v.dedup();
     v
 }
 
@@ -495,13 +502,71 @@ pub fn report(groups: &[Group], all: bool) -> (String, Value) {
     (t, json!(js))
 }
 
+/// A Claude Code PreToolUse call (JSON on stdin): Some(true) for a `git push`, Some(false) for a
+/// `git commit`, None for anything else, which the hook lets through without scanning.
+pub fn hook_command(json: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let cmd = v["tool_input"]["command"].as_str()?;
+    let mut found = None;
+    // each command of a pipeline or list, then its program: git after any VAR=value, then the
+    // subcommand after git's own options (-C DIR and -c KEY=VALUE take a value)
+    for seg in cmd.split(|c| ";&|()\n".contains(c)) {
+        let mut w = seg.split_whitespace().skip_while(|x| x.contains('='));
+        let prog = w.next().unwrap_or("");
+        if prog != "git" && !prog.ends_with("/git") {
+            continue;
+        }
+        let mut sub = None;
+        while let Some(x) = w.next() {
+            if x == "-C" || x == "-c" {
+                w.next();
+            } else if !x.starts_with('-') {
+                sub = Some(x);
+                break;
+            }
+        }
+        match sub {
+            Some("push") => return Some(true),
+            Some("commit") => found = Some(false),
+            _ => {}
+        }
+    }
+    found
+}
+
 /// For hooks: is it safe to commit or push from this folder? Returns the problems (empty: fine).
 pub fn check(home: &Path, cwd: &Path, push: bool) -> Result<Vec<String>, String> {
     let top = git(cwd, &["rev-parse", "--show-toplevel"]).ok_or("not inside a git repository")?;
     let here = PathBuf::from(&top)
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let groups = group(home, &scan(&roots(cwd), 3));
+    // only copies of this project: one git call per folder to compare first commits, then the
+    // full read for the few that match
+    let mine = git(&here, &["rev-list", "--max-parents=0", "HEAD"])
+        .and_then(|r| r.lines().min().map(String::from))
+        .ok_or("this repository has no commits yet")?;
+    let dirs: Vec<PathBuf> = scan(&roots(cwd), 3)
+        .chunks(16)
+        .flat_map(|c| {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = c
+                    .iter()
+                    .map(|d| {
+                        let mine = &mine;
+                        s.spawn(move || {
+                            git(d, &["rev-list", "--max-parents=0", "HEAD"])
+                                .is_some_and(|r| r.lines().any(|l| l == mine))
+                                .then(|| d.clone())
+                        })
+                    })
+                    .collect();
+                hs.into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let groups = group(home, &dirs);
     let g = groups
         .iter()
         .find(|g| g.copies.iter().any(|c| c.path == here))
@@ -678,6 +743,25 @@ mod tests {
         std::fs::write(dir.join(f), f).unwrap();
         sh(dir, &["add", f]);
         sh(dir, &["commit", "-q", "-m", f]);
+    }
+
+    #[test]
+    fn hook_reads_only_git_push_and_commit() {
+        let c = |cmd: &str| {
+            hook_command(
+                &serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}})
+                    .to_string(),
+            )
+        };
+        assert_eq!(c("git push origin main"), Some(true));
+        assert_eq!(c("cd x && git commit -m 'a' && git push"), Some(true));
+        assert_eq!(c("git commit -q -F msg"), Some(false));
+        assert_eq!(c("ls -la"), None);
+        assert_eq!(c("echo git push"), None);
+        assert_eq!(c("cargo test"), None);
+        assert_eq!(c("GIT_DIR=x git -C repo push"), Some(true));
+        assert_eq!(c("git log --grep push"), None);
+        assert_eq!(hook_command("not json"), None);
     }
 
     #[test]

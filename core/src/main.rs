@@ -11,7 +11,7 @@ const USAGE: &str = "pacwiz: let any AI model try packages in a throwaway librar
 usage:
   pacwiz                                           in a terminal: questions one after another, /help for commands
   pacwiz setup                                     choose a model (and where to get one), keys, folders, preferences
-  pacwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--data FILE]
+  pacwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--net] [--data FILE]
              [--steps N] [--json] [-q] QUESTION
                                                    --here: your own R/Python, this folder, installs where packages
                                                    usually live; --data: a file to analyse
@@ -28,7 +28,8 @@ usage:
   pacwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   pacwiz repos [DIR...] [--json]                    copies of the same repository: the main one, which are
                                                    behind, unpushed, changed, or spare
-  pacwiz repos check [--push]                      is it safe to commit or push from here (for hooks)
+  pacwiz repos check [--push] | check hook         is it safe to commit or push from here; `check hook`
+                                                   reads a Claude Code PreToolUse call from stdin
   pacwiz repos sync [--apply] | tidy [--apply]     fast-forward main copies | move spare copies to the attic
   pacwiz repos main DIR | guard [DIR]              choose the main copy | install a pre-push check
   pacwiz model                                     show which model would be used
@@ -63,6 +64,7 @@ struct Opts {
     allow_update: bool,
     data: Option<PathBuf>,
     push: bool,
+    net: bool,
     rest: Vec<String>,
 }
 
@@ -82,6 +84,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         allow_update: std::env::var("PACWIZ_ALLOW_UPDATE").is_ok_and(|v| v == "1"),
         data: None,
         push: false,
+        net: std::env::var("PACWIZ_NET").is_ok_and(|v| v == "1"),
         rest: vec![],
     };
     let mut it = args.iter();
@@ -96,6 +99,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" => o.apply = true,
             "--here" => o.here = true,
+            "--net" => o.net = true,
             "--allow-update" => o.allow_update = true,
             "--data" => o.data = Some(PathBuf::from(val()?)),
             "--push" => o.push = true,
@@ -147,6 +151,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.interactive = !o.quiet && sys::interactive();
             lab.here = o.here;
             lab.allow_update = o.allow_update;
+            lab.allow_net = o.net;
             if !o.quiet {
                 eprintln!(
                     "pacwiz {} | model {} | lab {}{}",
@@ -196,6 +201,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             let mut st = mcp::State::new(h, o.lab, o.allow_install);
             st.here = o.here;
             st.allow_update = o.allow_update;
+            st.allow_net = o.net;
             mcp::serve(st).map_err(|e| e.to_string())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -333,12 +339,24 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             let rest = o.rest.get(1..).unwrap_or(&[]);
             match sub {
                 "check" => {
-                    let p = repos::check(&h, &cwd, o.push)?;
+                    let hook = o.rest.iter().any(|a| a == "hook");
+                    let mut push = o.push;
+                    if hook {
+                        let mut s = String::new();
+                        let _ = std::io::stdin().read_to_string(&mut s);
+                        match repos::hook_command(&s) {
+                            None => return Ok(ExitCode::SUCCESS),
+                            Some(is_push) => push = is_push,
+                        }
+                    }
+                    let p = repos::check(&h, &cwd, push)?;
                     for x in &p {
                         eprintln!("pacwiz repos: {x}");
                     }
                     return Ok(if p.is_empty() {
                         ExitCode::SUCCESS
+                    } else if hook {
+                        ExitCode::from(2)
                     } else {
                         ExitCode::from(1)
                     });
@@ -403,6 +421,8 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
+        "__sandbox" => sandbox_launch(),
         "chat" => {
             chat::run(&h, o.steps)?;
             Ok(ExitCode::SUCCESS)
@@ -554,4 +574,22 @@ fn data_note(p: &std::path::Path) -> Result<String, String> {
         size,
         if text && !head.is_empty() { format!(" First lines:\n```\n{head}\n```") } else { " (binary: use a reader for its format)".to_string() }
     ))
+}
+
+#[cfg(windows)]
+fn sandbox_launch() -> Result<ExitCode, String> {
+    let a: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+    let i = a
+        .iter()
+        .position(|x| x == "--")
+        .ok_or("__sandbox POLICY -- PROGRAM ...")?;
+    let pol = a.first().and_then(|p| p.to_str()).ok_or("no policy")?;
+    let prog = a.get(i + 1).ok_or("no program")?;
+    let code = pacwiz::winbox::launch(pol, prog, &a[i + 2..])?;
+    Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+}
+
+#[cfg(not(windows))]
+fn sandbox_launch() -> Result<ExitCode, String> {
+    Err("__sandbox is the Windows sandbox launcher".into())
 }
