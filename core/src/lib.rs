@@ -8,6 +8,7 @@ pub mod ollama;
 pub mod pkgs;
 pub mod poly;
 pub mod prov;
+pub mod repos;
 pub mod skills;
 pub mod sys;
 pub mod tools;

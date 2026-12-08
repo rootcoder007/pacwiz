@@ -25,6 +25,9 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
     v.push(json!({"name": "updates",
            "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `pacwiz up --apply`.",
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
+    v.push(json!({"name": "repos",
+           "description": "Copies of the same git repository on this machine (clones, copied folders, worktrees), grouped by first commit: which is the main copy, which are behind their remote, hold unpushed commits, have changed files, or are spare. Read-only. Call it before committing or pushing when unsure which folder is the real repository.",
+           "schema": obj(json!({"path": {"type": "string", "description": "a folder inside the repository you are working in; omit for the current folder"}}), &[])}));
     if allow_update {
         v.push(json!({"name": "update",
                "description": "Apply updates (pacwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
@@ -91,6 +94,21 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(t) => (t, false),
             Err(e) => (e, true),
         },
+        "repos" => {
+            let cwd = match s("path").as_str() {
+                "" => std::env::current_dir().unwrap_or_default(),
+                p => std::path::PathBuf::from(p),
+            };
+            let h = crate::lab::home();
+            let g = crate::repos::group(&h, &crate::repos::scan(&crate::repos::roots(&cwd), 3));
+            let mut t = crate::repos::report(&g, false).0;
+            if let Ok(p) = crate::repos::check(&h, &cwd, true) {
+                for x in p {
+                    t.push_str(&format!("here: {x}\n"));
+                }
+            }
+            (t, false)
+        }
         "updates" => {
             let sel: Vec<String> = args
                 .get("managers")
@@ -206,9 +224,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 5);
-        assert_eq!(defs(true, false).len(), 6);
-        assert_eq!(defs(true, true).len(), 7);
+        assert_eq!(defs(false, false).len(), 6);
+        assert_eq!(defs(true, false).len(), 7);
+        assert_eq!(defs(true, true).len(), 8);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }

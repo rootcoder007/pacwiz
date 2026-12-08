@@ -581,6 +581,16 @@ fn ollama_models() -> Vec<String> {
 }
 
 /// Update. Records the check results first, so there is a list of what changed.
+/// A name parsed from a package manager's output, safe to pass back to it as an argument: package
+/// name characters only, and never something an option parser would read as an option.
+pub fn safe_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.starts_with('-')
+        && n.len() <= 214
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._/+:-".contains(c))
+}
+
 pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
     let fs = check(sel);
     let (txt, js) = report(&fs);
@@ -602,8 +612,13 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
         let mut args: Vec<String> = vec![];
         for a in m.apply {
             match *a {
-                "{items}" => args.extend(f.items.iter().map(|i| format!("{}@latest", i.name))),
-                "{models}" => args.extend(ollama_models()),
+                "{items}" => args.extend(
+                    f.items
+                        .iter()
+                        .filter(|i| safe_name(&i.name))
+                        .map(|i| format!("{}@latest", i.name)),
+                ),
+                "{models}" => args.extend(ollama_models().into_iter().filter(|m| safe_name(m))),
                 a => args.push(a.into()),
             }
         }
@@ -621,7 +636,7 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
         }
         if m.name == "ollama" {
             // one pull per model
-            for model in ollama_models() {
+            for model in ollama_models().into_iter().filter(|m| safe_name(m)) {
                 eprintln!("\n== ollama pull {model}");
                 let st = Command::new("ollama")
                     .args(["pull", &model])

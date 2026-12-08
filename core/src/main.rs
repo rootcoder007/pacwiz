@@ -1,4 +1,4 @@
-use pacwiz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
+use pacwiz::{agent, banner, config, lab, mcp, ollama, prov, repos, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -22,6 +22,11 @@ usage:
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
   pacwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
+  pacwiz repos [DIR...] [--json]                    copies of the same repository: the main one, which are
+                                                   behind, unpushed, changed, or spare
+  pacwiz repos check [--push]                      is it safe to commit or push from here (for hooks)
+  pacwiz repos sync [--apply] | tidy [--apply]     fast-forward main copies | move spare copies to the attic
+  pacwiz repos main DIR | guard [DIR]              choose the main copy | install a pre-push check
   pacwiz model                                     show which model would be used
   pacwiz models                                    every model pacwiz can use here (Ollama local + cloud, APIs)
   pacwiz config [list | get K | set K V | unset K]  settings, saved for every run (see `pacwiz config`)
@@ -53,6 +58,7 @@ struct Opts {
     here: bool,
     allow_update: bool,
     data: Option<PathBuf>,
+    push: bool,
     rest: Vec<String>,
 }
 
@@ -71,6 +77,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
         here: std::env::var("PACWIZ_HERE").is_ok_and(|v| v == "1"),
         allow_update: std::env::var("PACWIZ_ALLOW_UPDATE").is_ok_and(|v| v == "1"),
         data: None,
+        push: false,
         rest: vec![],
     };
     let mut it = args.iter();
@@ -87,6 +94,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--here" => o.here = true,
             "--allow-update" => o.allow_update = true,
             "--data" => o.data = Some(PathBuf::from(val()?)),
+            "--push" => o.push = true,
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
             _ => o.rest.push(a.clone()),
         }
@@ -284,6 +292,59 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 println!(
                     "run `pacwiz up --apply` to update (root-only managers are printed, not run)"
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "repos" => {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let sub = o.rest.first().map(String::as_str).unwrap_or("");
+            let arg = |i: usize| {
+                o.rest
+                    .get(i)
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| cwd.clone())
+            };
+            let found = |dirs: &[String]| {
+                let roots: Vec<PathBuf> = if dirs.is_empty() {
+                    repos::roots(&cwd)
+                } else {
+                    dirs.iter().map(PathBuf::from).collect()
+                };
+                repos::group(&h, &repos::scan(&roots, 3))
+            };
+            let lines = |v: Vec<String>| {
+                for l in &v {
+                    println!("{l}");
+                }
+                if v.is_empty() {
+                    println!("nothing to do");
+                }
+            };
+            let rest = o.rest.get(1..).unwrap_or(&[]);
+            match sub {
+                "check" => {
+                    let p = repos::check(&h, &cwd, o.push)?;
+                    for x in &p {
+                        eprintln!("pacwiz repos: {x}");
+                    }
+                    return Ok(if p.is_empty() {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    });
+                }
+                "sync" => lines(repos::sync(&found(rest), o.apply)),
+                "tidy" => lines(repos::tidy(&h, &found(rest), o.apply)),
+                "main" => println!("{}", repos::set_main(&h, &arg(1))?),
+                "guard" => println!("{}", repos::guard(&arg(1))?),
+                _ => {
+                    let (t, js) = repos::report(&found(&o.rest), false);
+                    if o.json {
+                        println!("{js}");
+                    } else {
+                        print!("{t}");
+                    }
+                }
             }
             Ok(ExitCode::SUCCESS)
         }

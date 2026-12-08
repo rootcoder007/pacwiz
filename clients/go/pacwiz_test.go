@@ -16,7 +16,7 @@ func TestConformance(t *testing.T) {
 	}
 	defer c.Close()
 	tools, err := c.Tools()
-	if err != nil || strings.Join(tools, ",") != "find,help,run,skill,updates" {
+	if err != nil || strings.Join(tools, ",") != "find,help,run,skill,updates,repos" {
 		t.Fatalf("tools = %v, %v", tools, err)
 	}
 	r, err := c.Run("cat(6 * 7)")
