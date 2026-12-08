@@ -257,14 +257,19 @@ fn places(home: &Path) -> Result<(), String> {
         home.display()
     );
     let cur = std::env::var("PACWIZ_REPO_ROOTS").unwrap_or_default();
+    let shown = if cur.is_empty() {
+        "the usual: ~/work, ~/src, ~/code, ~/projects, ..."
+    } else {
+        &cur
+    };
     let roots = line(
         "  folders to search for copies of repositories, separated by :",
-        if cur.is_empty() {
-            "~/work:~/src:~/code"
-        } else {
-            &cur
-        },
+        shown,
     );
+    // Enter keeps what is there, including the built-in list
+    if roots == shown {
+        return Ok(());
+    }
     save(home, "repo_roots", &roots)
 }
 
