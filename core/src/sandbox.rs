@@ -390,10 +390,7 @@ mod tests {
         assert!(p.hide.iter().any(|h| h.ends_with(".ssh")));
         assert!(p.hide.iter().any(|h| h.ends_with("keys.env")));
         let s = seatbelt(&p, None);
-        assert!(
-            s.contains("(deny file-write*)")
-                && s.contains(&home.join(".ssh").display().to_string())
-        );
+        assert!(s.contains("(deny file-write*)") && s.contains(&lit(&home.join(".ssh"))));
         assert!(
             s.find("(deny file-write*)") < s.find("(allow file-write*"),
             "allow comes after the deny"
