@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install jarwiz into ~/.local/bin (no sudo):
-#   curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.sh | sh
+#   curl -fsSL https://jarwiz.crimlab.dev/install.sh | sh
 # Downloads the release for this system (or, until there is one, the newest build of main: the
 # dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust and git are installed (under a minute), with a progress bar.
 # Settings: JARWIZ_VERSION (latest, dev or a version; default latest), JARWIZ_BIN_DIR (default ~/.local/bin).

@@ -6,10 +6,10 @@ and answers with the numbers and the code. Every step is recorded and can be rep
 `jarwiz up` checks and updates every package manager on the machine; `jarwiz add` installs
 R packages from CRAN, r-universe or GitHub with their dependencies.
 
-Install (Linux and macOS; Windows: `irm https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.ps1 | iex`):
+Install (Linux and macOS; Windows: `irm https://jarwiz.crimlab.dev/install.ps1 | iex`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.sh | sh
+curl -fsSL https://jarwiz.crimlab.dev/install.sh | sh
 ```
 
 Until the first release, the script builds from source (it needs Rust and git).
