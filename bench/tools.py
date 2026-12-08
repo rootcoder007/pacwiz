@@ -97,7 +97,9 @@ def pyinstall(label, cmd_for):
     d = tempfile.mkdtemp()
     run([sys.executable, "-m", "venv", d])
     py = str(Path(d, "bin", "python"))
-    s, rc, out = run(cmd_for(d, py), {"VIRTUAL_ENV": d, "PATH": f"{d}/bin:" + os.environ["PATH"], "PACWIZ_HOME": tempfile.mkdtemp()})
+    # each tool starts with empty download caches, so none gains from another one before it
+    caches = {"UV_CACHE_DIR": tempfile.mkdtemp(), "PIP_CACHE_DIR": tempfile.mkdtemp()}
+    s, rc, out = run(cmd_for(d, py), {"VIRTUAL_ENV": d, "PATH": f"{d}/bin:" + os.environ["PATH"], "PACWIZ_HOME": tempfile.mkdtemp(), **caches})
     ok = rc == 0 and subprocess.run([py, "-c", "import requests"], capture_output=True).returncode == 0
     lines.append(f"| Python requests | {label} | {secs(s) if ok else 'failed: ' + out.strip()[-80:]} |")
 pyinstall("pip", lambda d, py: [py, "-m", "pip", "install", "-q", "requests"])

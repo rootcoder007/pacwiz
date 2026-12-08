@@ -487,8 +487,9 @@ fn github_mgr(name: &'static str) -> Mgr {
 
 fn github_stale(name: &str) -> Vec<crate::gh::Stale> {
     if name == "git" {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        crate::gh::clones(&crate::repos::roots(&cwd))
+        // your repository folders only: a check of the whole machine should not depend on
+        // where it was started
+        crate::gh::clones(&crate::repos::roots(&std::env::temp_dir()))
     } else {
         let home = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
