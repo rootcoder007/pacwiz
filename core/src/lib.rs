@@ -1,0 +1,10 @@
+//! jarviz core as a library: the program (`main.rs`) and the fuzz targets use it.
+pub mod agent;
+pub mod lab;
+pub mod mcp;
+pub mod ollama;
+pub mod prov;
+pub mod skills;
+pub mod sys;
+pub mod tools;
+pub mod up;

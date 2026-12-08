@@ -14,6 +14,16 @@ Method: read the help page before using an unfamiliar function. Compute numbers,
 run each one on the same data and report the results side by side with package versions. Print only what you need.\n\
 Finish with the answer in plain words, then the final R code that reproduces it.";
 
+/// The fixed instructions, then the skill index (kept last so the cached prefix stays the same).
+pub fn system() -> String {
+    let idx = crate::skills::index(&crate::lab::home());
+    if idx.is_empty() {
+        SYSTEM.to_string()
+    } else {
+        format!("{SYSTEM}\n\n{idx}")
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Res {
     pub answer: String,
@@ -47,6 +57,7 @@ pub fn que(
     } else {
         let defs = tools::defs(lab.allow_install);
         let mut msgs = prov.start(q);
+        let sys = system();
         let mut res = Res::default();
         loop {
             if res.steps >= max_steps {
@@ -57,7 +68,7 @@ pub fn que(
                 break;
             }
             res.steps += 1;
-            let t = prov.step(SYSTEM, &defs, &mut msgs)?;
+            let t = prov.step(&sys, &defs, &mut msgs)?;
             res.tin += t.tin;
             res.tout += t.tout;
             res.answer = t.text.clone();
@@ -139,7 +150,7 @@ fn que_claude(prov: &Prov, lab: &mut Lab, q: &str) -> Result<Res, String> {
         .arg("--allowedTools")
         .arg(allowed.join(","))
         .arg("--append-system-prompt")
-        .arg(SYSTEM)
+        .arg(system())
         .current_dir(&lab.dir);
     if !prov.model.is_empty() {
         cmd.args(["--model", &prov.model]);

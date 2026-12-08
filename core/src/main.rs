@@ -1,11 +1,4 @@
-mod agent;
-mod lab;
-mod mcp;
-mod ollama;
-mod prov;
-mod sys;
-mod tools;
-mod up;
+use jarviz::{agent, lab, mcp, ollama, prov, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -21,6 +14,9 @@ usage:
   jarviz labs                                      list labs
   jarviz add PKG...                                install R packages into your own library, with dependencies:
                                                    pkg (CRAN), user/pkg (r-universe), github:owner/repo[@ref]
+  jarviz skill add SOURCE | list | show NAME | rm NAME
+                                                   skills (SKILL.md folders) from github:owner/repo[/path][@ref]
+                                                   or a git URL; Claude Code and Hermes skills are read too
   jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   jarviz model                                     show which model would be used
   jarviz models                                    every model jarviz can use here (Ollama local + cloud, APIs)
@@ -31,34 +27,12 @@ MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] |
        Claude Code on PATH, a local Ollama model
 env:   JARVIZ_HOME (labs folder), JARVIZ_RSCRIPT, JARVIZ_CRAN, JARVIZ_TIMEOUT (seconds per R call)";
 
-fn home() -> PathBuf {
-    if let Some(h) = std::env::var_os("JARVIZ_HOME") {
-        return PathBuf::from(h);
-    }
-    let h = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or(h)
-            .join("jarviz")
-    } else if cfg!(target_os = "macos") {
-        h.join("Library/Application Support/jarviz")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| h.join(".local/share"))
-            .join("jarviz")
-    }
-}
-
 fn lab_path(arg: &str) -> PathBuf {
     let p = PathBuf::from(arg);
     if p.is_dir() {
         p
     } else {
-        home().join("labs").join(arg)
+        lab::home().join("labs").join(arg)
     }
 }
 
@@ -116,7 +90,7 @@ fn main() -> ExitCode {
 fn go(args: &[String]) -> Result<ExitCode, String> {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let o = opts(args.get(1..).unwrap_or(&[]))?;
-    let h = home();
+    let h = lab::home();
     match cmd {
         "que" => {
             let q = o.rest.join(" ");
@@ -199,6 +173,40 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 ExitCode::from(1)
             })
         }
+        "skill" => {
+            let (sub, arg) = (
+                o.rest.first().map(String::as_str).unwrap_or("list"),
+                o.rest.get(1),
+            );
+            match (sub, arg) {
+                ("list", _) => {
+                    for k in skills::list(&h) {
+                        println!(
+                            "{:<28} {:<8} {}",
+                            k.name,
+                            k.from,
+                            k.description.chars().take(90).collect::<String>()
+                        );
+                    }
+                }
+                ("add", Some(src)) => {
+                    for n in skills::add(&h, src)? {
+                        println!("installed skill {n}");
+                    }
+                }
+                ("show", Some(n)) => println!("{}", skills::read(&h, n)?),
+                ("rm", Some(n)) => {
+                    skills::remove(&h, n)?;
+                    println!("removed skill {n}");
+                }
+                _ => {
+                    return Err(
+                        "usage: jarviz skill add SOURCE | list | show NAME | rm NAME".into(),
+                    )
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "add" => {
             if o.rest.is_empty() {
                 return Err("add needs package names".into());
@@ -223,7 +231,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             }
             let (txt, js) = up::report(&up::check(&o.rest));
             let _ = std::fs::create_dir_all(h.join("up"));
-            let _ = std::fs::write(h.join("up").join("last"), crate::lab::now_id());
+            let _ = std::fs::write(h.join("up").join("last"), lab::now_id());
             if o.json {
                 println!("{js}");
             } else {

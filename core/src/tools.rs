@@ -19,6 +19,9 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
                "description": "Run R code in a new R process and return printed output, warnings and errors. Nothing persists between calls: load packages and data in every call. Print only what you need.",
                "schema": obj(json!({"code": {"type": "string"}}), &["code"])}),
     ];
+    v.push(json!({"name": "skill",
+           "description": "Read a skill: written know-how for a kind of task (from jarviz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
+           "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
     v.push(json!({"name": "updates",
            "description": "List outdated software on this machine for every package manager found (R, Homebrew, npm, uv, rustup, apt, winget, ...). Read-only: updating is done by the user with `jarviz up --apply`.",
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
@@ -59,6 +62,10 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             let o = lab.run_r("run", &code, &json!({"code": code}));
             (o.text(), !o.ok())
         }
+        "skill" => match crate::skills::read(&crate::lab::home(), &s("name")) {
+            Ok(t) => (t, false),
+            Err(e) => (e, true),
+        },
         "updates" => {
             let sel: Vec<String> = args
                 .get("managers")
@@ -140,8 +147,8 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false).len(), 4);
-        assert_eq!(defs(true).len(), 5);
+        assert_eq!(defs(false).len(), 5);
+        assert_eq!(defs(true).len(), 6);
         for d in defs(true) {
             assert!(d["schema"]["required"].is_array());
         }

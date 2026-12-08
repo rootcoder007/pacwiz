@@ -186,6 +186,29 @@ pub fn exec_live(
     })
 }
 
+/// Where jarviz keeps labs, skills and records: $JARVIZ_HOME, else the platform data folder.
+pub fn home() -> PathBuf {
+    if let Some(h) = std::env::var_os("JARVIZ_HOME") {
+        return PathBuf::from(h);
+    }
+    let h = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(h)
+            .join("jarviz")
+    } else if cfg!(target_os = "macos") {
+        h.join("Library/Application Support/jarviz")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| h.join(".local/share"))
+            .join("jarviz")
+    }
+}
+
 pub fn rscript() -> String {
     std::env::var("JARVIZ_RSCRIPT").unwrap_or_else(|_| "Rscript".into())
 }

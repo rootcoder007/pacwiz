@@ -1,0 +1,354 @@
+//! Skills: folders with a SKILL.md (the agentskills.io standard, also used by Claude Code and
+//! Hermes Agent). jarviz reads its own skills plus the ones Claude Code and Hermes already have,
+//! and installs new ones from GitHub or any git URL. The model sees a one-line index and reads a
+//! whole skill with the `skill` tool only when it needs it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub dir: PathBuf,
+    pub from: &'static str,
+}
+
+/// Folders searched, in priority order (first one wins on a name clash).
+pub fn roots(home: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut v = vec![
+        (home.join("skills"), "jarviz"),
+        (PathBuf::from(".claude/skills"), "project"),
+    ];
+    if let Some(h) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        v.push((h.join(".claude/skills"), "claude"));
+        v.push((h.join(".hermes/skills"), "hermes"));
+    }
+    v
+}
+
+/// name and description from the YAML front matter (`---` block) of a SKILL.md.
+pub fn front_matter(text: &str) -> (Option<String>, Option<String>) {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return (None, None);
+    }
+    let (mut name, mut desc) = (None, None);
+    for l in lines {
+        if l.trim() == "---" {
+            break;
+        }
+        if let Some((k, v)) = l.split_once(':') {
+            let v = v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+            match k.trim() {
+                "name" if !v.is_empty() => name = Some(v),
+                "description" if !v.is_empty() => desc = Some(v),
+                _ => {}
+            }
+        }
+    }
+    (name, desc)
+}
+
+/// Skill names: lowercase letters, digits, hyphens (the agentskills.io rule), at most 64.
+pub fn valid_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 64
+        && n.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        && !n.starts_with('-')
+}
+
+fn find_skill_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let ft = match e.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if ft.is_symlink() {
+            continue; // never follow links out of the tree
+        }
+        if ft.is_dir() {
+            if e.file_name() != ".git" {
+                find_skill_files(&p, depth + 1, out);
+            }
+        } else if e.file_name() == "SKILL.md" {
+            out.push(p);
+        }
+    }
+}
+
+/// Every skill visible to jarviz.
+pub fn list(home: &Path) -> Vec<Skill> {
+    let mut all: Vec<Skill> = vec![];
+    for (root, from) in roots(home) {
+        let mut files = vec![];
+        find_skill_files(&root, 0, &mut files);
+        files.sort();
+        for f in files {
+            let Ok(t) = fs::read_to_string(&f) else {
+                continue;
+            };
+            let dir = f.parent().unwrap_or(&root).to_path_buf();
+            let (n, d) = front_matter(&t);
+            let name = n.unwrap_or_else(|| {
+                dir.file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+            if all.iter().any(|s| s.name == name) {
+                continue;
+            }
+            all.push(Skill {
+                name,
+                description: d.unwrap_or_default(),
+                dir,
+                from,
+            });
+        }
+    }
+    all
+}
+
+/// One line per skill, for the model's context.
+pub fn index(home: &Path) -> String {
+    let s = list(home);
+    if s.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "Skills you can read with the skill tool (read one before a task it covers):\n",
+    );
+    for k in s {
+        out.push_str(&format!(
+            "- {}: {}\n",
+            k.name,
+            k.description.chars().take(200).collect::<String>()
+        ));
+    }
+    out
+}
+
+/// The whole SKILL.md plus the names of the other files in the skill folder.
+pub fn read(home: &Path, name: &str) -> Result<String, String> {
+    let k = list(home)
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("no skill named {name:?}"))?;
+    let body = fs::read_to_string(k.dir.join("SKILL.md")).map_err(|e| e.to_string())?;
+    let mut files = vec![];
+    let mut all = vec![];
+    collect(&k.dir, &k.dir, 0, &mut all);
+    for f in all {
+        if f != Path::new("SKILL.md") {
+            files.push(f.to_string_lossy().into_owned());
+        }
+    }
+    let mut out = crate::lab::clip(&body, 40_000);
+    if !files.is_empty() {
+        out.push_str(&format!(
+            "\n\n[files in this skill, under {}: {}]",
+            k.dir.display(),
+            files.join(", ")
+        ));
+    }
+    Ok(out)
+}
+
+fn collect(base: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 4 || out.len() > 200 {
+        return;
+    }
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() && !t.is_symlink() => collect(base, &p, depth + 1, out),
+            Ok(t) if t.is_file() => out.push(p.strip_prefix(base).unwrap_or(&p).to_path_buf()),
+            _ => {}
+        }
+    }
+}
+
+/// "github:owner/repo[/path][@ref]" or an https git URL -> (clone URL, path inside, ref).
+pub fn parse_source(spec: &str) -> Result<(String, String, Option<String>), String> {
+    if let Some(s) = spec.strip_prefix("github:") {
+        if !crate::lab::valid_github(s) {
+            return Err(format!(
+                "not a GitHub spec (owner/repo[/path][@ref]): {spec:?}"
+            ));
+        }
+        let (path, rf) = match s.split_once('@') {
+            Some((p, r)) => (p, Some(r.to_string())),
+            None => (s, None),
+        };
+        let mut parts = path.splitn(3, '/');
+        let (o, r) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        return Ok((
+            format!("https://github.com/{o}/{r}.git"),
+            parts.next().unwrap_or("").to_string(),
+            rf,
+        ));
+    }
+    if spec.starts_with("https://") && !spec.contains(char::is_whitespace) && !spec.contains("..") {
+        return Ok((spec.to_string(), String::new(), None));
+    }
+    Err(format!(
+        "use github:owner/repo[/path][@ref] or an https:// git URL, not {spec:?}"
+    ))
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)?.flatten() {
+        let t = e.file_type()?;
+        if t.is_symlink() || e.file_name() == ".git" {
+            continue;
+        }
+        let dst = to.join(e.file_name());
+        if t.is_dir() {
+            copy_dir(&e.path(), &dst)?;
+        } else {
+            fs::copy(e.path(), dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Install every skill found in a repository (or under its path) into jarviz's skills folder.
+/// Returns the names installed. Each gets a SOURCE file saying where it came from.
+pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
+    let (url, sub, rf) = parse_source(spec)?;
+    let tmp = std::env::temp_dir().join(format!("jarviz-skill-{}", crate::lab::now_id()));
+    let mut c = Command::new("git");
+    c.args(["clone", "--quiet", "--depth", "1"]);
+    if let Some(r) = &rf {
+        c.args(["--branch", r]);
+    }
+    let st = c
+        .arg(&url)
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !st.success() {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(format!("git clone {url} failed"));
+    }
+    let base = tmp.join(&sub);
+    let mut files = vec![];
+    find_skill_files(&base, 0, &mut files);
+    let dest = home.join("skills");
+    let mut names = vec![];
+    for f in files {
+        let dir = f.parent().unwrap_or(&base);
+        let text = fs::read_to_string(&f).unwrap_or_default();
+        let name = front_matter(&text).0.unwrap_or_else(|| {
+            dir.file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+        if !valid_name(&name) {
+            eprintln!(
+                "  skipped {}: skill name {name:?} is not lowercase letters, digits and hyphens",
+                f.display()
+            );
+            continue;
+        }
+        let to = dest.join(&name);
+        let _ = fs::remove_dir_all(&to);
+        copy_dir(dir, &to).map_err(|e| e.to_string())?;
+        let _ = fs::write(to.join("SOURCE"), format!("{spec}\n{url}\n"));
+        names.push(name);
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    if names.is_empty() {
+        return Err(format!("no SKILL.md found in {spec}"));
+    }
+    Ok(names)
+}
+
+/// Remove an installed jarviz skill (never touches Claude Code's or Hermes' own folders).
+pub fn remove(home: &Path, name: &str) -> Result<(), String> {
+    if !valid_name(name) {
+        return Err(format!("not a skill name: {name:?}"));
+    }
+    let d = home.join("skills").join(name);
+    if !d.join("SKILL.md").exists() {
+        return Err(format!("no jarviz skill named {name:?}"));
+    }
+    fs::remove_dir_all(&d).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_matter_and_names() {
+        let t = "---\nname: fixest-panel\ndescription: \"Fixed effects with fixest\"\n---\n# body";
+        assert_eq!(
+            front_matter(t),
+            (
+                Some("fixest-panel".into()),
+                Some("Fixed effects with fixest".into())
+            )
+        );
+        assert_eq!(front_matter("no front matter"), (None, None));
+        assert!(
+            valid_name("fixest-panel")
+                && !valid_name("Fixest")
+                && !valid_name("../x")
+                && !valid_name("-x")
+        );
+    }
+
+    #[test]
+    fn sources() {
+        assert_eq!(
+            parse_source("github:o/r").unwrap(),
+            ("https://github.com/o/r.git".into(), "".into(), None)
+        );
+        assert_eq!(
+            parse_source("github:o/r/skills/x@v1").unwrap(),
+            (
+                "https://github.com/o/r.git".into(),
+                "skills/x".into(),
+                Some("v1".into())
+            )
+        );
+        assert!(parse_source("github:o/../x").is_err());
+        assert!(parse_source("file:///etc").is_err());
+        assert!(parse_source("https://x/../y").is_err());
+    }
+
+    #[test]
+    fn list_read_remove_local() {
+        let home =
+            std::env::temp_dir().join(format!("jarviz-test-skills-{}", crate::lab::now_id()));
+        let d = home.join("skills").join("demo");
+        fs::create_dir_all(d.join("scripts")).unwrap();
+        fs::write(
+            d.join("SKILL.md"),
+            "---\nname: demo\ndescription: A demo skill\n---\nDo the thing.",
+        )
+        .unwrap();
+        fs::write(d.join("scripts").join("run.R"), "1").unwrap();
+        let l = list(&home);
+        assert!(l.iter().any(|s| s.name == "demo" && s.from == "jarviz"));
+        assert!(index(&home).contains("- demo: A demo skill"));
+        let r = read(&home, "demo").unwrap();
+        assert!(r.contains("Do the thing.") && r.contains("run.R"));
+        assert!(read(&home, "nope").is_err());
+        remove(&home, "demo").unwrap();
+        assert!(!d.exists());
+        let _ = fs::remove_dir_all(home);
+    }
+}

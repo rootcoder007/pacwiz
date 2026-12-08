@@ -20,7 +20,7 @@ class Conformance(unittest.TestCase):
 
     def test_tools(self) -> None:
         with Jarviz() as j:
-            self.assertEqual(j.tools(), ["find", "help", "run", "updates"])
+            self.assertEqual(j.tools(), ["find", "help", "run", "skill", "updates"])
             r = j.run("cat(6 * 7)")
             self.assertEqual((r.text, r.is_error), ("42", False))
             e = j.run("stop('boom')")

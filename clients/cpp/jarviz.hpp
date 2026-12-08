@@ -4,6 +4,7 @@
 #ifndef JARVIZ_HPP
 #define JARVIZ_HPP
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -97,6 +98,7 @@ struct Parser {
             if (i >= s.size()) fail("unterminated string");
             char c = s[i++];
             if (c == '"') return o;
+            if (static_cast<unsigned char>(c) < 0x20) fail("control character in string");
             if (c != '\\') { o += c; continue; }
             if (i >= s.size()) fail("unterminated escape");
             char e = s[i++];
@@ -109,16 +111,38 @@ struct Parser {
                 case 'u': {
                     std::uint32_t c1 = hex4();
                     if (c1 >= 0xD800 && c1 < 0xDC00 && i + 1 < s.size() && s[i] == '\\' && s[i + 1] == 'u') {
+                        std::size_t back = i;
                         i += 2;
                         std::uint32_t c2 = hex4();
-                        c1 = 0x10000 + ((c1 - 0xD800) << 10) + (c2 - 0xDC00);
+                        if (c2 >= 0xDC00 && c2 < 0xE000) c1 = 0x10000 + ((c1 - 0xD800) << 10) + (c2 - 0xDC00);
+                        else { c1 = 0xFFFD; i = back; }
+                    } else if (c1 >= 0xD800 && c1 < 0xE000) {
+                        c1 = 0xFFFD;  // lone surrogate
                     }
                     put_utf8(o, c1);
                     break;
                 }
-                default: o += e;
+                case '"': case '\\': case '/': o += e; break;
+                default: fail("bad escape");
             }
         }
+    }
+    // RFC 8259 number: -? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?
+    double number() {
+        std::size_t st = i;
+        auto digits = [&] { std::size_t d = i; while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i; return i > d; };
+        if (i < s.size() && s[i] == '-') ++i;
+        if (i < s.size() && s[i] == '0') ++i;
+        else if (!digits()) fail("bad value");
+        if (i < s.size() && s[i] == '.') { ++i; if (!digits()) fail("digits expected after ."); }
+        if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+            ++i;
+            if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+            if (!digits()) fail("digits expected in exponent");
+        }
+        double d = std::strtod(s.substr(st, i - st).c_str(), nullptr);
+        if (!std::isfinite(d)) fail("number out of range");
+        return d;
     }
     Value val() {
         if (++depth > 256) fail("nested too deeply");
@@ -156,12 +180,7 @@ struct Parser {
         else if (s.compare(i, 4, "true") == 0) { i += 4; r = Value(true); }
         else if (s.compare(i, 5, "false") == 0) { i += 5; r = Value(false); }
         else if (s.compare(i, 4, "null") == 0) { i += 4; }
-        else {
-            std::size_t st = i;
-            while (i < s.size() && std::strchr("+-0123456789.eE", s[i]) && s[i] != '\0') ++i;
-            if (st == i) fail("bad value");
-            r = Value(std::strtod(s.substr(st, i - st).c_str(), nullptr));
-        }
+        else r = Value(number());
         --depth;
         return r;
     }
@@ -193,6 +212,7 @@ inline void write(std::string& o, const Value& x) {
     if (x.is_null()) o += "null";
     else if (auto b = std::get_if<bool>(&x.v)) o += *b ? "true" : "false";
     else if (auto d = std::get_if<double>(&x.v)) {
+        if (!std::isfinite(*d)) { o += "null"; return; }
         char buf[32];
         std::snprintf(buf, sizeof buf, "%.17g", *d);
         o += buf;
