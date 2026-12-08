@@ -299,6 +299,9 @@ pub fn run(home: &Path) -> Result<(), String> {
         ("model", pick_model as fn(&Path) -> Result<(), String>),
         ("places", places),
         ("preferences", prefs),
+        ("other agents", |h: &Path| {
+            crate::import::cli(h, false).map(|s| eprintln!("  {s}"))
+        }),
     ] {
         if let Err(e) = part(home) {
             eprintln!("  {name}: {e}");

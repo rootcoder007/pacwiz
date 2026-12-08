@@ -46,6 +46,18 @@ pub fn history(lab: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Add a turn to a lab's conversation without making it the session to reopen (subtasks and
+/// background tasks).
+pub fn append_lab(lab: &Path, q: &str, a: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(lab.join("session.jsonl"))
+    {
+        let _ = writeln!(f, "{}", json!({"q": q, "a": a}));
+    }
+}
+
 pub fn append(home: &Path, lab: &Path, q: &str, a: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)

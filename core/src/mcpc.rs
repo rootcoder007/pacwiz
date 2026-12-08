@@ -29,7 +29,7 @@ pub fn servers(home: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn save(home: &Path, s: Map<String, Value>) -> Result<(), String> {
+pub fn save(home: &Path, s: Map<String, Value>) -> Result<(), String> {
     let body =
         serde_json::to_string_pretty(&json!({ "mcpServers": s })).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
