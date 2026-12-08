@@ -21,8 +21,9 @@ pub struct Copy {
     pub head: String,
     /// seconds since 1970 of the checked-out commit
     pub when: i64,
-    /// changed or untracked files
+    /// changed or untracked files (the sum of what `changes` splits up)
     pub dirty: usize,
+    pub changes: Changes,
     pub stashes: usize,
     /// commits on the checked-out branch that no remote branch has
     pub unpushed: usize,
@@ -103,9 +104,62 @@ pub fn norm_remote(url: &str) -> String {
     }
 }
 
+/// What `git status` sees, by kind. `slow`: status took longer than its limit, so the copy is
+/// treated as changed without knowing how.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Changes {
+    pub staged: usize,
+    pub unstaged: usize,
+    pub untracked: usize,
+    pub conflicts: usize,
+    pub slow: bool,
+}
+
+impl Changes {
+    /// From `git status --porcelain` (XY path): X is the index, Y the working tree.
+    pub fn parse(out: &str) -> Changes {
+        let mut c = Changes::default();
+        for l in out.lines().filter(|l| l.len() >= 2) {
+            let (x, y) = (l.as_bytes()[0], l.as_bytes()[1]);
+            if (x, y) == (b'?', b'?') {
+                c.untracked += 1;
+            } else if x == b'U' || y == b'U' || (x, y) == (b'A', b'A') || (x, y) == (b'D', b'D') {
+                c.conflicts += 1;
+            } else {
+                c.staged += usize::from(x != b' ');
+                c.unstaged += usize::from(y != b' ');
+            }
+        }
+        c
+    }
+
+    /// Files with any change (a file both staged and changed again counts once).
+    pub fn files(out: &str) -> usize {
+        out.lines().filter(|l| !l.trim().is_empty()).count()
+    }
+
+    /// "2 staged, 1 changed, 4 untracked", the parts that are not zero.
+    pub fn describe(&self) -> String {
+        if self.slow {
+            return "changes not counted (git status took over 10 s)".into();
+        }
+        let p: Vec<String> = [
+            (self.conflicts, "in conflict"),
+            (self.staged, "staged"),
+            (self.unstaged, "changed"),
+            (self.untracked, "untracked"),
+        ]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, w)| format!("{n} {w}"))
+        .collect();
+        p.join(", ")
+    }
+}
+
 /// Changed and untracked files, from `git status`, with a time limit: a copy whose status takes
 /// longer (a huge untracked tree) counts as changed, so nothing treats it as spare.
-fn status_count(dir: &Path) -> usize {
+fn status(dir: &Path) -> (usize, Changes) {
     let mut c = Command::new("git");
     c.args(["-c", "core.fsmonitor=false", "-C"])
         .arg(dir)
@@ -114,9 +168,15 @@ fn status_count(dir: &Path) -> usize {
         .env("GIT_OPTIONAL_LOCKS", "0");
     // ponytail: 10 s, then "changed"; a per-repo untracked cache would make it exact and fast
     match crate::lab::exec(&mut c, std::time::Duration::from_secs(10)) {
-        Ok(o) if o.timed_out => 1,
-        Ok(o) if o.status == 0 => o.stdout.lines().filter(|l| !l.trim().is_empty()).count(),
-        _ => 0,
+        Ok(o) if o.timed_out => (
+            1,
+            Changes {
+                slow: true,
+                ..Changes::default()
+            },
+        ),
+        Ok(o) if o.status == 0 => (Changes::files(&o.stdout), Changes::parse(&o.stdout)),
+        _ => (0, Changes::default()),
     }
 }
 
@@ -237,6 +297,7 @@ fn cached(dir: &Path, cache: &serde_json::Map<String, Value>) -> Option<Copy> {
     }
     let j = &e["copy"];
     let n = |k: &str| j[k].as_u64().unwrap_or(0) as usize;
+    let (dirty, changes) = status(dir);
     Some(Copy {
         path: dir.to_path_buf(),
         remote: j["remote"].as_str().map(String::from),
@@ -244,7 +305,8 @@ fn cached(dir: &Path, cache: &serde_json::Map<String, Value>) -> Option<Copy> {
         branch: j["branch"].as_str().unwrap_or("").to_string(),
         head: j["head"].as_str().unwrap_or("").to_string(),
         when: j["when"].as_i64().unwrap_or(0),
-        dirty: status_count(dir),
+        dirty,
+        changes,
         stashes: n("stashes"),
         unpushed: n("unpushed"),
         unpushed_all: n("unpushed_all"),
@@ -272,7 +334,7 @@ pub fn read(dir: &Path) -> Option<Copy> {
     let when = git(dir, &["log", "-1", "--format=%ct"])
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let dirty = status_count(dir);
+    let (dirty, changes) = status(dir);
     let stashes = git(dir, &["stash", "list"])
         .map(|s| s.lines().count())
         .unwrap_or(0);
@@ -317,6 +379,7 @@ pub fn read(dir: &Path) -> Option<Copy> {
         head,
         when,
         dirty,
+        changes,
         stashes,
         unpushed,
         unpushed_all,
@@ -619,7 +682,16 @@ fn label(s: State, c: &Copy) -> String {
             format!("{} unpushed commit(s) on other branches", c.unpushed_all)
         }
         State::Unpushed => format!("{} unpushed commit(s)", c.unpushed),
-        State::Dirty => format!("{} changed file(s), {} stash(es)", c.dirty, c.stashes),
+        State::Dirty => {
+            let mut p = vec![];
+            if c.dirty > 0 {
+                p.push(c.changes.describe());
+            }
+            if c.stashes > 0 {
+                p.push(format!("{} stash(es)", c.stashes));
+            }
+            p.join("; ")
+        }
         State::Behind => format!(
             "{} commit(s) behind {}",
             c.behind,
@@ -655,6 +727,8 @@ pub fn report(groups: &[Group], all: bool) -> (String, Value) {
             cj.push(
                 json!({"path": c.path, "main": i == 0, "branch": c.branch, "head": c.head,
                 "worktree": c.worktree, "state": format!("{s:?}").to_lowercase(), "dirty": c.dirty,
+                "staged": c.changes.staged, "unstaged": c.changes.unstaged, "untracked": c.changes.untracked,
+                "conflicts": c.changes.conflicts, "stashes": c.stashes,
                 "unpushed": c.unpushed, "behind": c.behind, "ahead": c.ahead, "remote": c.remote}),
             );
         }
@@ -942,6 +1016,28 @@ mod tests {
         ] {
             assert_eq!(norm_remote(u), "github.com/Owner/Repo", "{u}");
         }
+    }
+
+    #[test]
+    fn changes_by_kind() {
+        let out =
+            "M  staged.txt\n M changed.txt\nMM both.txt\n?? new.txt\nUU clash.txt\nAA added.txt\n";
+        let c = Changes::parse(out);
+        assert_eq!(
+            (c.staged, c.unstaged, c.untracked, c.conflicts),
+            (2, 2, 1, 2)
+        );
+        assert_eq!(Changes::files(out), 6);
+        assert_eq!(
+            c.describe(),
+            "2 in conflict, 2 staged, 2 changed, 1 untracked"
+        );
+        assert!(Changes {
+            slow: true,
+            ..Changes::default()
+        }
+        .describe()
+        .contains("over 10 s"));
     }
 
     #[test]
