@@ -80,6 +80,20 @@ jobs:
         working-directory: clients/ts
         shell: bash
         run: npm install --no-audit --no-fund && npm run check && npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: python
+        working-directory: clients/python
+        shell: bash
+        run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - name: rust client
+        working-directory: clients/rust
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
       - name: java
         working-directory: clients/java
         shell: bash

@@ -100,16 +100,33 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
 0.3  clients: Python, TS, Go, Java, C, C++; conformance suite; general peers benchmarked
 0.4  GEPA tuning, Rust/Go labs, release licence decision, CRAN + registries
 
-## 11. Licence model (VSR 2026-12-08: as Esri does with ArcGIS)
-Esri: R packages open source (arcgislayers etc. Apache-2.0, on CRAN), talking to proprietary
-ArcGIS services; arcgisbinding needs a licensed ArcGIS Pro. Same split here:
-  - core/ (Rust program): proprietary, all rights reserved, shipped as binaries
-  - r/ and every language client: Apache-2.0, on CRAN / PyPI / npm ...
-The process + MCP boundary keeps the two legally apart: clients never link to the core.
-CRAN gap: a CRAN package must work alone, so the R client needs its pure-R fallback
-(providers + lab in R) before submission; today it needs the core.
+## 11. Licence and distribution (VSR 2026-12-08)
+Now: everything all rights reserved, nothing published, until the product is finished,
+tested, fuzzed and documented. Repo public only so CI is free.
+Later, the Esri pattern. Esri ships two kinds of R package:
+  - arcgislayers, arcgisutils, ... (Apache-2.0, ON CRAN): clients of ArcGIS web services
+    (REST API calls). The proprietary part runs on Esri's servers, so CRAN only sees an
+    open client of a web API, like any other API wrapper.
+  - arcgisbinding (NOT on CRAN): needs a locally installed, licensed ArcGIS Pro; Esri
+    distributes it from its own repository.
+jarviz can follow both:
+  - CRAN route = web API: a hosted jarviz service (Cloudflare Workers on rootcoder007.dev)
+    runs the closed parts (agent loop, memory, model routing); the CRAN package runs the lab
+    locally (fresh R processes, throwaway library) and calls the service over HTTPS. Tests
+    run offline against recorded replies, so CRAN checks need no key or network.
+  - arcgisbinding route = local program: r-universe client + install_core() binary.
+Distribution channels that refuse closed-source content (checked 2026-12-08): CRAN (for a
+package depending on closed software), Fedora/COPR (Fedora-approved licences only), openSUSE
+OBS (OSI only), Debian main, conda-forge, Homebrew core. Allowed for binaries: GitHub
+releases, own apt/dnf repos on Cloudflare R2, own Homebrew tap, Scoop, winget, Chocolatey,
+AUR -bin, Snap, Flathub, ghcr.io, npm, PyPI.
+Names checked free 2026-12-08: PyPI, npm, crates.io, RubyGems, NuGet, Hackage, Homebrew,
+conda-forge, pub.dev, Chocolatey, AUR, Debian, Fedora, COPR, Flathub, Snap, winget,
+r-universe, Go. Taken: Docker Hub user "jarviz" (use ghcr.io). Maven: com.expediagroup:jarviz
+exists; io.github.rootcoder007:jarviz free. Domains with no registration record:
+rootcoder007.dev, jarviz.dev, jarviz.io (jarviz.ai, jarviz.app taken).
 
-## 12. CLI-Anything (HKUDS, Apache-2.0)
+## 12. CLI-Anything (HKUDS, Apache-2.0 upstream)
 Its CLI-Hub registry lists agent-ready CLIs for desktop software (QGIS, Blender, Zotero,
 LibreOffice, ...). Plan: find also searches CLI-Hub; install can add a CLI-Hub CLI to the lab
 (Python venv); run gains a shell mode. That extends "any package" to "any software".

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jarviz"
+version = "0.1.0"
+description = "Python client for the jarviz program: let any AI model try packages in a throwaway library, with a replayable record"
+readme = "README.md"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [{ name = "rootcoder007" }]
+classifiers = [
+  "License :: Other/Proprietary License",
+  "Private :: Do Not Upload",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://github.com/rootcoder007/jarviz"
+Issues = "https://github.com/rootcoder007/jarviz/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jarviz"]
