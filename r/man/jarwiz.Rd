@@ -35,7 +35,7 @@ into the lab's own library. Your own library is never changed.}
 \item{steps}{Most model turns before stopping.}
 \item{code}{R code as a character vector.}
 \item{lab}{A lab id from \code{labs()}, or a lab folder.}
-\item{version}{Release to download, \code{"latest"} or a version such as \code{"0.1.0"}.}
+\item{version}{Release to download: \code{"latest"} (falling back to the newest build of main, the \code{"dev"} pre-release, while there is no release), \code{"dev"}, or a version such as \code{"0.1.0"}.}
 \item{ask}{Ask before downloading. Without asking, a download happens only when
 \code{options(jarwiz.allow_download = TRUE)} is set.}
 }

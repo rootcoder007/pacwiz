@@ -1,0 +1,74 @@
+name: dev
+# On every push to main: static binaries for every platform, attached to the rolling "dev"
+# pre-release (tag dev moves to the newest commit). install.sh, install.ps1 and the R client's
+# install_core() use it until there is a real release. It is marked as a pre-release, not a release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: jarwiz-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: jarwiz-linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: jarwiz-macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: jarwiz-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: jarwiz-windows-x86_64.exe }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: contains(matrix.target, 'musl')
+        run: sudo apt-get install -y -qq musl-tools
+      - name: build
+        shell: bash
+        working-directory: core
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          cp target/${{ matrix.target }}/release/jarwiz$ext ../${{ matrix.asset }}
+          cd ..
+          (sha256sum ${{ matrix.asset }} 2>/dev/null || shasum -a 256 ${{ matrix.asset }}) > ${{ matrix.asset }}.sha256
+          if [ "${{ matrix.target }}" != x86_64-apple-darwin ]; then ./${{ matrix.asset }} version; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: move the dev tag and replace the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name rootcoder007
+          git config user.email rootcoder007@users.noreply.github.com
+          git tag -f dev "$GITHUB_SHA"
+          git push -f -q origin refs/tags/dev
+          notes="Built from main at ${GITHUB_SHA::7}. Not a release: the newest build of every push, for install.sh while there is none. Binaries for Linux (x86_64, aarch64; static), macOS (arm64, x86_64) and Windows (x86_64), each with a SHA-256 file."
+          if gh release view dev >/dev/null 2>&1; then
+            gh release edit dev --prerelease --title "jarwiz dev (${GITHUB_SHA::7})" --notes "$notes"
+            gh release upload dev dist/* --clobber
+          else
+            gh release create dev dist/* --prerelease --title "jarwiz dev (${GITHUB_SHA::7})" --notes "$notes"
+          fi
