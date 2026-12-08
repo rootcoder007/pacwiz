@@ -95,7 +95,7 @@ fn kill_tree(pid: u32) {
     // ponytail: process group kill on unix; on Windows only the R process dies, children may linger.
     #[cfg(unix)]
     let _ = Command::new("kill")
-        .args(["-KILL", &format!("-{pid}")])
+        .args(["-s", "KILL", "--", &format!("-{pid}")])
         .status();
     #[cfg(windows)]
     let _ = Command::new("taskkill")
