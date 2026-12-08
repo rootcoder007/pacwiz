@@ -6,7 +6,15 @@ $repo = 'rootcoder007/jarwiz'
 $version = if ($env:JARWIZ_VERSION) { $env:JARWIZ_VERSION } else { 'latest' }
 $arch = if ([Environment]::Is64BitOperatingSystem) { 'x86_64' } else { throw 'jarwiz needs 64-bit Windows' }
 $asset = "jarwiz-windows-$arch.exe"
-$url = if ($version -eq 'latest') { "https://github.com/$repo/releases/latest/download/$asset" } else { "https://github.com/$repo/releases/download/v$($version.TrimStart('v'))/$asset" }
+$url = switch ($version) {
+  'latest' { "https://github.com/$repo/releases/latest/download/$asset" }
+  'dev' { "https://github.com/$repo/releases/download/dev/$asset" }
+  default { "https://github.com/$repo/releases/download/v$($version.TrimStart('v'))/$asset" }
+}
+if ($version -eq 'latest') {
+  # no real release yet: the newest build of main (the dev pre-release)
+  try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri $url | Out-Null } catch { $url = "https://github.com/$repo/releases/download/dev/$asset" }
+}
 $dir = Join-Path $env:LOCALAPPDATA 'jarwiz\bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("jarwiz-" + [guid]::NewGuid())

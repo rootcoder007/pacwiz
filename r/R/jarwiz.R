@@ -103,11 +103,19 @@ asset <- function() {
   paste0("jarwiz-", os, "-", arch, if (os == "windows") ".exe" else "")
 }
 
+url_ok <- function(u) {
+  r <- try(suppressWarnings(curlGetHeaders(u)), silent = TRUE)
+  !inherits(r, "try-error") && any(attr(r, "status") %in% c(200L, 302L))
+}
+
 install_core <- function(version = "latest", ask = interactive()) {
   a <- asset()
   base <- "https://github.com/rootcoder007/jarwiz/releases"
   url <- if (identical(version, "latest")) paste0(base, "/latest/download/", a) else
+    if (identical(version, "dev")) paste0(base, "/download/dev/", a) else
     paste0(base, "/download/v", sub("^v", "", version), "/", a)
+  # no real release yet: the newest build of main (the dev pre-release)
+  if (identical(version, "latest") && !url_ok(url)) url <- paste0(base, "/download/dev/", a)
   dir <- file.path(tools::R_user_dir("jarwiz", "data"), "bin")
   dest <- file.path(dir, if (grepl("windows", a)) "jarwiz.exe" else "jarwiz")
   if (ask && !isTRUE(utils::askYesNo(sprintf("Download the jarwiz program from\n  %s\nto\n  %s ?", url, dest)))) {

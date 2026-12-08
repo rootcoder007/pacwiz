@@ -1,9 +1,9 @@
 #!/bin/sh
 # Install jarwiz into ~/.local/bin (no sudo):
 #   curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarwiz/main/install.sh | sh
-# Downloads the release for this system and checks its SHA-256 (about a second). With no release
-# for it, builds from source when Rust and git are installed (under a minute), with a progress bar.
-# Settings: JARWIZ_VERSION (default latest), JARWIZ_BIN_DIR (default ~/.local/bin).
+# Downloads the release for this system (or, until there is one, the newest build of main: the
+# dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust and git are installed (under a minute), with a progress bar.
+# Settings: JARWIZ_VERSION (latest, dev or a version; default latest), JARWIZ_BIN_DIR (default ~/.local/bin).
 set -eu
 
 REPO=rootcoder007/jarwiz
@@ -78,11 +78,11 @@ case "$(uname -m)" in
   *) die "no build for $(uname -m) yet" ;;
 esac
 asset="jarwiz-$os-$arch"
-if [ "$VERSION" = latest ]; then
-  url="https://github.com/$REPO/releases/latest/download/$asset"
-else
-  url="https://github.com/$REPO/releases/download/v${VERSION#v}/$asset"
-fi
+case $VERSION in
+  latest) url="https://github.com/$REPO/releases/latest/download/$asset" ;;
+  dev) url="https://github.com/$REPO/releases/download/dev/$asset" ;;
+  *) url="https://github.com/$REPO/releases/download/v${VERSION#v}/$asset" ;;
+esac
 
 have curl || die "curl is needed"
 tmp=$(mktemp -d)
@@ -95,9 +95,14 @@ say "  ${I}jarwiz${O} ${D}installer · $os $arch${O}"
 say ""
 start=$(now)
 
+# no real release yet: the newest build of main (the dev pre-release) is the next best thing
+if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
+  url="https://github.com/$REPO/releases/download/dev/$asset"
+  channel=" ${D}(dev build of main)${O}"
+fi
 if curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
   # a release exists: about a second, with curl's own progress bar
-  say "  ${A}↓${O} Downloading $asset"
+  say "  ${A}↓${O} Downloading $asset${channel:-}"
   if [ $TTY = 1 ]; then curl -fL --progress-bar -o "$tmp/jarwiz" "$url"; else curl -fsSL -o "$tmp/jarwiz" "$url"; fi
   curl -fsSL -o "$tmp/sum" "$url.sha256" || die "no checksum file for $asset"
   [ "$(cut -d' ' -f1 < "$tmp/sum")" = "$(sha "$tmp/jarwiz")" ] || die "checksum mismatch: refusing to install"
