@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-pub const LANGS: &[&str] = &["r", "python", "node"];
+pub const LANGS: &[&str] = &["r", "python", "node", "rust", "go", "ruby", "java"];
 
 fn fail(m: String) -> Out {
     Out {
@@ -74,6 +74,149 @@ pub fn valid_npm(s: &str) -> bool {
     });
     name_ok && ver_ok
 }
+
+/// crates.io name with an optional @version requirement.
+pub fn valid_crate(s: &str) -> bool {
+    let (n, v) = s.split_once('@').map_or((s, None), |(a, b)| (a, Some(b)));
+    !n.is_empty()
+        && n.len() <= 64
+        && n.as_bytes()[0].is_ascii_alphabetic()
+        && n.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        && v.map_or(true, |v| {
+            !v.is_empty()
+                && v.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".^~=<>*+-".contains(&c))
+        })
+}
+
+/// Go module path (a domain first, e.g. github.com/owner/repo) with an optional @version.
+pub fn valid_gomod(s: &str) -> bool {
+    let (m, v) = s.split_once('@').map_or((s, None), |(a, b)| (a, Some(b)));
+    let parts: Vec<&str> = m.split('/').collect();
+    parts.len() >= 2
+        && parts[0].contains('.')
+        && !m.contains("..")
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && !p.starts_with('-')
+                && p.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
+        })
+        && v.map_or(true, |v| {
+            !v.is_empty()
+                && v.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
+        })
+}
+
+/// RubyGems name with an optional :version.
+pub fn valid_gem(s: &str) -> bool {
+    let (n, v) = s.split_once(':').map_or((s, None), |(a, b)| (a, Some(b)));
+    !n.is_empty()
+        && n.len() <= 100
+        && n.as_bytes()[0].is_ascii_alphanumeric()
+        && n.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && v.map_or(true, |v| {
+            !v.is_empty() && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
+        })
+}
+
+/// Maven coordinates group:artifact:version.
+pub fn valid_maven(s: &str) -> bool {
+    let p: Vec<&str> = s.split(':').collect();
+    p.len() == 3
+        && p.iter().all(|x| {
+            !x.is_empty()
+                && !x.starts_with('.')
+                && !x.starts_with('-')
+                && x.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                && !x.contains("..")
+        })
+}
+
+fn sub(lab: &Lab, name: &str) -> PathBuf {
+    lab.dir.join(name)
+}
+
+fn need(bin: &str, what: &str) -> Result<(), String> {
+    if on_path(bin) {
+        Ok(())
+    } else {
+        Err(format!("{bin} is not on PATH: install {what}"))
+    }
+}
+
+fn ensure_rust(lab: &Lab) -> Result<PathBuf, String> {
+    need("cargo", "Rust (https://rustup.rs)")?;
+    let d = sub(lab, "rust");
+    if !d.join("Cargo.toml").exists() {
+        fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let st = Command::new("cargo")
+            .args(["init", "--quiet", "--bin", "--name", "lab"])
+            .current_dir(&d)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !st.success() {
+            return Err("cargo init failed".into());
+        }
+    }
+    Ok(d)
+}
+
+fn ensure_go(lab: &Lab) -> Result<PathBuf, String> {
+    need("go", "Go (https://go.dev/dl)")?;
+    let d = sub(lab, "go");
+    if !d.join("go.mod").exists() {
+        fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let st = Command::new("go")
+            .args(["mod", "init", "lab"])
+            .current_dir(&d)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !st.status.success() {
+            return Err("go mod init failed".into());
+        }
+    }
+    Ok(d)
+}
+
+fn ensure_dir(lab: &Lab, name: &str, bin: &str, what: &str) -> Result<PathBuf, String> {
+    need(bin, what)?;
+    let d = sub(lab, name);
+    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+fn lines_of(mut c: Command) -> Vec<String> {
+    c.output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .take(60)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn java_jars(d: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(d.join("lib"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".jar"))
+        .collect();
+    v.sort();
+    v
+}
+
+const POM_HEAD: &str = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>lab</groupId><artifactId>lab</artifactId><version>0</version><dependencies>\n";
 
 fn py_dir(lab: &Lab) -> PathBuf {
     lab.dir.join("py")
@@ -233,15 +376,149 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             lab.record(n, "run", &input, &out, v);
             out
         }
-        other => fail(format!("unknown language {other:?}: use r, python or node")),
+        "rust" | "go" | "ruby" | "java" => {
+            let (dir, file, cmd): (PathBuf, PathBuf, Vec<String>) = match lang {
+                "rust" => match ensure_rust(lab) {
+                    Ok(d) => (
+                        d.clone(),
+                        d.join("src").join("main.rs"),
+                        vec!["cargo".into(), "run".into(), "--quiet".into()],
+                    ),
+                    Err(e) => return fail(e),
+                },
+                "go" => match ensure_go(lab) {
+                    Ok(d) => (
+                        d.clone(),
+                        d.join("main.go"),
+                        vec!["go".into(), "run".into(), ".".into()],
+                    ),
+                    Err(e) => return fail(e),
+                },
+                "ruby" => match ensure_dir(lab, "ruby", "ruby", "Ruby (https://www.ruby-lang.org)")
+                {
+                    Ok(d) => (
+                        d.clone(),
+                        d.join("main.rb"),
+                        vec!["ruby".into(), "main.rb".into()],
+                    ),
+                    Err(e) => return fail(e),
+                },
+                _ => match ensure_dir(
+                    lab,
+                    "java",
+                    "java",
+                    "Java 11 or later (https://adoptium.net)",
+                ) {
+                    Ok(d) => {
+                        let sep = if cfg!(windows) { ";" } else { ":" };
+                        (
+                            d.clone(),
+                            d.join("Main.java"),
+                            vec![
+                                "java".into(),
+                                "-cp".into(),
+                                format!("lib/*{sep}."),
+                                "Main.java".into(),
+                            ],
+                        )
+                    }
+                    Err(e) => return fail(e),
+                },
+            };
+            // a Java snippet without a class gets one
+            let body = if lang == "java" && !code.contains("class ") {
+                format!("public class Main {{\n  public static void main(String[] args) throws Exception {{\n{code}\n  }}\n}}\n")
+            } else {
+                code.to_string()
+            };
+            let n = lab.next_step();
+            let _ = fs::create_dir_all(file.parent().unwrap_or(&dir));
+            if let Err(e) = fs::write(&file, &body) {
+                return fail(e.to_string());
+            }
+            let _ = fs::write(
+                lab.dir.join(format!(
+                    "{n:03}-run.{}",
+                    file.extension().and_then(|x| x.to_str()).unwrap_or("txt")
+                )),
+                &body,
+            );
+            if lang == "go" {
+                let _ = Command::new("go")
+                    .args(["mod", "tidy", "-e"])
+                    .current_dir(&dir)
+                    .output();
+            }
+            let mut c = Command::new(&cmd[0]);
+            c.args(&cmd[1..]).current_dir(&dir);
+            if lang == "ruby" {
+                c.env("GEM_HOME", dir.join("gems"))
+                    .env("GEM_PATH", dir.join("gems"));
+            }
+            let out = exec(&mut c, lab.timeout).unwrap_or_else(|e| fail(e.to_string()));
+            let v = versions(lab, lang);
+            lab.record(n, "run", &input, &out, v);
+            out
+        }
+        other => fail(format!(
+            "unknown language {other:?}: use r, python, node, rust, go, ruby or java"
+        )),
+    }
+}
+
+/// What a lab has for a language, for the record.
+fn versions(lab: &Lab, lang: &str) -> Vec<String> {
+    match lang {
+        "rust" => {
+            let mut c = Command::new("cargo");
+            c.args(["tree", "--depth", "1", "--prefix", "none", "--offline"])
+                .current_dir(sub(lab, "rust"));
+            lines_of(c)
+        }
+        "go" => {
+            let mut c = Command::new("go");
+            c.args(["list", "-m", "all"]).current_dir(sub(lab, "go"));
+            lines_of(c)
+        }
+        "ruby" => {
+            let mut c = Command::new("gem");
+            c.args(["list", "--local"])
+                .env("GEM_HOME", sub(lab, "ruby").join("gems"))
+                .env("GEM_PATH", sub(lab, "ruby").join("gems"));
+            lines_of(c)
+        }
+        "java" => java_jars(&sub(lab, "java")),
+        _ => vec![],
     }
 }
 
 /// Install a mixed list: pypi:NAME and npm:NAME here, the rest (CRAN, r-universe, GitHub) in R.
 pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
     let (mut py, mut js, mut r) = (vec![], vec![], vec![]);
+    let (mut rs, mut gom, mut gems, mut mvn) = (vec![], vec![], vec![], vec![]);
     for p in pkgs {
-        if let Some(x) = p.strip_prefix("pypi:") {
+        let bad = |what: &str| fail(format!("not {what}: {p:?}"));
+        if let Some(x) = p.strip_prefix("crates:") {
+            if !valid_crate(x) {
+                return bad("a crate (crates:name or crates:name@version)");
+            }
+            rs.push(x.to_string());
+        } else if let Some(x) = p.strip_prefix("go:") {
+            if !valid_gomod(x) {
+                return bad("a Go module (go:github.com/owner/repo[@version])");
+            }
+            gom.push(x.to_string());
+        } else if let Some(x) = p.strip_prefix("gem:") {
+            if !valid_gem(x) {
+                return bad("a gem (gem:name or gem:name:version)");
+            }
+            gems.push(x.to_string());
+        } else if let Some(x) = p.strip_prefix("maven:") {
+            if !valid_maven(x) {
+                return bad("Maven coordinates (maven:group:artifact:version)");
+            }
+            mvn.push(x.to_string());
+        } else if let Some(x) = p.strip_prefix("pypi:") {
             if !valid_pypi(x) {
                 return fail(format!("not a PyPI requirement: {p:?}"));
             }
@@ -259,7 +536,7 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
         return fail("no packages given".into());
     }
     let mut all = Out::default();
-    let mut add = |o: Out| {
+    fn merge(all: &mut Out, o: Out) {
         all.status = if all.status != 0 {
             all.status
         } else {
@@ -269,67 +546,229 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
         all.secs += o.secs;
         all.stdout.push_str(&o.stdout);
         all.stderr.push_str(&o.stderr);
-    };
+    }
     if !r.is_empty() {
-        add(lab.install(&r));
+        merge(&mut all, lab.install(&r));
     }
     if !py.is_empty() {
-        add(match ensure_py(lab) {
-            Err(e) => fail(e),
-            Ok(()) => {
-                let n = lab.next_step();
-                let mut c = if on_path("uv") {
-                    let mut c = Command::new("uv");
-                    c.args(["pip", "install", "--python"]).arg(py_exe(lab));
-                    c
-                } else {
-                    let mut c = Command::new(py_exe(lab));
-                    c.args(["-m", "pip", "install", "--disable-pip-version-check"]);
-                    c
-                };
-                c.arg("--").args(&py).current_dir(&lab.dir);
-                let o = exec(&mut c, lab.timeout.max(Duration::from_secs(600)))
-                    .unwrap_or_else(|e| fail(e.to_string()));
-                lab.record(
+        merge(
+            &mut all,
+            match ensure_py(lab) {
+                Err(e) => fail(e),
+                Ok(()) => {
+                    let n = lab.next_step();
+                    let mut c = if on_path("uv") {
+                        let mut c = Command::new("uv");
+                        c.args(["pip", "install", "--python"]).arg(py_exe(lab));
+                        c
+                    } else {
+                        let mut c = Command::new(py_exe(lab));
+                        c.args(["-m", "pip", "install", "--disable-pip-version-check"]);
+                        c
+                    };
+                    c.arg("--").args(&py).current_dir(&lab.dir);
+                    let o = exec(&mut c, lab.timeout.max(Duration::from_secs(600)))
+                        .unwrap_or_else(|e| fail(e.to_string()));
+                    lab.record(
                     n,
                     "install",
                     &json!({"pkgs": py.iter().map(|x| format!("pypi:{x}")).collect::<Vec<_>>()}),
                     &o,
                     vec![],
                 );
-                o
-            }
-        });
+                    o
+                }
+            },
+        );
     }
     if !js.is_empty() {
-        add(match ensure_node(lab) {
-            Err(e) => fail(e),
-            Ok(()) => {
-                let n = lab.next_step();
-                let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
-                let mut c = Command::new(npm);
+        merge(
+            &mut all,
+            match ensure_node(lab) {
+                Err(e) => fail(e),
+                Ok(()) => {
+                    let n = lab.next_step();
+                    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+                    let mut c = Command::new(npm);
+                    c.args([
+                        "install",
+                        "--no-audit",
+                        "--no-fund",
+                        "--ignore-scripts",
+                        "--",
+                    ])
+                    .args(&js)
+                    .current_dir(node_dir(lab));
+                    let o = exec(&mut c, lab.timeout.max(Duration::from_secs(600)))
+                        .unwrap_or_else(|e| fail(e.to_string()));
+                    let v = node_versions(lab);
+                    lab.record(
+                        n,
+                        "install",
+                        &json!({"pkgs": js.iter().map(|x| format!("npm:{x}")).collect::<Vec<_>>()}),
+                        &o,
+                        v,
+                    );
+                    o
+                }
+            },
+        );
+    }
+    let step = |lab: &mut Lab,
+                tag: &str,
+                list: &[String],
+                dir: Result<PathBuf, String>,
+                mk: &dyn Fn(&std::path::Path, &str) -> Command|
+     -> Out {
+        let d = match dir {
+            Ok(d) => d,
+            Err(e) => return fail(e),
+        };
+        let n = lab.next_step();
+        let mut o = Out::default();
+        for x in list {
+            let mut c = mk(&d, x);
+            let r = exec(&mut c, lab.timeout.max(Duration::from_secs(900)))
+                .unwrap_or_else(|e| fail(e.to_string()));
+            o.status = if o.status != 0 { o.status } else { r.status };
+            o.timed_out |= r.timed_out;
+            o.secs += r.secs;
+            o.stdout.push_str(&r.stdout);
+            o.stderr.push_str(&r.stderr);
+        }
+        let lang = match tag {
+            "crates" => "rust",
+            "go" => "go",
+            "gem" => "ruby",
+            _ => "java",
+        };
+        let v = versions(lab, lang);
+        lab.record(
+            n,
+            "install",
+            &json!({"pkgs": list.iter().map(|x| format!("{tag}:{x}")).collect::<Vec<_>>()}),
+            &o,
+            v,
+        );
+        o
+    };
+    if !rs.is_empty() {
+        let d = ensure_rust(lab);
+        merge(
+            &mut all,
+            step(lab, "crates", &rs, d, &|d, x| {
+                let mut c = Command::new("cargo");
+                c.args(["add", "--quiet", "--", x]).current_dir(d);
+                c
+            }),
+        );
+    }
+    if !gom.is_empty() {
+        let d = ensure_go(lab);
+        merge(
+            &mut all,
+            step(lab, "go", &gom, d, &|d, x| {
+                let mut c = Command::new("go");
                 c.args([
-                    "install",
-                    "--no-audit",
-                    "--no-fund",
-                    "--ignore-scripts",
+                    "get",
                     "--",
+                    if x.contains('@') {
+                        x.to_string()
+                    } else {
+                        format!("{x}@latest")
+                    }
+                    .as_str(),
                 ])
-                .args(&js)
-                .current_dir(node_dir(lab));
-                let o = exec(&mut c, lab.timeout.max(Duration::from_secs(600)))
-                    .unwrap_or_else(|e| fail(e.to_string()));
-                let v = node_versions(lab);
-                lab.record(
-                    n,
-                    "install",
-                    &json!({"pkgs": js.iter().map(|x| format!("npm:{x}")).collect::<Vec<_>>()}),
-                    &o,
-                    v,
-                );
-                o
+                .current_dir(d);
+                c
+            }),
+        );
+    }
+    if !gems.is_empty() {
+        let d = ensure_dir(lab, "ruby", "gem", "Ruby (https://www.ruby-lang.org)");
+        merge(
+            &mut all,
+            step(lab, "gem", &gems, d, &|d, x| {
+                let (n, v) = x.split_once(':').map_or((x, None), |(a, b)| (a, Some(b)));
+                let mut c = Command::new("gem");
+                c.args(["install", "--no-document", "--install-dir"])
+                    .arg(d.join("gems"))
+                    .arg(n);
+                if let Some(v) = v {
+                    c.args(["-v", v]);
+                }
+                c.current_dir(d);
+                c
+            }),
+        );
+    }
+    if !mvn.is_empty() {
+        let d = ensure_dir(
+            lab,
+            "java",
+            "java",
+            "Java 11 or later (https://adoptium.net)",
+        );
+        if let Ok(dd) = &d {
+            // the lab's pom lists every artifact so far; Maven copies them with their dependencies
+            let pom = dd.join("pom.xml");
+            let mut deps: Vec<String> = fs::read_to_string(dd.join("deps.txt"))
+                .map(|s| s.lines().map(String::from).collect())
+                .unwrap_or_default();
+            for x in &mvn {
+                if !deps.contains(x) {
+                    deps.push(x.clone());
+                }
             }
-        });
+            let _ = fs::write(dd.join("deps.txt"), deps.join("\n"));
+            let body: String = deps
+                .iter()
+                .map(|g| {
+                    let p: Vec<&str> = g.split(':').collect();
+                    format!("<dependency><groupId>{}</groupId><artifactId>{}</artifactId><version>{}</version></dependency>\n", p[0], p[1], p[2])
+                })
+                .collect();
+            let _ = fs::write(&pom, format!("{POM_HEAD}{body}</dependencies></project>\n"));
+            let _ = fs::create_dir_all(dd.join("lib"));
+        }
+        if on_path("mvn") {
+            merge(
+                &mut all,
+                step(lab, "maven", &["(all)".to_string()], d, &|d, _| {
+                    let mut c = Command::new(if cfg!(windows) { "mvn.cmd" } else { "mvn" });
+                    c.args([
+                        "-q",
+                        "-B",
+                        "dependency:copy-dependencies",
+                        "-DoutputDirectory=lib",
+                    ])
+                    .current_dir(d);
+                    c
+                }),
+            );
+        } else {
+            // no Maven: fetch each jar from Maven Central directly (its own dependencies are not resolved)
+            merge(
+                &mut all,
+                step(lab, "maven", &mvn, d, &|d, x| {
+                    let p: Vec<&str> = x.split(':').collect();
+                    let url = format!(
+                        "https://repo1.maven.org/maven2/{}/{}/{}/{}-{}.jar",
+                        p[0].replace('.', "/"),
+                        p[1],
+                        p[2],
+                        p[1],
+                        p[2]
+                    );
+                    let mut c = Command::new("curl");
+                    c.args(["-fsSL", "-o"])
+                        .arg(d.join("lib").join(format!("{}-{}.jar", p[1], p[2])))
+                        .arg(url);
+                    c
+                }),
+            );
+            all.stderr.push_str("\n(note: Maven is not installed, so only these jars were fetched, without their own dependencies)");
+        }
     }
     all
 }
@@ -371,6 +810,23 @@ pub fn help(lab: &mut Lab, lang: &str, pkg: &str, topic: &str) -> Out {
                 None => fail(format!("{pkg} is not installed in this lab (install npm:{pkg} first), or has no README")),
             }
         }
+        "go" => {
+            let target = if topic.is_empty() { pkg.to_string() } else { format!("{pkg}.{topic}") };
+            if !target.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)) || target.contains("..") {
+                return fail(format!("not a Go package: {target:?}"));
+            }
+            match ensure_go(lab) {
+                Err(e) => fail(e),
+                Ok(d) => {
+                    let mut c = Command::new("go");
+                    c.args(["doc", "-all", &target]).current_dir(d);
+                    exec(&mut c, Duration::from_secs(60)).unwrap_or_else(|e| fail(e.to_string()))
+                }
+            }
+        }
+        "rust" => Out { stdout: format!("Rust documentation is on https://docs.rs/{pkg} (install crates:{pkg}, then read it there or run cargo doc in the lab)."), ..Default::default() },
+        "java" => Out { stdout: format!("Java documentation for Maven artifacts is on https://javadoc.io (search {pkg})."), ..Default::default() },
+        "ruby" => Out { stdout: format!("Ruby documentation is on https://rubydoc.info/gems/{pkg}."), ..Default::default() },
         other => fail(format!("unknown language {other:?}")),
     }
 }
@@ -437,6 +893,92 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
                 )),
             }
         }
+        "crates" => {
+            let r: Value = ureq::get("https://crates.io/api/v1/crates")
+                .set("User-Agent", "jarviz")
+                .query("q", q)
+                .query("per_page", "12")
+                .timeout(Duration::from_secs(20))
+                .call()
+                .map_err(|e| e.to_string())?
+                .into_json()
+                .map_err(|e| e.to_string())?;
+            let mut out = String::new();
+            for c in r["crates"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "crates:{} {}: {} [{} downloads]\n",
+                    c["name"].as_str().unwrap_or("?"),
+                    c["max_stable_version"].as_str().unwrap_or(""),
+                    c["description"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(140)
+                        .collect::<String>(),
+                    c["downloads"].as_u64().unwrap_or(0)
+                ));
+            }
+            Ok(if out.is_empty() {
+                "no crates found".into()
+            } else {
+                out
+            })
+        }
+        "gems" => {
+            let r: Value = ureq::get("https://rubygems.org/api/v1/search.json")
+                .query("query", q)
+                .timeout(Duration::from_secs(20))
+                .call()
+                .map_err(|e| e.to_string())?
+                .into_json()
+                .map_err(|e| e.to_string())?;
+            let mut out = String::new();
+            for g in r.as_array().into_iter().flatten().take(12) {
+                out.push_str(&format!(
+                    "gem:{} {}: {}\n",
+                    g["name"].as_str().unwrap_or("?"),
+                    g["version"].as_str().unwrap_or(""),
+                    g["info"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(140)
+                        .collect::<String>()
+                ));
+            }
+            Ok(if out.is_empty() {
+                "no gems found".into()
+            } else {
+                out
+            })
+        }
+        "maven" => {
+            let r: Value = ureq::get("https://search.maven.org/solrsearch/select")
+                .query("q", q)
+                .query("rows", "12")
+                .query("wt", "json")
+                .timeout(Duration::from_secs(20))
+                .call()
+                .map_err(|e| e.to_string())?
+                .into_json()
+                .map_err(|e| e.to_string())?;
+            let mut out = String::new();
+            for d in r["response"]["docs"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "maven:{}:{}:{}\n",
+                    d["g"].as_str().unwrap_or("?"),
+                    d["a"].as_str().unwrap_or("?"),
+                    d["latestVersion"].as_str().unwrap_or("?")
+                ));
+            }
+            Ok(if out.is_empty() {
+                "no artifacts found".into()
+            } else {
+                out
+            })
+        }
         _ => Err(format!("unknown ecosystem {eco:?}")),
     }
 }
@@ -444,6 +986,47 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_package_names() {
+        for ok in ["serde", "serde@1", "tokio-util@^0.7"] {
+            assert!(valid_crate(ok), "{ok}");
+        }
+        for bad in ["", "1x", "x y", "../x", "x@", "x@1;rm"] {
+            assert!(!valid_crate(bad), "{bad}");
+        }
+        for ok in [
+            "github.com/mark3labs/mcp-go",
+            "golang.org/x/text@v0.20.0",
+            "gonum.org/v1/gonum",
+        ] {
+            assert!(valid_gomod(ok), "{ok}");
+        }
+        for bad in [
+            "fmt",
+            "github.com/../x",
+            "-x.com/y",
+            "github.com/a b",
+            "github.com/x@",
+        ] {
+            assert!(!valid_gomod(bad), "{bad}");
+        }
+        for ok in ["rake", "nokogiri:1.16.7", "ruby-openai"] {
+            assert!(valid_gem(ok), "{ok}");
+        }
+        for bad in ["", "-x", "x;y", "x:"] {
+            assert!(!valid_gem(bad), "{bad}");
+        }
+        for ok in [
+            "com.google.code.gson:gson:2.11.0",
+            "org.slf4j:slf4j-api:2.0.16",
+        ] {
+            assert!(valid_maven(ok), "{ok}");
+        }
+        for bad in ["gson", "a:b", "a:b:c:d", "a:../b:1", "a:b:-1"] {
+            assert!(!valid_maven(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn package_names() {

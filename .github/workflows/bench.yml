@@ -1,13 +1,10 @@
 name: bench
-# Runs every benchmark and acceptance test and commits the regenerated BENCH.md when it changed.
+# On every push to main: runs every benchmark and acceptance test and commits the regenerated
+# BENCH.md when it changed (its own commit does not start another run: GITHUB_TOKEN pushes never do).
 # Numbers come only from these scripts; the machine they ran on is written at the top of each table.
 on:
-  schedule:
-    - cron: "23 5 * * *"
-  workflow_dispatch:
   push:
     branches: [main]
-    paths: ["core/**", "clients/**", "r/**", "bench/**", ".github/workflows/bench.yml"]
 
 permissions:
   contents: write

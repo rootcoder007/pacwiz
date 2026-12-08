@@ -30,6 +30,8 @@ NPM = {
 }
 CRATES = ["rmcp", "rig-core", "async-openai", "ollama-rs"]
 GOMODS = ["github.com/mark3labs/mcp-go", "github.com/tmc/langchaingo", "github.com/sashabaranov/go-openai"]
+MAVEN = ["io.modelcontextprotocol.sdk:mcp", "dev.langchain4j:langchain4j", "com.openai:openai-java", "io.github.ollama4j:ollama4j"]
+GEMS = ["ruby-openai", "langchainrb", "ollama-ai", "mcp"]
 
 
 def run(cmd, cwd=None, timeout=1800, **kw):
@@ -120,6 +122,47 @@ def gomods():
     return rows
 
 
+def maven():
+    if not shutil.which("mvn"):
+        return [{"package": "-", "ok": False, "error": ["mvn not installed on this machine"]}]
+    rows = [{"package": "jarviz (Java client)", "ok": True, "deps": 0}]
+    for ga in MAVEN:
+        g, a = ga.split(":")
+        try:
+            import urllib.request
+            q = f"https://search.maven.org/solrsearch/select?q=g:{g}+AND+a:{a}&rows=1&wt=json"
+            v = json.loads(urllib.request.urlopen(q, timeout=30).read())["response"]["docs"][0]["latestVersion"]
+        except Exception as e:
+            rows.append({"package": ga, "ok": False, "error": [repr(e)]}); continue
+        d = W / ("mvn-" + a); d.mkdir()
+        (d / "pom.xml").write_text(f"<project xmlns='http://maven.apache.org/POM/4.0.0'><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>x</artifactId><version>0</version><dependencies><dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version></dependency></dependencies></project>")
+        r = run(["mvn", "-q", "-B", "dependency:list", "-DoutputFile=deps.txt", "-DincludeScope=runtime"], cwd=d)
+        if r.returncode != 0:
+            rows.append({"package": f"{ga}:{v}", "ok": False, "error": r.stdout.strip().splitlines()[-1:]}); continue
+        n = sum(1 for l in (d / "deps.txt").read_text().splitlines() if l.strip().count(":") >= 3)
+        rows.append({"package": f"{ga}:{v}", "ok": True, "deps": max(0, n - 1)})
+        print("maven", rows[-1], flush=True)
+    return rows
+
+
+def gems():
+    if not shutil.which("gem"):
+        return [{"package": "-", "ok": False, "error": ["gem not installed on this machine"]}]
+    rows = [{"package": "jarviz (no Ruby client yet)", "ok": False, "error": ["-"]}]
+    for gname in GEMS:
+        d = W / ("gem-" + gname)
+        r = run(["gem", "install", "--no-document", "--install-dir", str(d), gname])
+        if r.returncode != 0:
+            rows.append({"package": gname, "ok": False, "error": r.stderr.strip().splitlines()[-1:]}); continue
+        n = len(list((d / "gems").iterdir())) if (d / "gems").exists() else 0
+        e2 = dict(env, GEM_HOME=str(d), GEM_PATH=str(d))
+        lib = gname.replace("-", "/") if gname == "ruby-openai" else gname.replace("-", "_")
+        t = med(5, lambda: run(["ruby", "-e", f"require '{'openai' if gname == 'ruby-openai' else 'langchain' if gname == 'langchainrb' else lib}'"], env=e2))
+        rows.append({"package": gname, "ok": True, "deps": max(0, n - 1), "size_mb": du(d / "gems"), "import_ms": t})
+        print("gems", rows[-1], flush=True)
+    return rows
+
+
 def clients():
     """Start, connect, run cat(1), stop: the same job in every language."""
     c = ROOT / "clients"
@@ -164,7 +207,7 @@ def clients():
 
 
 res = {"date": time.strftime("%Y-%m-%d %H:%M %Z"), "machine": f"{os.uname().sysname} {os.uname().machine}"}
-for k, f in [("pypi", pypi), ("npm", npm), ("crates", crates), ("go", gomods)]:
+for k, f in [("pypi", pypi), ("npm", npm), ("crates", crates), ("go", gomods), ("maven", maven), ("gems", gems)]:
     try:
         res[k] = f()
     except Exception as e:  # one ecosystem failing must not lose the others

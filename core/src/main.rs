@@ -1,4 +1,4 @@
-use jarviz::{agent, lab, mcp, ollama, prov, skills, sys, up};
+use jarviz::{agent, config, lab, mcp, ollama, prov, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -20,6 +20,8 @@ usage:
   jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   jarviz model                                     show which model would be used
   jarviz models                                    every model jarviz can use here (Ollama local + cloud, APIs)
+  jarviz config [list | get K | set K V | unset K]  settings, saved for every run (see `jarviz config`)
+  jarviz doctor                                    what jarviz can use on this machine
   jarviz version
 
 MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
@@ -51,7 +53,10 @@ fn opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         model: None,
         allow_install: std::env::var("JARVIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
-        steps: 25,
+        steps: std::env::var("JARVIZ_STEPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(25),
         json: false,
         quiet: false,
         lab: None,
@@ -88,6 +93,7 @@ fn main() -> ExitCode {
 }
 
 fn go(args: &[String]) -> Result<ExitCode, String> {
+    config::apply(&lab::home());
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let o = opts(args.get(1..).unwrap_or(&[]))?;
     let h = lab::home();
@@ -205,6 +211,14 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                     )
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        "config" => {
+            println!("{}", config::cli(&h, &o.rest)?.trim_end());
+            Ok(ExitCode::SUCCESS)
+        }
+        "doctor" => {
+            print!("{}", config::doctor(&h));
             Ok(ExitCode::SUCCESS)
         }
         "add" => {

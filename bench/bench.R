@@ -83,7 +83,7 @@ md <- c(
               rv$peers$load_over_bare_ms, rv$peers$size_mb))
   },
   "",
-  "## PyPI, npm, crates.io and Go: related packages, measured the same way (bench/eco.py)",
+  "## PyPI, npm, crates.io, Go, Maven and RubyGems: related packages, measured the same way (bench/eco.py)",
   "",
   if (!file.exists("bench/out/eco.json")) "Not run yet." else {
     ec <- jsonlite::fromJSON("bench/out/eco.json", simplifyVector = FALSE)
@@ -96,6 +96,8 @@ md <- c(
       "### npm", "", tbl(ec$npm, c("package", "deps", "size_mb", "import_ms"), c("package", "dependencies", "node_modules MB", "import ms")), "",
       "### crates.io (resolved dependency graph, no build)", "", tbl(ec$crates, c("package", "deps"), c("crate", "dependencies")), "",
       "### Go modules (resolved module graph)", "", tbl(ec$go, c("package", "deps"), c("module", "dependencies")), "",
+      "### Maven Central (resolved runtime dependencies, latest versions)", "", if (is.null(ec$maven)) "Not run." else tbl(ec$maven, c("package", "deps"), c("artifact", "dependencies")), "",
+      "### RubyGems (installed with dependencies)", "", if (is.null(ec$gems)) "Not run." else tbl(ec$gems, c("package", "deps", "size_mb", "import_ms"), c("gem", "dependencies", "installed MB", "require ms")), "",
       "### jarviz clients: start, connect, run one R call, stop (median of 5)", "",
       sprintf("Bare `Rscript -e cat(1)`: %s ms.", ec$bare_rscript_ms), "",
       tbl(ec$clients, c("client", "ms"), c("client", "ms")))
@@ -111,7 +113,7 @@ md <- c(
   "## Not measured yet",
   "",
   "- task success, tokens, cost and time against related packages with the same model (needs the task set and model budget)",
-  "- Maven Central, NuGet and RubyGems peers (no Maven or .NET on the benchmark machine yet)",
+  "- NuGet peers (no .NET client yet); Maven and RubyGems rows appear where the machine has mvn and gem (the CI runner does)",
   "- other operating systems (needs CI)"
 )
 writeLines(md, "BENCH.md")

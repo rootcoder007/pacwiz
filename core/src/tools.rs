@@ -10,14 +10,14 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
     let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     let mut v = vec![
         json!({"name": "find",
-               "description": "Search for packages. ecosystem r (default): CRAN and r-universe by topic, with how many packages depend on each. npm: the npm registry by topic. pypi: an exact PyPI name lookup (PyPI has no search).",
-               "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression', or a PyPI name"}, "ecosystem": {"type": "string", "enum": ["r", "npm", "pypi"]}}), &["query"])}),
+               "description": "Search for packages. ecosystem r (default): CRAN and r-universe by topic, with how many packages depend on each. npm, crates (crates.io), gems (RubyGems), maven (Maven Central): by topic. pypi: an exact PyPI name lookup (PyPI has no search). Go modules: use their import path (e.g. github.com/owner/repo).",
+               "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression', or a PyPI name"}, "ecosystem": {"type": "string", "enum": ["r", "npm", "pypi", "crates", "gems", "maven"]}}), &["query"])}),
         json!({"name": "help",
-               "description": "Read documentation of an installed package. lang r (default): with only pkg, version, title and exported functions; with topic, the help page. python: pydoc of the module (or module.topic). node: the package README.",
-               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node"]}}), &["pkg"])}),
+               "description": "Read documentation of an installed package. lang r (default): with only pkg, version, title and exported functions; with topic, the help page. python: pydoc of the module (or module.topic). node: the package README. go: go doc of the package (or package.Symbol). rust, ruby, java: where their documentation lives.",
+               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node", "go", "rust", "ruby", "java"]}}), &["pkg"])}),
         json!({"name": "run",
-               "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own Python environment) or node (ES module, the lab's own node_modules). Nothing persists between calls: load packages and data in every call. Print only what you need.",
-               "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node"]}}), &["code"])}),
+               "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own environment), node (an ES module with the lab's node_modules), rust (src/main.rs of the lab's cargo project), go (main.go of the lab's module), ruby, or java (a class Main, or statements that become its main method). Nothing persists between calls: load packages and data in every call. Print only what you need.",
+               "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from jarviz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
@@ -27,7 +27,7 @@ pub fn defs(allow_install: bool) -> Vec<Value> {
            "schema": obj(json!({"managers": {"type": "array", "items": {"type": "string"}, "description": "limit to these managers, e.g. [\"r\", \"brew\"]; omit for all"}}), &[])}));
     if allow_install {
         v.push(json!({"name": "install",
-               "description": "Install packages into this lab only (the user's own libraries are never changed). R: CRAN names, user/pkg for an r-universe, or github:owner/repo[/subdir][@ref]. Python: pypi:name or pypi:name==version. Node: npm:name or npm:name@version. Already installed R packages are skipped.",
+               "description": "Install packages into this lab only (the user's own libraries are never changed). R: CRAN names, user/pkg for an r-universe, or github:owner/repo[/subdir][@ref]. Python: pypi:name or pypi:name==version. Node: npm:name or npm:name@version. Rust: crates:name[@version]. Go: go:module/path[@version] (GitHub paths work). Ruby: gem:name[:version]. Java: maven:group:artifact:version. Already installed R packages are skipped.",
                "schema": obj(json!({"pkgs": {"type": "array", "items": {"type": "string"}}}), &["pkgs"])}));
     }
     v
@@ -42,7 +42,12 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             .to_string()
     };
     match name {
-        "find" if matches!(s("ecosystem").as_str(), "npm" | "pypi") => {
+        "find"
+            if matches!(
+                s("ecosystem").as_str(),
+                "npm" | "pypi" | "crates" | "gems" | "maven"
+            ) =>
+        {
             match crate::poly::find(&s("ecosystem"), &s("query")) {
                 Ok(t) => (t, false),
                 Err(e) => (format!("search failed: {e}"), true),
@@ -52,7 +57,12 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(t) => (t, false),
             Err(e) => (format!("search failed: {e}"), true),
         },
-        "help" if matches!(s("lang").as_str(), "python" | "node") => {
+        "help"
+            if matches!(
+                s("lang").as_str(),
+                "python" | "node" | "go" | "rust" | "ruby" | "java"
+            ) =>
+        {
             let o = crate::poly::help(lab, &s("lang"), &s("pkg"), &s("topic"));
             (o.text(), !o.ok())
         }
