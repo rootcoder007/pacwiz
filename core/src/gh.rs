@@ -53,7 +53,13 @@ fn git() -> Command {
         "-c",
         "protocol.ext.allow=never",
     ])
-    .env("GIT_TERMINAL_PROMPT", "0");
+    // never wait for someone to type: no password prompt, no SSH host-key or passphrase prompt
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GCM_INTERACTIVE", "never")
+    .env(
+        "GIT_SSH_COMMAND",
+        "ssh -o BatchMode=yes -o ConnectTimeout=10",
+    );
     c
 }
 
@@ -93,7 +99,48 @@ fn short(s: &str) -> String {
     s.chars().take(9).collect()
 }
 
-/// Clones behind their remote, after fetching each (in parallel, eight at a time).
+/// Is the clone in `d` behind its remote's default branch? Asks the remote for that branch's
+/// newest commit (git ls-remote) instead of fetching, so a read-only check downloads nothing;
+/// the count is exact when that commit is already here, and --apply fetches it otherwise.
+fn behind(d: &Path) -> Option<Stale> {
+    let c = crate::repos::read(d)?;
+    let def = c.default.clone()?;
+    let (remote, br) = def.split_once('/')?;
+    let g = |args: &[&str], secs| run(git().arg("-C").arg(d).args(args), secs);
+    let tip = g(&["ls-remote", remote, &format!("refs/heads/{br}")], 30)
+        .stdout
+        .split_whitespace()
+        .next()?
+        .to_string();
+    let local = g(&["rev-parse", "--verify", "--quiet", br], 10)
+        .stdout
+        .trim()
+        .to_string();
+    if local.is_empty() || tip == local {
+        return None;
+    }
+    let here = g(&["cat-file", "-e", &format!("{tip}^{{commit}}")], 10).status == 0;
+    let latest = if here {
+        if g(&["merge-base", "--is-ancestor", &tip, &local], 10).status == 0 {
+            return None; // the local branch has everything the remote has
+        }
+        let n = g(&["rev-list", "--count", &format!("{local}..{tip}")], 10)
+            .stdout
+            .trim()
+            .to_string();
+        format!("{n} commit(s) behind {def}")
+    } else {
+        format!("behind {def}: new commits, not fetched yet (--apply fetches them)")
+    };
+    Some(Stale {
+        src: Src::Clone(d.to_path_buf()),
+        name: d.display().to_string(),
+        have: format!("{} {}", c.branch, short(&c.head)),
+        latest,
+    })
+}
+
+/// Clones behind their remote (in parallel, eight at a time).
 pub fn clones(roots: &[PathBuf]) -> Vec<Stale> {
     // the main copy of each project only: other copies are what `pacwiz repos` is for
     let dirs: Vec<PathBuf> =
@@ -111,18 +158,7 @@ pub fn clones(roots: &[PathBuf]) -> Vec<Stale> {
                         if d.join(".git").is_file() {
                             return None; // a worktree: its main clone is checked
                         }
-                        run(git().arg("-C").arg(d).args(["fetch", "--quiet"]), 60);
-                        let c = crate::repos::read(d)?;
-                        (c.behind > 0).then(|| Stale {
-                            src: Src::Clone(d.clone()),
-                            name: d.display().to_string(),
-                            have: format!("{} {}", c.branch, short(&c.head)),
-                            latest: format!(
-                                "{} commit(s) behind {}",
-                                c.behind,
-                                c.default.clone().unwrap_or_default()
-                            ),
-                        })
+                        behind(d)
                     })
                 })
                 .collect();
@@ -311,6 +347,19 @@ pub fn update(s: &Stale) -> Result<String, String> {
                     local
                 ));
             }
+            // the list asked the remote without fetching: fetch now, then fast-forward
+            let remote = def.split_once('/').map_or("origin", |x| x.0);
+            let f = run(
+                git().arg("-C").arg(d).args(["fetch", "--quiet", remote]),
+                300,
+            );
+            if f.status != 0 {
+                return Err(format!(
+                    "{}: fetch failed: {}",
+                    d.display(),
+                    f.stderr.trim()
+                ));
+            }
             ok(
                 run(
                     git()
@@ -452,9 +501,11 @@ mod tests {
         std::fs::write(work.join("edited").join("b"), "changed").unwrap();
         let st = clones(std::slice::from_ref(&work));
         assert_eq!(st.len(), 2, "{st:?}");
-        assert!(st
-            .iter()
-            .all(|s| s.latest.starts_with("1 commit(s) behind")));
+        assert!(
+            st.iter()
+                .all(|s| s.latest.starts_with("behind origin/main: new commits")),
+            "a read-only check fetches nothing: {st:?}"
+        );
         let t2 = st.iter().find(|s| s.name.ends_with("t2sde")).unwrap();
         assert!(update(t2).unwrap().contains("fast-forwarded"));
         let ed = st.iter().find(|s| s.name.ends_with("edited")).unwrap();

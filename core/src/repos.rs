@@ -103,6 +103,23 @@ pub fn norm_remote(url: &str) -> String {
     }
 }
 
+/// Changed and untracked files, from `git status`, with a time limit: a copy whose status takes
+/// longer (a huge untracked tree) counts as changed, so nothing treats it as spare.
+fn status_count(dir: &Path) -> usize {
+    let mut c = Command::new("git");
+    c.args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(dir)
+        .args(["status", "--porcelain"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    // ponytail: 10 s, then "changed"; a per-repo untracked cache would make it exact and fast
+    match crate::lab::exec(&mut c, std::time::Duration::from_secs(10)) {
+        Ok(o) if o.timed_out => 1,
+        Ok(o) if o.status == 0 => o.stdout.lines().filter(|l| !l.trim().is_empty()).count(),
+        _ => 0,
+    }
+}
+
 /// Read one copy. None when the folder is not a repository with at least one commit.
 pub fn read(dir: &Path) -> Option<Copy> {
     let head = git(dir, &["rev-parse", "HEAD"])?;
@@ -120,9 +137,7 @@ pub fn read(dir: &Path) -> Option<Copy> {
     let when = git(dir, &["log", "-1", "--format=%ct"])
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let dirty = git(dir, &["status", "--porcelain"])
-        .map(|s| s.lines().count())
-        .unwrap_or(0);
+    let dirty = status_count(dir);
     let stashes = git(dir, &["stash", "list"])
         .map(|s| s.lines().count())
         .unwrap_or(0);
@@ -258,10 +273,15 @@ pub fn roots(cwd: &Path) -> Vec<PathBuf> {
     };
     // the folder around this repository and the one above it, so a copy made one level deeper
     // (~/work/tmp/x next to ~/work/x) still finds the main copy, wherever the command runs
+    // (never above your home folder: from /mnt/disk/work/x that would be all of /mnt/disk)
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
         let p = Path::new(&top);
-        for a in p.ancestors().skip(1).take(2) {
-            if a.parent().is_some() {
+        for (i, a) in p.ancestors().skip(1).take(2).enumerate() {
+            let inside = home
+                .as_ref()
+                .is_some_and(|h| a.starts_with(h) && a != h.as_path());
+            if a.parent().is_some() && (i == 0 || inside) {
                 v.push(a.to_path_buf());
             }
         }
