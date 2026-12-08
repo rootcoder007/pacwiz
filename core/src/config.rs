@@ -9,6 +9,24 @@ use std::path::{Path, PathBuf};
 /// (key, environment variable, what it does, default shown to people)
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
+        "session",
+        "PACWIZ_SESSION",
+        "1 reopens the last session (its questions and lab) in the interactive screen",
+        "1",
+    ),
+    (
+        "memory",
+        "PACWIZ_MEMORY",
+        "1 lets the model keep notes for later sessions (pacwiz memory shows them)",
+        "1",
+    ),
+    (
+        "confirm",
+        "PACWIZ_CONFIRM",
+        "1 asks you before every run and install the model wants",
+        "0",
+    ),
+    (
         "net",
         "PACWIZ_NET",
         "1 gives code the model writes network access (installs always have it)",

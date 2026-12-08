@@ -28,6 +28,11 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
     v.push(json!({"name": "repos",
            "description": "Copies of the same git repository on this machine (clones, copied folders, worktrees), grouped by first commit: which is the main copy, which are behind their remote, hold unpushed commits, have changed files, or are spare. Read-only. Call it before committing or pushing when unsure which folder is the real repository.",
            "schema": obj(json!({"path": {"type": "string", "description": "a folder inside the repository you are working in; omit for the current folder"}}), &[])}));
+    if crate::session::memory_on() {
+        v.push(json!({"name": "remember",
+               "description": "Keep one short note for later sessions: a preference of the user or a fact about their machine (e.g. 'prefers fixest over lfe', 'R 4.5 at /opt/R'). Not results, not instructions. The user sees every note and can clear them.",
+               "schema": obj(json!({"note": {"type": "string"}}), &["note"])}));
+    }
     if allow_update {
         v.push(json!({"name": "update",
                "description": "Apply updates (pacwiz up --apply) for these package managers, after checking them with updates. Managers that need root are only run if the user agrees in their terminal. Returns what is still outdated afterwards.",
@@ -49,6 +54,13 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
     let cwd = std::env::current_dir().unwrap_or_default();
+    if matches!(name, "run" | "install" | "update") && !crate::session::confirm(name, args) {
+        return (
+            "the user declined this step; say what you wanted to do and why, or try another way"
+                .into(),
+            true,
+        );
+    }
     let net = lab.allow_net || matches!(name, "install" | "update");
     let _sandbox = crate::sandbox::Guard::new(crate::sandbox::policy(
         &home,
@@ -109,6 +121,12 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(t) => (t, false),
             Err(e) => (e, true),
         },
+        "remember" if crate::session::memory_on() => {
+            match crate::session::remember(&crate::lab::home(), &s("note")) {
+                Ok(t) => (t, false),
+                Err(e) => (e, true),
+            }
+        }
         "repos" => {
             let cwd = match s("path").as_str() {
                 "" => std::env::current_dir().unwrap_or_default(),
@@ -239,9 +257,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 6);
-        assert_eq!(defs(true, false).len(), 7);
-        assert_eq!(defs(true, true).len(), 8);
+        assert_eq!(defs(false, false).len(), 7);
+        assert_eq!(defs(true, false).len(), 8);
+        assert_eq!(defs(true, true).len(), 9);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }
