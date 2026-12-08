@@ -171,6 +171,18 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
                 };
                 out.push_str(&format!("{k:<14} {val:<34} {from:<12} {what}\n"));
             }
+            let ks = crate::secrets::status(home);
+            out.push_str(&format!(
+                "\nAPI keys (values never shown): {}\n",
+                if ks.is_empty() {
+                    "none; `pacwiz setup` stores one".to_string()
+                } else {
+                    ks.iter()
+                        .map(|(k, f)| format!("{k} ({f})"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            ));
             Ok(out)
         }
         ["get", k] => {

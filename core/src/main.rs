@@ -1,4 +1,6 @@
-use pacwiz::{agent, banner, config, lab, mcp, ollama, prov, repos, skills, sys, up};
+use pacwiz::{
+    agent, banner, chat, config, lab, mcp, ollama, prov, repos, secrets, setup, skills, sys, up,
+};
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -7,6 +9,8 @@ use std::process::ExitCode;
 const USAGE: &str = "pacwiz: let any AI model try packages in a throwaway library, with a replayable record
 
 usage:
+  pacwiz                                           in a terminal: questions one after another, /help for commands
+  pacwiz setup                                     choose a model (and where to get one), keys, folders, preferences
   pacwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--data FILE]
              [--steps N] [--json] [-q] QUESTION
                                                    --here: your own R/Python, this folder, installs where packages
@@ -115,7 +119,13 @@ fn main() -> ExitCode {
 
 fn go(args: &[String]) -> Result<ExitCode, String> {
     config::apply(&lab::home());
-    let cmd = args.first().map(String::as_str).unwrap_or("banner");
+    secrets::apply(&lab::home());
+    // `pacwiz` alone in a terminal opens the interactive screen; piped, it prints the banner
+    let term = std::io::IsTerminal::is_terminal(&std::io::stdin()) && sys::interactive();
+    let cmd = args
+        .first()
+        .map(String::as_str)
+        .unwrap_or(if term { "chat" } else { "banner" });
     let o = opts(args.get(1..).unwrap_or(&[]))?;
     let h = lab::home();
     match cmd {
@@ -386,7 +396,19 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "banner" => {
-            banner::show();
+            if o.rest.first().is_some_and(|a| a == "words") {
+                banner::words();
+            } else {
+                banner::show();
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "chat" => {
+            chat::run(&h, o.steps)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "setup" => {
+            setup::run(&h)?;
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {

@@ -253,6 +253,7 @@ pub fn text(color: bool) -> String {
         env!("CARGO_PKG_VERSION")
     ));
     for (what, cmd) in [
+        ("set up a model", "pacwiz setup"),
         ("what it can use", "pacwiz doctor"),
         (
             "ask a question",
@@ -286,6 +287,12 @@ fn beside(t: usize, color: bool, words: &[String]) -> Vec<String> {
 /// Play the animation (on a terminal) and print the words. A terminal of at least 140 columns
 /// and the plate's height gets the big plate with the words beside it; a smaller one gets the
 /// small plate above them.
+/// The words without the plate (the installer has just engraved it).
+pub fn words() {
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    print!("{}", text(color));
+}
+
 pub fn show() {
     let mut so = std::io::stdout();
     let tty = so.is_terminal();
