@@ -48,9 +48,9 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
 }
 
 /// Run one tool call. Returns (text for the model, is_error).
-/// Run one tool call, after the approval check; request_permission is answered here.
+/// Run one tool call, after the approval check; permission requests are answered here.
 pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
-    if name == "request_permission" {
+    if name == "permission" {
         let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
         return crate::approvals::request(lab, &s("what"), &s("why"));
     }
@@ -59,7 +59,7 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
     }
     let (mut text, err) = call_step(lab, name, args);
     if name == "run" && !lab.allow_net && crate::approvals::no_network(&text) {
-        text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call request_permission with what=net and say why.]");
+        text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call permission with what=net and say why.]");
     }
     (text, err)
 }

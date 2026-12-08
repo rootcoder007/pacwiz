@@ -467,7 +467,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_net = o.net;
             lab.allow_update = o.allow_update;
             lab.live = false;
-            // the names a Managed Agent uses (pacwiz_run) work too
+            // the names a Managed Agent uses (pacwiz-run) work too
             let name = name.strip_prefix(pacwiz::bridge::PREFIX).unwrap_or(name);
             let (text, err) = pacwiz::tools::call(&mut lab, name, &args);
             println!(

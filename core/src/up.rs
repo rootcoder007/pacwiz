@@ -463,8 +463,70 @@ pub fn found() -> Vec<Mgr> {
     mgrs().into_iter().filter(|m| on_path(m.bin)).collect()
 }
 
+fn nothing(_: &str) -> Vec<Item> {
+    vec![]
+}
+
+/// The two GitHub lines (gh.rs): clones behind their remote, and packages installed from git.
+fn github_mgr(name: &'static str) -> Mgr {
+    Mgr {
+        name,
+        bin: "git",
+        what: if name == "git" {
+            "git clones behind their remote"
+        } else {
+            "packages installed from GitHub"
+        },
+        check: &[],
+        parse: nothing,
+        apply: &[],
+        root: false,
+        heavy: false,
+    }
+}
+
+fn github_stale(name: &str) -> Vec<crate::gh::Stale> {
+    if name == "git" {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        crate::gh::clones(&crate::repos::roots(&cwd))
+    } else {
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let mut v = crate::gh::r_packages();
+        v.extend(crate::gh::pip_packages());
+        v.extend(crate::gh::cargo_packages(&home));
+        v
+    }
+}
+
 /// Run every check in parallel, each with a time limit.
 pub fn check(sel: &[String]) -> Vec<Found> {
+    let want = |n: &str| sel.is_empty() || sel.iter().any(|s| s == n);
+    let gh: Vec<_> = ["git", "github"]
+        .into_iter()
+        .filter(|n| want(n) && on_path("git"))
+        .map(|n| {
+            std::thread::spawn(move || Found {
+                mgr: github_mgr(n),
+                out: Some(Out::default()),
+                items: github_stale(n)
+                    .into_iter()
+                    .map(|s| Item {
+                        name: s.name,
+                        from: s.have,
+                        to: s.latest,
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    let mut all = check_managers(sel);
+    all.extend(gh.into_iter().filter_map(|h| h.join().ok()));
+    all
+}
+
+fn check_managers(sel: &[String]) -> Vec<Found> {
     let ms: Vec<Mgr> = found()
         .into_iter()
         .filter(|m| sel.is_empty() || sel.iter().any(|s| s == m.name))
@@ -632,6 +694,19 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
             } else {
                 eprintln!("\n{}: needs root, run it yourself:\n  {}", m.name, shell_join(&args));
             }
+            continue;
+        }
+        if m.name == "git" || m.name == "github" {
+            for s in github_stale(m.name) {
+                match crate::gh::update(&s) {
+                    Ok(w) => eprintln!("  {w}"),
+                    Err(e) => {
+                        ok = false;
+                        eprintln!("  {e}");
+                    }
+                }
+            }
+            log.push(json!({"manager": m.name, "ok": ok}));
             continue;
         }
         if m.name == "ollama" {

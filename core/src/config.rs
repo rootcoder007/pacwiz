@@ -39,7 +39,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "auto",
     ),
     (
-        "repo_roots",
+        "repos",
         "PACWIZ_REPO_ROOTS",
         "folders `pacwiz repos` searches for copies of repositories, separated by :",
         "~/work ~/src ~/code ~/projects ~/dev ~/git ~/repos",
@@ -51,7 +51,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "first one found",
     ),
     (
-        "allow_install",
+        "install",
         "PACWIZ_ALLOW_INSTALL",
         "1 lets the model install into labs without --allow-install",
         "0",
@@ -69,7 +69,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "300",
     ),
     (
-        "num_ctx",
+        "ctx",
         "PACWIZ_NUM_CTX",
         "context length asked of local Ollama models",
         "32768",
@@ -93,25 +93,25 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "python3",
     ),
     (
-        "ollama_host",
+        "ollama",
         "OLLAMA_HOST",
         "where Ollama listens",
         "127.0.0.1:11434",
     ),
     (
-        "base_url",
+        "url",
         "PACWIZ_BASE_URL",
         "server for compat:MODEL (OpenAI-compatible)",
         "none",
     ),
     (
-        "no_prompt",
+        "noask",
         "PACWIZ_NO_PROMPT",
         "1 never asks questions in the terminal",
         "0",
     ),
     (
-        "no_fallback",
+        "nofallback",
         "PACWIZ_NO_FALLBACK",
         "1 turns off Anthropic's refusal fallback",
         "0",
@@ -142,7 +142,25 @@ fn write(home: &Path, m: &Map<String, Value>) -> Result<(), String> {
     std::fs::rename(&tmp, path(home)).map_err(|e| e.to_string())
 }
 
+/// Names settings had before they lost their underscores; still read and accepted.
+const OLD: [(&str, &str); 8] = [
+    ("repo_roots", "repos"),
+    ("allow_install", "install"),
+    ("allow_update", "update"),
+    ("num_ctx", "ctx"),
+    ("ollama_host", "ollama"),
+    ("base_url", "url"),
+    ("no_prompt", "noask"),
+    ("no_fallback", "nofallback"),
+];
+
+/// A setting's current name (an old name maps to its new one).
+pub fn canon(key: &str) -> &str {
+    OLD.iter().find(|o| o.0 == key).map_or(key, |o| o.1)
+}
+
 fn env_of(key: &str) -> Option<&'static str> {
+    let key = canon(key);
     KEYS.iter().find(|k| k.0 == key).map(|k| k.1)
 }
 
@@ -163,7 +181,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         _ => Err(format!("{key} must be a whole number from {lo} to {hi}")),
     };
     match key {
-        "allow_install" | "here" | "allow_update" | "no_prompt" | "no_fallback" | "quiet" => {
+        "install" | "here" | "update" | "noask" | "nofallback" | "quiet" => {
             if val == "0" || val == "1" {
                 Ok(())
             } else {
@@ -172,8 +190,8 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         }
         "steps" => num(1, 500),
         "timeout" => num(5, 86_400),
-        "num_ctx" => num(1024, 2_097_152),
-        "cran" | "base_url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
+        "ctx" => num(1024, 2_097_152),
+        "cran" | "url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
             Err(format!("{key} must be an http(s) address"))
         }
         "model" => crate::prov::Prov::parse(Some(val))
@@ -193,7 +211,10 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
             for (k, e, what, def) in KEYS {
                 let (val, from) = match (
                     std::env::var(e).ok().filter(|v| !v.is_empty()),
-                    saved.get(*k).and_then(Value::as_str),
+                    saved
+                        .iter()
+                        .find(|(old, _)| canon(old) == *k)
+                        .and_then(|(_, v)| v.as_str()),
                 ) {
                     (Some(v), Some(s)) if v == s => (v, "saved"),
                     (Some(v), _) => (v, "environment"),
@@ -220,20 +241,32 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
                 .ok_or_else(|| format!("unknown setting {k:?}; see pacwiz config list"))?;
             Ok(std::env::var(e)
                 .ok()
-                .or_else(|| saved.get(*k).and_then(Value::as_str).map(String::from))
+                .or_else(|| {
+                    saved
+                        .iter()
+                        .find(|(old, _)| canon(old) == canon(k))
+                        .and_then(|(_, v)| v.as_str().map(String::from))
+                })
                 .unwrap_or_default())
         }
         ["set", k, v] => {
             env_of(k).ok_or_else(|| format!("unknown setting {k:?}; see pacwiz config list"))?;
+            let k = canon(k);
             check(k, v)?;
             let mut m = saved;
+            m.retain(|old, _| canon(old) != k);
             m.insert(k.to_string(), json!(v));
             write(home, &m)?;
             Ok(format!("{k} = {v}"))
         }
         ["unset", k] => {
+            let k = canon(k);
             let mut m = saved;
-            m.remove(*k).ok_or_else(|| format!("{k} is not set"))?;
+            let n = m.len();
+            m.retain(|old, _| canon(old) != k);
+            if m.len() == n {
+                return Err(format!("{k} is not set"));
+            }
             write(home, &m)?;
             Ok(format!("{k} back to its default"))
         }
