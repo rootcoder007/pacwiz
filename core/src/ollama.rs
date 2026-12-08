@@ -1,0 +1,256 @@
+//! Ollama: local models, cloud models through the local server (name:cloud / name-cloud),
+//! and the ollama.com API directly (ollama-cloud, with OLLAMA_API_KEY).
+
+use serde_json::{json, Value};
+use std::process::Command;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Default)]
+pub struct Model {
+    pub name: String,
+    pub caps: Vec<String>,
+    pub ctx: u64,
+    pub gb: f64,
+    pub cloud: bool,
+}
+
+impl Model {
+    pub fn tools(&self) -> bool {
+        // unknown capabilities (older servers, some cloud entries): let it try
+        self.caps.is_empty() || self.caps.iter().any(|c| c == "tools")
+    }
+}
+
+pub fn base() -> String {
+    let h = std::env::var("OLLAMA_HOST")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "127.0.0.1:11434".into());
+    let h = h.replace("0.0.0.0", "127.0.0.1");
+    let h = if h.starts_with("http") {
+        h
+    } else {
+        format!("http://{h}")
+    };
+    h.trim_end_matches('/').to_string()
+}
+
+pub fn is_cloud(name: &str) -> bool {
+    name.ends_with(":cloud") || name.ends_with("-cloud")
+}
+
+/// ollama.com catalogue name -> the name the local server uses: "gpt-oss:120b" -> "gpt-oss:120b-cloud", "kimi-k2.6" -> "kimi-k2.6:cloud".
+pub fn cloud_name(n: &str) -> String {
+    if n.contains(':') {
+        format!("{n}-cloud")
+    } else {
+        format!("{n}:cloud")
+    }
+}
+
+fn get(url: &str, secs: u64) -> Option<Value> {
+    ureq::get(url)
+        .timeout(Duration::from_secs(secs))
+        .call()
+        .ok()?
+        .into_json()
+        .ok()
+}
+
+fn show(name: &str) -> (Vec<String>, u64) {
+    let r: Value = ureq::post(&format!("{}/api/show", base()))
+        .timeout(Duration::from_secs(10))
+        .send_json(json!({"model": name}))
+        .ok()
+        .and_then(|r| r.into_json().ok())
+        .unwrap_or(Value::Null);
+    let caps = r["capabilities"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| c.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ctx = r["model_info"]
+        .as_object()
+        .and_then(|o| {
+            o.iter()
+                .find(|(k, _)| k.ends_with(".context_length"))
+                .and_then(|(_, v)| v.as_u64())
+        })
+        .unwrap_or(0);
+    (caps, ctx)
+}
+
+/// Models the local server has, with capabilities and context length (queried in parallel).
+pub fn local() -> Option<Vec<Model>> {
+    let r = get(&format!("{}/api/tags", base()), 2)?;
+    let names: Vec<(String, f64)> = r["models"]
+        .as_array()?
+        .iter()
+        .filter_map(|m| {
+            Some((
+                m["name"].as_str()?.to_string(),
+                m["size"].as_f64().unwrap_or(0.0) / 1e9,
+            ))
+        })
+        .collect();
+    let hs: Vec<_> = names
+        .into_iter()
+        .map(|(n, gb)| {
+            std::thread::spawn(move || {
+                let (caps, ctx) = show(&n);
+                Model {
+                    cloud: is_cloud(&n),
+                    name: n,
+                    caps,
+                    ctx,
+                    gb,
+                }
+            })
+        })
+        .collect();
+    Some(hs.into_iter().filter_map(|h| h.join().ok()).collect())
+}
+
+/// Cloud models ollama.com offers, under their local names.
+pub fn catalogue() -> Vec<String> {
+    get("https://ollama.com/api/tags", 10)
+        .and_then(|r| r["models"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(cloud_name))
+        .collect()
+}
+
+/// Best default: a local model that can call tools, else a cloud one.
+pub fn pick(ms: &[Model]) -> Option<String> {
+    let ok = |m: &&Model| !m.caps.is_empty() && m.caps.iter().any(|c| c == "tools");
+    ms.iter()
+        .filter(|m| !m.cloud)
+        .find(ok)
+        .or_else(|| ms.iter().filter(|m| m.cloud).find(ok))
+        .map(|m| m.name.clone())
+}
+
+/// Make sure the local server can run `name`: cloud models are pulled on first use (a small
+/// manifest); a missing local model is an error naming the command, since it can be gigabytes.
+pub fn ensure(name: &str) -> Result<Model, String> {
+    let ms = local().ok_or_else(|| {
+        format!(
+            "Ollama is not answering at {} (start it with `ollama serve`)",
+            base()
+        )
+    })?;
+    if let Some(m) = ms
+        .iter()
+        .find(|m| m.name == name || m.name == format!("{name}:latest"))
+    {
+        return check_tools(m.clone(), &ms);
+    }
+    if !is_cloud(name) {
+        return Err(format!(
+            "Ollama has no model {name:?}. Download it with: ollama pull {name}"
+        ));
+    }
+    eprintln!("  pulling cloud model {name} ...");
+    let st = Command::new("ollama")
+        .args(["pull", name])
+        .status()
+        .map_err(|e| format!("cannot run ollama: {e}"))?;
+    if !st.success() {
+        return Err(format!(
+            "`ollama pull {name}` failed; cloud models need `ollama signin` first"
+        ));
+    }
+    let (caps, ctx) = show(name);
+    check_tools(
+        Model {
+            name: name.into(),
+            caps,
+            ctx,
+            cloud: true,
+            gb: 0.0,
+        },
+        &ms,
+    )
+}
+
+fn check_tools(m: Model, all: &[Model]) -> Result<Model, String> {
+    if m.tools() {
+        return Ok(m);
+    }
+    let alt: Vec<&str> = all
+        .iter()
+        .filter(|x| x.caps.iter().any(|c| c == "tools"))
+        .map(|x| x.name.as_str())
+        .take(8)
+        .collect();
+    Err(format!(
+        "{} cannot call tools, which jarviz needs. Models here that can: {}",
+        m.name,
+        alt.join(", ")
+    ))
+}
+
+/// Context to ask for: the model's own limit, capped (KV cache memory grows with it).
+pub fn num_ctx(m: &Model) -> u64 {
+    let cap = std::env::var("JARVIZ_NUM_CTX")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(32_768);
+    if m.ctx == 0 {
+        cap
+    } else {
+        m.ctx.min(cap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloud_names() {
+        assert_eq!(cloud_name("gpt-oss:120b"), "gpt-oss:120b-cloud");
+        assert_eq!(cloud_name("kimi-k2.6"), "kimi-k2.6:cloud");
+        assert!(
+            is_cloud("deepseek-v4-flash:cloud")
+                && is_cloud("gemma4:31b-cloud")
+                && !is_cloud("qwen3.5:4b")
+        );
+    }
+
+    #[test]
+    fn pick_prefers_local_tool_models() {
+        let m = |n: &str, caps: &[&str]| Model {
+            name: n.into(),
+            caps: caps.iter().map(|s| s.to_string()).collect(),
+            cloud: is_cloud(n),
+            ..Default::default()
+        };
+        let ms = vec![
+            m("gemma3:270m", &["completion"]),
+            m("gpt-oss:120b-cloud", &["completion", "tools"]),
+            m("qwen3.5:4b", &["completion", "tools"]),
+        ];
+        assert_eq!(pick(&ms).unwrap(), "qwen3.5:4b");
+        assert_eq!(pick(&ms[..2]).unwrap(), "gpt-oss:120b-cloud");
+        assert!(pick(&ms[..1]).is_none());
+        assert!(check_tools(ms[0].clone(), &ms)
+            .unwrap_err()
+            .contains("qwen3.5:4b"));
+    }
+
+    #[test]
+    fn ctx_capped() {
+        let mut m = Model {
+            ctx: 262_144,
+            ..Default::default()
+        };
+        assert_eq!(num_ctx(&m), 32_768);
+        m.ctx = 8192;
+        assert_eq!(num_ctx(&m), 8192);
+    }
+}

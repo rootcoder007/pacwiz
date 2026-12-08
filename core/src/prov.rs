@@ -1,5 +1,6 @@
 //! Model providers. Each keeps its own message format, so nothing (thinking blocks, ids) is lost in conversion.
-//! compat    = any OpenAI-compatible /chat/completions server (OpenAI, Ollama, OpenRouter, vLLM, LM Studio, Groq)
+//! ollama    = Ollama native /api/chat: local models, cloud models via the local server, or ollama.com directly
+//! compat    = any OpenAI-compatible /chat/completions server (OpenAI, OpenRouter, vLLM, LM Studio, Groq)
 //! anthropic = Anthropic Messages API (raw HTTP; no official Rust SDK)
 //! claude    = Claude Code CLI, which drives jarviz through MCP (handled in agent.rs)
 //! mock      = scripted replies for tests and CI
@@ -9,6 +10,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
+    Ollama,
     Compat,
     Anthropic,
     Claude,
@@ -22,6 +24,7 @@ pub struct Prov {
     pub base: String,
     pub key: Option<String>,
     pub model: String,
+    pub num_ctx: u64,
     mock: Vec<Value>,
 }
 
@@ -46,33 +49,6 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.trim().is_empty())
 }
 
-fn ollama_base() -> String {
-    let h = env("OLLAMA_HOST").unwrap_or_else(|| "127.0.0.1:11434".into());
-    let h = h.replace("0.0.0.0", "127.0.0.1");
-    let h = if h.starts_with("http") {
-        h
-    } else {
-        format!("http://{h}")
-    };
-    h.trim_end_matches('/').to_string()
-}
-
-/// First local (not cloud-proxied) Ollama model, if Ollama answers within a second.
-fn ollama_model() -> Option<String> {
-    let r: Value = ureq::get(&format!("{}/api/tags", ollama_base()))
-        .timeout(Duration::from_secs(1))
-        .call()
-        .ok()?
-        .into_json()
-        .ok()?;
-    r["models"]
-        .as_array()?
-        .iter()
-        .filter_map(|m| m["name"].as_str())
-        .find(|n| !n.contains("cloud"))
-        .map(String::from)
-}
-
 pub fn on_path(bin: &str) -> bool {
     let exts: &[&str] = if cfg!(windows) {
         &[".exe", ".cmd", ""]
@@ -95,6 +71,7 @@ impl Prov {
             base: base.into(),
             key,
             model: model.into(),
+            num_ctx: 0,
             mock: vec![],
         }
     }
@@ -117,9 +94,20 @@ impl Prov {
         let need = |k: &str| env(k).ok_or_else(|| format!("{p} needs {k} set in the environment"));
         Ok(match p {
             "ollama" => {
-                let m = if m.is_empty() { ollama_model().ok_or("Ollama is not running or has no local model")? } else { m.into() };
-                Prov::mk(Kind::Compat, "ollama", &format!("{}/v1", ollama_base()), None, &m)
+                let mo = if m.is_empty() {
+                    let ms = crate::ollama::local().ok_or("Ollama is not running")?;
+                    let n = crate::ollama::pick(&ms).ok_or("Ollama has no model that can call tools: try `ollama pull qwen3.5:4b`")?;
+                    crate::ollama::ensure(&n)?
+                } else {
+                    crate::ollama::ensure(m)?
+                };
+                let mut pv = Prov::mk(Kind::Ollama, "ollama", &crate::ollama::base(), None, &mo.name);
+                if !mo.cloud {
+                    pv.num_ctx = crate::ollama::num_ctx(&mo);
+                }
+                pv
             }
+            "ollama-cloud" => Prov::mk(Kind::Ollama, "ollama-cloud", "https://ollama.com", Some(need("OLLAMA_API_KEY")?), if m.is_empty() { "gpt-oss:120b" } else { m }),
             "openai" => Prov::mk(Kind::Compat, "openai", &env("OPENAI_BASE_URL").unwrap_or("https://api.openai.com/v1".into()), Some(need("OPENAI_API_KEY")?), if m.is_empty() { "gpt-5" } else { m }),
             "openrouter" => Prov::mk(Kind::Compat, "openrouter", "https://openrouter.ai/api/v1", Some(need("OPENROUTER_API_KEY")?), if m.is_empty() { "openrouter/auto" } else { m }),
             "compat" => Prov::mk(Kind::Compat, "compat", &need("JARVIZ_BASE_URL")?, env("JARVIZ_API_KEY"), m),
@@ -141,7 +129,7 @@ impl Prov {
                 pv.mock = v.as_array().cloned().ok_or("JARVIZ_MOCK must hold a JSON array")?;
                 pv
             }
-            _ => return Err(format!("unknown provider {p:?}: use ollama, openai, openrouter, anthropic, claude, compat or mock")),
+            _ => return Err(format!("unknown provider {p:?}: use ollama, ollama-cloud, openai, openrouter, anthropic, claude, compat or mock")),
         })
     }
 
@@ -159,8 +147,8 @@ impl Prov {
         if on_path("claude") {
             return Prov::parse(Some("claude"));
         }
-        if let Some(m) = ollama_model() {
-            return Prov::parse(Some(&format!("ollama:{m}")));
+        if let Some(n) = crate::ollama::local().and_then(|ms| crate::ollama::pick(&ms)) {
+            return Prov::parse(Some(&format!("ollama:{n}")));
         }
         Err("no model found. Do one of: install Ollama (https://ollama.com) and run `ollama pull qwen3.5:4b`; \
              or set ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY; or install Claude Code."
@@ -180,6 +168,7 @@ impl Prov {
         msgs: &mut Vec<Value>,
     ) -> Result<Turn, String> {
         match self.kind {
+            Kind::Ollama => self.step_ollama(system, tools, msgs),
             Kind::Compat => self.step_compat(system, tools, msgs),
             Kind::Anthropic => self.step_anthropic(system, tools, msgs),
             Kind::Mock => self.step_mock(msgs),
@@ -197,12 +186,61 @@ impl Prov {
                     .collect();
                 msgs.push(json!({"role": "user", "content": blocks}));
             }
+            Kind::Ollama => {
+                for (c, out, _) in res {
+                    msgs.push(json!({"role": "tool", "tool_name": c.name, "content": out}));
+                }
+            }
             _ => {
                 for (c, out, _) in res {
                     msgs.push(json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": out}));
                 }
             }
         }
+    }
+
+    fn step_ollama(
+        &self,
+        system: &str,
+        tools: &[Value],
+        msgs: &mut Vec<Value>,
+    ) -> Result<Turn, String> {
+        let mut all = vec![json!({"role": "system", "content": system})];
+        all.extend(msgs.iter().cloned());
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["schema"]}}))
+            .collect();
+        let mut body =
+            json!({"model": self.model, "messages": all, "tools": tools, "stream": false});
+        if self.num_ctx > 0 {
+            body["options"] = json!({"num_ctx": self.num_ctx});
+        }
+        let mut hdr = vec![];
+        if let Some(k) = &self.key {
+            hdr.push(("Authorization".to_string(), format!("Bearer {k}")));
+        }
+        let r = post(&format!("{}/api/chat", self.base), &hdr, &body)?;
+        let msg = &r["message"];
+        if msg.is_null() {
+            return Err(format!(
+                "unexpected reply: {}",
+                crate::lab::clip(&r.to_string(), 500)
+            ));
+        }
+        let mut t = parse_compat(msg, msgs.len());
+        t.tin = r["prompt_eval_count"].as_u64().unwrap_or(0);
+        t.tout = r["eval_count"].as_u64().unwrap_or(0);
+        let mut keep = json!({"role": "assistant", "content": t.text});
+        if !t.calls.is_empty() {
+            keep["tool_calls"] = json!(t
+                .calls
+                .iter()
+                .map(|c| json!({"function": {"name": c.name, "arguments": c.args}}))
+                .collect::<Vec<_>>());
+        }
+        msgs.push(keep);
+        Ok(t)
     }
 
     fn step_compat(
@@ -493,6 +531,22 @@ mod tests {
         );
         assert_eq!(m.len(), 2);
         assert_eq!(m[1]["tool_call_id"], "9");
+    }
+
+    #[test]
+    fn ollama_results_name_the_tool() {
+        let p = Prov::mk(Kind::Ollama, "ollama", "", None, "x");
+        let c = Call {
+            id: "1".into(),
+            name: "run".into(),
+            args: json!({}),
+        };
+        let mut m = vec![];
+        p.push_results(&mut m, &[(c, "out".into(), false)]);
+        assert_eq!(
+            m[0],
+            json!({"role": "tool", "tool_name": "run", "content": "out"})
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 mod agent;
 mod lab;
 mod mcp;
+mod ollama;
 mod prov;
 mod tools;
 mod up;
@@ -19,9 +20,10 @@ usage:
   jarviz labs                                      list labs
   jarviz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   jarviz model                                     show which model would be used
+  jarviz models                                    every model jarviz can use here (Ollama local + cloud, APIs)
   jarviz version
 
-MODEL: ollama[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
+MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
        default: JARVIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
        Claude Code on PATH, a local Ollama model
 env:   JARVIZ_HOME (labs folder), JARVIZ_RSCRIPT, JARVIZ_CRAN, JARVIZ_TIMEOUT (seconds per R call)";
@@ -246,6 +248,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "models" => {
+            print!("{}", models());
+            Ok(ExitCode::SUCCESS)
+        }
         "model" => {
             println!("{}", prov::Prov::parse(o.model.as_deref())?.label());
             Ok(ExitCode::SUCCESS)
@@ -260,4 +266,80 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         c => Err(format!("unknown command {c:?}\n\n{USAGE}")),
     }
+}
+
+fn models() -> String {
+    let mut s = String::new();
+    let have = |k: &str| std::env::var(k).map(|v| !v.is_empty()).unwrap_or(false);
+    for (spec, ok, why) in [
+        (
+            "anthropic",
+            have("ANTHROPIC_API_KEY") || have("ANTHROPIC_AUTH_TOKEN"),
+            "ANTHROPIC_API_KEY",
+        ),
+        ("openai", have("OPENAI_API_KEY"), "OPENAI_API_KEY"),
+        (
+            "openrouter",
+            have("OPENROUTER_API_KEY"),
+            "OPENROUTER_API_KEY",
+        ),
+        ("ollama-cloud", have("OLLAMA_API_KEY"), "OLLAMA_API_KEY"),
+        ("claude", prov::on_path("claude"), "Claude Code on PATH"),
+    ] {
+        s.push_str(&format!(
+            "{:<44} {}\n",
+            spec,
+            if ok {
+                "ready".to_string()
+            } else {
+                format!("needs {why}")
+            }
+        ));
+    }
+    match ollama::local() {
+        None => s.push_str(&format!(
+            "ollama:...                                   not running at {}\n",
+            ollama::base()
+        )),
+        Some(mut ms) => {
+            ms.sort_by(|a, b| (a.cloud, &a.name).cmp(&(b.cloud, &b.name)));
+            let pulled: Vec<String> = ms.iter().map(|m| m.name.clone()).collect();
+            for m in &ms {
+                let size = if m.cloud {
+                    "cloud".to_string()
+                } else {
+                    format!("{:.1} GB", m.gb)
+                };
+                let tools = if m.caps.is_empty() {
+                    "tools?"
+                } else if m.tools() {
+                    "tools"
+                } else {
+                    "NO TOOLS"
+                };
+                s.push_str(&format!(
+                    "ollama:{:<37} {:<9} {:<8} ctx {:<7} {}\n",
+                    m.name,
+                    size,
+                    tools,
+                    m.ctx,
+                    m.caps.join(",")
+                ));
+            }
+            let more: Vec<String> = ollama::catalogue()
+                .into_iter()
+                .filter(|c| !pulled.contains(c))
+                .collect();
+            if !more.is_empty() {
+                s.push_str(&format!(
+                    "\nalso on ollama.com ({}), pulled on first use:\n",
+                    more.len()
+                ));
+                for c in more {
+                    s.push_str(&format!("ollama:{c}\n"));
+                }
+            }
+        }
+    }
+    s
 }
