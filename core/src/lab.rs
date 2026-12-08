@@ -183,7 +183,7 @@ pub fn exec_live(
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(r) => break r?,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let stop = crate::agent::STOP.load(std::sync::atomic::Ordering::SeqCst);
+                let stop = crate::tasks::stopped();
                 if stop || t0.elapsed() >= limit {
                     timed_out = !stop;
                     kill_tree(pid);

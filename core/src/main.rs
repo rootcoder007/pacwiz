@@ -21,6 +21,8 @@ usage:
   pacwiz bridge tools | SESSION_ID [--lab DIR]     Claude Managed Agents: the custom tool definitions, or
                                                    run a session's tool calls here until it ends
   pacwiz memory [clear]                            the notes the model keeps between sessions
+  pacwiz import [--yes]                            bring over memories, MCP servers and keys from Claude Code,
+                                                   Codex and Hermes (asks for each)
   pacwiz mcp [list | add NAME [-e K=V] -- CMD ARGS | rm NAME]
                                                    other MCP servers whose tools the model may use
   pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
@@ -139,6 +141,11 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
         Some("__sandbox") => return sandbox_launch(),
         // pacwiz mcp add NAME -e K=V -- COMMAND ARGS: its arguments are another program's too
+        Some("import") => {
+            let yes = args.iter().any(|a| a == "--yes" || a == "-y");
+            println!("{}", pacwiz::import::cli(&lab::home(), yes)?);
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("mcp") => {
             println!("{}", pacwiz::mcpc::cli(&lab::home(), &args[1..])?);
             return Ok(ExitCode::SUCCESS);
@@ -195,16 +202,23 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_update = o.allow_update;
             lab.allow_net = o.net;
             if !o.quiet {
+                let c = pacwiz::fmt::color(false);
                 eprintln!(
-                    "pacwiz {} | model {} | lab {}{}",
-                    env!("CARGO_PKG_VERSION"),
-                    p.label(),
-                    lab.id(),
-                    match (o.allow_install, o.here) {
-                        (true, true) => " | installs where packages usually live",
-                        (true, false) => " | installs into the lab",
-                        _ => "",
-                    }
+                    "{}",
+                    pacwiz::fmt::head(
+                        &format!(
+                            "pacwiz {} · {} · lab {}{}",
+                            env!("CARGO_PKG_VERSION"),
+                            p.label(),
+                            lab.id(),
+                            match (o.allow_install, o.here) {
+                                (true, true) => " · installs where packages usually live",
+                                (true, false) => " · installs into the lab",
+                                _ => "",
+                            }
+                        ),
+                        c
+                    )
                 );
                 if o.here {
                     eprintln!(
@@ -216,25 +230,48 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                         }
                     );
                 }
-                eprintln!("  {}", pacwiz::sandbox::describe());
+                eprintln!("{}", pacwiz::fmt::note(&pacwiz::sandbox::describe(), c));
                 match up::days_since(&h) {
                     Some(d) if d < 7 => {}
-                    Some(d) => eprintln!("  tip: last update check {d} days ago: run `pacwiz up`"),
+                    Some(d) => eprintln!(
+                        "{}",
+                        pacwiz::fmt::note(
+                            &format!("last update check {d} days ago: run `pacwiz up`"),
+                            c
+                        )
+                    ),
                     None => {
-                        eprintln!("  tip: run `pacwiz up` to see outdated packages on this machine")
+                        eprintln!(
+                            "{}",
+                            pacwiz::fmt::note(
+                                "run `pacwiz up` to see outdated packages on this machine",
+                                c
+                            )
+                        )
                     }
                 }
             }
+            if !o.quiet {
+                eprintln!();
+            }
             let r = agent::que(&p, &mut lab, &q, o.steps, o.quiet)?;
+            if !o.quiet {
+                eprintln!();
+            }
             pacwiz::session::append(&h, &lab.dir, &asked, r.answer.trim());
             if o.json {
                 println!("{}", r.json());
             } else {
-                println!("{}", r.answer.trim());
+                println!(
+                    "{}",
+                    pacwiz::fmt::answer(&r.answer, pacwiz::fmt::color(true))
+                );
                 if !o.quiet {
+                    let c = pacwiz::fmt::color(false);
+                    let rest = format!("{} · lab {}", r.model, r.lab);
                     eprintln!(
-                        "\n[{} steps, {} tokens in, {} out, {:.1} s, lab {}]",
-                        r.steps, r.tin, r.tout, r.secs, r.lab
+                        "\n{}",
+                        pacwiz::fmt::status(r.steps, r.tin, r.tout, r.secs, &rest, c)
                     );
                 }
             }

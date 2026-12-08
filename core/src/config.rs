@@ -149,7 +149,7 @@ pub fn read(home: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn write(home: &Path, m: &Map<String, Value>) -> Result<(), String> {
+pub fn write(home: &Path, m: &Map<String, Value>) -> Result<(), String> {
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let tmp = path(home).with_extension("json.new");
     std::fs::write(

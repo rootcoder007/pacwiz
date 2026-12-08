@@ -6,7 +6,9 @@ pub mod bridge;
 pub mod chat;
 pub mod config;
 pub mod egress;
+pub mod fmt;
 pub mod gh;
+pub mod import;
 pub mod lab;
 pub mod mcp;
 pub mod mcpc;
@@ -21,6 +23,7 @@ pub mod session;
 pub mod setup;
 pub mod skills;
 pub mod sys;
+pub mod tasks;
 pub mod tools;
 pub mod up;
 #[cfg(windows)]

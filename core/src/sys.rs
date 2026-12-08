@@ -171,6 +171,9 @@ pub fn interactive() -> bool {
 
 /// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe.
 pub fn ask(q: &str) -> bool {
+    if !crate::tasks::can_ask() {
+        return false; // a background task: only the foreground talks to the user
+    }
     eprint!("{q} [y/N] ");
     let _ = std::io::stderr().flush();
     #[cfg(unix)]

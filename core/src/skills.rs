@@ -27,6 +27,7 @@ pub fn roots(home: &Path) -> Vec<(PathBuf, &'static str)> {
     {
         v.push((h.join(".claude/skills"), "claude"));
         v.push((h.join(".hermes/skills"), "hermes"));
+        v.push((h.join(".codex/skills"), "codex"));
     }
     v
 }

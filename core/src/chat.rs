@@ -17,6 +17,9 @@ pub const HELP: &str = "  /model [NAME]   show or switch the model (e.g. /model 
   /repos          copies of this repository, and which one is real
   /skills         skills the model can read
   /setup          choose a model, keys, folders
+  /agents         this session's agents: the main one, subtasks, background tasks
+  /open N         read agent N's conversation and talk to it (/back returns)
+  /bg QUESTION    ask in the background; /stop N stops it
   /quit           leave (or Ctrl-D)";
 
 /// What a typed line means.
@@ -36,6 +39,11 @@ pub enum Line<'a> {
     Memory,
     Approvals(Option<&'a str>),
     Setup,
+    Agents,
+    Open(&'a str),
+    Back,
+    Bg(&'a str),
+    Stop(&'a str),
     Unknown(&'a str),
     Ask(&'a str),
 }
@@ -63,6 +71,11 @@ pub fn parse(s: &str) -> Line<'_> {
         "memory" => Line::Memory,
         "approvals" => Line::Approvals(Some(arg).filter(|a| !a.is_empty())),
         "setup" => Line::Setup,
+        "agents" | "tasks" => Line::Agents,
+        "open" => Line::Open(arg),
+        "back" => Line::Back,
+        "bg" if !arg.is_empty() => Line::Bg(arg),
+        "stop" => Line::Stop(arg),
         _ => Line::Unknown(cmd),
     }
 }
@@ -113,6 +126,10 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
     l.live = true;
     l.interactive = sys::interactive();
     l.here = std::env::var("PACWIZ_HERE").is_ok_and(|v| v == "1");
+    // this thread is the one at the terminal; the session is agent #main in /agents
+    crate::tasks::arm(true);
+    let mut main = crate::tasks::add("main", None, "this session", l.dir.clone());
+    let mut focus = main;
     let names: Vec<String> = tools::defs(l.allow_install, l.allow_update)
         .iter()
         .filter_map(|d| d["name"].as_str().map(String::from))
@@ -189,11 +206,16 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         eprintln!("{line}");
     }
     eprintln!();
+    crate::import::offer_once(home);
     eprintln!("  Type a question.\n");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
     loop {
-        eprint!("› ");
+        if focus == main {
+            eprint!("› ");
+        } else {
+            eprint!("#{focus} › ");
+        }
         let _ = std::io::stderr().flush();
         let Some(Ok(text)) = lines.next() else {
             eprintln!();
@@ -236,6 +258,8 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 l.interactive = sys::interactive();
                 l.here = here;
                 l.allow_net = net;
+                main = crate::tasks::add("main", None, "new session", l.dir.clone());
+                focus = main;
                 eprintln!("  {}", status(&p, &l));
             }
             Line::Up => eprint!("{}", up::report(&up::check(&[])).0),
@@ -278,29 +302,129 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 }
             }
             Line::Unknown(c) => eprintln!("  no command /{c}; /help lists them"),
+            Line::Agents => eprintln!("{}", crate::tasks::table(focus)),
+            Line::Back => {
+                focus = main;
+                eprintln!("  back to the main session");
+            }
+            Line::Stop(n) => match n.parse().ok().and_then(crate::tasks::get) {
+                Some(t) if t.status == "running" => {
+                    t.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    eprintln!("  #{} stops after its current step", t.id);
+                }
+                Some(t) => eprintln!("  #{} is not running ({})", t.id, t.status),
+                None => eprintln!("  no agent {n}; /agents lists them"),
+            },
+            Line::Open(n) => match n.parse().ok().and_then(crate::tasks::get) {
+                Some(t) => {
+                    eprintln!("{}", transcript(&t));
+                    focus = t.id;
+                    if t.id != main {
+                        eprintln!(
+                            "  talking to #{} now; /back returns to the main session",
+                            t.id
+                        );
+                    }
+                }
+                None => eprintln!("  no agent {n}; /agents lists them"),
+            },
+            Line::Bg(q) => {
+                let mut bl = lab::Lab::new(home, l.allow_install).map_err(|e| e.to_string())?;
+                bl.here = l.here;
+                bl.allow_net = l.allow_net;
+                bl.allow_update = l.allow_update;
+                let id = crate::tasks::add("background", Some(main), q, bl.dir.clone());
+                let (p2, q2) = (p.clone(), q.to_string());
+                std::thread::spawn(move || {
+                    let _w = crate::tasks::work_for(id);
+                    match agent::que(&p2, &mut bl, &q2, steps, true) {
+                        Ok(r) => {
+                            crate::session::append_lab(&bl.dir, &q2, r.answer.trim());
+                            crate::tasks::update(id, |t| {
+                                let stopped = t.stop.load(std::sync::atomic::Ordering::SeqCst);
+                                t.status = if stopped { "stopped" } else { "done" };
+                                t.steps = r.steps;
+                                t.secs = r.secs;
+                                t.answer = r.answer.clone();
+                            });
+                        }
+                        Err(e) => crate::tasks::update(id, |t| {
+                            t.status = "failed";
+                            t.answer = e;
+                        }),
+                    }
+                    eprintln!("\n  background task #{id} finished: /open {id} to read it");
+                });
+                eprintln!(
+                    "  #{id} runs in the background · /agents lists it · /open {id} to read it"
+                );
+            }
             Line::Ask(q) => {
+                // a question to another agent of this session: its own lab and conversation
+                let other = (focus != main).then(|| crate::tasks::get(focus)).flatten();
+                if let Some(t) = &other {
+                    if t.status == "running" {
+                        eprintln!(
+                            "  #{} is still running; /agents shows it, /back returns",
+                            t.id
+                        );
+                        continue;
+                    }
+                }
+                let mut tl = match &other {
+                    Some(t) => match lab::Lab::open(t.lab.clone(), l.allow_install) {
+                        Ok(mut x) => {
+                            x.live = true;
+                            x.interactive = l.interactive;
+                            x.here = l.here;
+                            x.allow_net = l.allow_net;
+                            Some(x)
+                        }
+                        Err(e) => {
+                            eprintln!("  #{}: {e}", t.id);
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
+                let th = other.as_ref().map(|t| crate::session::history(&t.lab));
+                let target = tl.as_mut().unwrap_or(&mut l);
+                let context = crate::session::with_context(th.as_deref().unwrap_or(&hist), q);
+                let w = crate::tasks::work_for(focus);
                 // Ctrl-C stops this question, not pacwiz
                 let int = agent::Interrupt::arm();
-                let got = agent::que(
-                    &p,
-                    &mut l,
-                    &crate::session::with_context(&hist, q),
-                    steps,
-                    false,
-                );
+                let got = agent::que(&p, target, &context, steps, false);
                 drop(int);
+                drop(w);
                 match got {
                     Ok(r) => {
-                        println!("{}", r.answer.trim());
-                        crate::session::append(home, &l.dir, q, r.answer.trim());
-                        hist.push((q.to_string(), r.answer.trim().to_string()));
+                        let a = r.answer.trim().to_string();
+                        println!("{}", crate::fmt::answer(&a, crate::fmt::color(true)));
+                        if other.is_some() {
+                            crate::session::append_lab(&target.dir, q, &a);
+                        } else {
+                            crate::session::append(home, &target.dir, q, &a);
+                            hist.push((q.to_string(), a.clone()));
+                        }
+                        crate::tasks::update(focus, |t| {
+                            t.steps += r.steps;
+                            t.secs += r.secs;
+                            t.answer = a.clone();
+                            if t.kind != "main" {
+                                t.status = "done";
+                            }
+                        });
+                        let c = crate::fmt::color(false);
                         eprintln!(
-                            "\n  [{} steps, {} tokens in, {} out, {:.1} s] {}\n",
-                            r.steps,
-                            r.tin,
-                            r.tout,
-                            r.secs,
-                            status(&p, &l)
+                            "\n{}\n",
+                            crate::fmt::status(
+                                r.steps,
+                                r.tin,
+                                r.tout,
+                                r.secs,
+                                &status(&p, target),
+                                c
+                            )
                         );
                     }
                     Err(e) => eprintln!("  {e}\n"),
@@ -308,6 +432,39 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             }
         }
     }
+}
+
+/// One agent's conversation so far: each question and answer, then its latest steps if it is
+/// still running.
+fn transcript(t: &crate::tasks::Task) -> String {
+    let c = crate::fmt::color(false);
+    let mut s = format!(
+        "\n  ── #{} {} · {} · lab {}\n",
+        t.id,
+        t.kind,
+        t.status,
+        t.lab.display()
+    );
+    let h = crate::session::history(&t.lab);
+    for (q, a) in &h {
+        s.push_str(&format!("\n› {q}\n{}\n", crate::fmt::answer(a, c)));
+    }
+    if h.is_empty() && !t.answer.is_empty() {
+        s.push_str(&format!(
+            "\n› {}\n{}\n",
+            t.question,
+            crate::fmt::answer(&t.answer, c)
+        ));
+    }
+    if t.status == "running" {
+        s.push_str(&format!("\n› {}\n", t.question));
+        for l in t.log.iter().rev().take(20).rev() {
+            s.push_str(l);
+            s.push('\n');
+        }
+        s.push_str("  … still running\n");
+    }
+    s
 }
 
 #[cfg(test)]
