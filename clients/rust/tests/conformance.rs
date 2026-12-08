@@ -15,7 +15,10 @@ fn conformance_and_que() {
         eprintln!("skip: jarviz program not found");
         return;
     };
-    assert_eq!(j.tools().unwrap(), ["find", "help", "run", "skill", "updates"]);
+    assert_eq!(
+        j.tools().unwrap(),
+        ["find", "help", "run", "skill", "updates"]
+    );
     let r = j.run("cat(6 * 7)").unwrap();
     assert_eq!((r.text.as_str(), r.is_error), ("42", false));
     let e = j.run("stop('boom')").unwrap();
