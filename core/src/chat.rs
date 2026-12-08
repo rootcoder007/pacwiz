@@ -12,6 +12,7 @@ pub const HELP: &str = "  /model [NAME]   show or switch the model (e.g. /model 
   /net            give the model's code network access (on or off; installs always have it)
   /new            start a fresh session (a new lab, no earlier questions)
   /memory         the notes the model keeps between sessions
+  /approvals [M]  show or set: ask (every step), auto (asks about risky steps), off
   /up             what is out of date on this machine
   /repos          copies of this repository, and which one is real
   /skills         skills the model can read
@@ -33,6 +34,7 @@ pub enum Line<'a> {
     Repos,
     Skills,
     Memory,
+    Approvals(Option<&'a str>),
     Setup,
     Unknown(&'a str),
     Ask(&'a str),
@@ -59,6 +61,7 @@ pub fn parse(s: &str) -> Line<'_> {
         "repos" => Line::Repos,
         "skills" => Line::Skills,
         "memory" => Line::Memory,
+        "approvals" => Line::Approvals(Some(arg).filter(|a| !a.is_empty())),
         "setup" => Line::Setup,
         _ => Line::Unknown(cmd),
     }
@@ -196,6 +199,14 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 for s in &sk {
                     eprintln!("  {:<28} {}", s.name, s.description);
                 }
+            }
+            Line::Approvals(m) => {
+                match m {
+                    Some(v @ ("ask" | "auto" | "off")) => std::env::set_var("PACWIZ_APPROVALS", v),
+                    Some(v) => eprintln!("  {v}? ask, auto or off"),
+                    None => {}
+                }
+                eprintln!("  approvals: {}", crate::approvals::mode());
             }
             Line::Memory => {
                 let m = crate::session::memory(home);

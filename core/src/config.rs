@@ -21,10 +21,10 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "1",
     ),
     (
-        "confirm",
-        "PACWIZ_CONFIRM",
-        "1 asks you before every run and install the model wants",
-        "0",
+        "approvals",
+        "PACWIZ_APPROVALS",
+        "ask (every run and install), auto (a safety check; asks only about risky steps), off",
+        "auto",
     ),
     (
         "net",

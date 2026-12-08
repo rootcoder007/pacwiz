@@ -64,7 +64,7 @@ pub fn que(
     let mut res = if prov.kind == Kind::Claude {
         que_claude(prov, lab, q)?
     } else {
-        let defs = tools::defs(lab.allow_install, lab.allow_update);
+        let _ctx = crate::approvals::Ctx::new(q, prov);
         let mut msgs = prov.start(q);
         let sys = system();
         let mut res = Res::default();
@@ -77,6 +77,8 @@ pub fn que(
                 break;
             }
             res.steps += 1;
+            // the tools follow what the user allowed so far (request_permission can add some)
+            let defs = tools::defs(lab.allow_install, lab.allow_update);
             let t = prov.step(&sys, &defs, &mut msgs)?;
             res.tin += t.tin;
             res.tout += t.tout;

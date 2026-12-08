@@ -163,34 +163,6 @@ pub fn outcome(lab: &Lab, q: &str, answer: &str) -> Value {
     o
 }
 
-/// Before a run or install with the `confirm` setting on: show what will happen, ask in the
-/// terminal. Without a terminal nothing can say yes, so the answer is no.
-pub fn confirm(name: &str, args: &Value) -> bool {
-    if std::env::var("PACWIZ_CONFIRM").map_or(true, |v| v != "1") {
-        return true;
-    }
-    let what = match name {
-        "run" => {
-            let code = args["code"].as_str().unwrap_or("");
-            let lines: Vec<&str> = code.lines().take(30).collect();
-            format!(
-                "run {}:\n    {}{}",
-                args["lang"].as_str().unwrap_or("r"),
-                lines.join("\n    "),
-                if code.lines().count() > 30 {
-                    "\n    ..."
-                } else {
-                    ""
-                }
-            )
-        }
-        "install" => format!("install {}", args["pkgs"]),
-        _ => format!("{name} {args}"),
-    };
-    eprintln!("\n  the model wants to {what}");
-    crate::sys::ask("  allow it?")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

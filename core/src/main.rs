@@ -18,6 +18,8 @@ usage:
   pacwiz que -c QUESTION                           continue the last session (its lab and earlier questions)
   pacwiz call TOOL [JSON] [--lab DIR] [--net]      run one tool here and print the result as JSON (local tools
                                                    for a cloud agent)
+  pacwiz bridge tools | SESSION_ID [--lab DIR]     Claude Managed Agents: the custom tool definitions, or
+                                                   run a session's tool calls here until it ends
   pacwiz memory [clear]                            the notes the model keeps between sessions
   pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
   pacwiz run [FILE|-]                              run R code in a new lab
@@ -465,6 +467,8 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_net = o.net;
             lab.allow_update = o.allow_update;
             lab.live = false;
+            // the names a Managed Agent uses (pacwiz_run) work too
+            let name = name.strip_prefix(pacwiz::bridge::PREFIX).unwrap_or(name);
             let (text, err) = pacwiz::tools::call(&mut lab, name, &args);
             println!(
                 "{}",
@@ -475,6 +479,29 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 ExitCode::SUCCESS
             })
+        }
+        // the laptop side of a Claude Managed Agents session: its custom tools run here
+        "bridge" => {
+            let mut lab = match o.lab {
+                Some(d) => lab::Lab::open(d, o.allow_install),
+                None => lab::Lab::new(&h, o.allow_install),
+            }
+            .map_err(|e| e.to_string())?;
+            lab.here = o.here;
+            lab.allow_net = o.net;
+            lab.allow_update = o.allow_update;
+            lab.interactive = sys::interactive();
+            if o.rest.first().map_or(true, |a| a == "tools") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&pacwiz::bridge::tools_json(&lab))
+                        .unwrap_or_default()
+                );
+                let _ = std::fs::remove_dir_all(&lab.dir);
+                return Ok(ExitCode::SUCCESS);
+            }
+            pacwiz::bridge::run(&o.rest[0], &mut lab)?;
+            Ok(ExitCode::SUCCESS)
         }
         "memory" => {
             let f = pacwiz::session::memory_path(&h);
