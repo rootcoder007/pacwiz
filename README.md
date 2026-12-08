@@ -6,6 +6,14 @@ and answers with the numbers and the code. Every step is recorded and can be rep
 `jarviz up` checks and updates every package manager on the machine; `jarviz add` installs
 R packages from CRAN, r-universe or GitHub with their dependencies.
 
+Install (Linux and macOS; Windows: `irm https://raw.githubusercontent.com/rootcoder007/jarviz/main/install.ps1 | iex`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rootcoder007/jarviz/main/install.sh | sh
+```
+
+Until the first release, the script builds from source (it needs Rust and git).
+
 ```sh
 jarviz que "Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?"
 jarviz que --allow-install "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"
