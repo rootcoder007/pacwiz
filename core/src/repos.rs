@@ -120,6 +120,141 @@ fn status_count(dir: &Path) -> usize {
     }
 }
 
+/// Read many copies with a shared queue: as many workers as the machine has cores (two per core,
+/// git mostly waits on the disk), so one slow copy holds up only its own worker.
+fn read_all(dirs: &[PathBuf], cache: &serde_json::Map<String, Value>) -> Vec<Copy> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let n = std::thread::available_parallelism()
+        .map_or(4, |n| n.get() * 2)
+        .clamp(4, 32);
+    let next = AtomicUsize::new(0);
+    let out = std::sync::Mutex::new(vec![None; dirs.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..n.min(dirs.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(d) = dirs.get(i) else { break };
+                let c = cached(d, cache).or_else(|| read(d));
+                out.lock().unwrap()[i] = c;
+            });
+        }
+    });
+    out.into_inner().unwrap().into_iter().flatten().collect()
+}
+
+/// The worktrees of a full clone, wherever they are (`git worktree list`).
+fn worktrees(dir: &Path) -> Vec<PathBuf> {
+    git(dir, &["worktree", "list", "--porcelain"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .filter(|p| p != dir)
+        .collect()
+}
+
+/// The git folder of a copy (a worktree's .git is a file naming it), and the shared one.
+fn git_dirs(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let g = dir.join(".git");
+    let gd = if g.is_dir() {
+        g
+    } else {
+        let s = std::fs::read_to_string(&g).ok()?;
+        let p = PathBuf::from(s.trim().strip_prefix("gitdir:")?.trim());
+        if p.is_absolute() {
+            p
+        } else {
+            dir.join(p)
+        }
+    };
+    let common = std::fs::read_to_string(gd.join("commondir"))
+        .ok()
+        .map(|c| gd.join(c.trim()))
+        .unwrap_or_else(|| gd.clone());
+    Some((gd, common))
+}
+
+/// When git last wrote what a copy's record depends on: HEAD, the index, the refs, the config.
+/// The same stamp means the same record, except for changed files, which are read every time.
+// ponytail: a branch nested in a folder (refs/heads/feat/x) does not change refs/heads'
+// time; the record is then stale until anything else changes. Walk refs/ if it matters.
+fn stamp(dir: &Path) -> Option<String> {
+    let (gd, common) = git_dirs(dir)?;
+    let t = |p: PathBuf| {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos())
+    };
+    let parts = [
+        t(gd.join("HEAD")),
+        t(gd.join("index")),
+        t(common.join("packed-refs")),
+        t(common.join("refs/heads")),
+        t(common.join("refs/remotes/origin")),
+        t(common.join("refs/stash")),
+        t(common.join("FETCH_HEAD")),
+        t(common.join("config")),
+    ];
+    Some(
+        parts
+            .iter()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join("-"),
+    )
+}
+
+fn cache_path(home: &Path) -> PathBuf {
+    home.join("repos-cache.json")
+}
+
+fn load_cache(home: &Path) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(cache_path(home))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn save_cache(home: &Path, c: &serde_json::Map<String, Value>) {
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(cache_path(home), Value::Object(c.clone()).to_string());
+}
+
+fn to_json(c: &Copy) -> Value {
+    json!({"remote": c.remote, "root": c.root, "branch": c.branch, "head": c.head, "when": c.when,
+           "stashes": c.stashes, "unpushed": c.unpushed, "unpushed_all": c.unpushed_all,
+           "default": c.default, "behind": c.behind, "ahead": c.ahead, "worktree": c.worktree})
+}
+
+/// A copy from the cache when its stamp is unchanged; its changed files are counted afresh.
+fn cached(dir: &Path, cache: &serde_json::Map<String, Value>) -> Option<Copy> {
+    let e = cache.get(&dir.display().to_string())?;
+    if e["stamp"].as_str()? != stamp(dir)? {
+        return None;
+    }
+    let j = &e["copy"];
+    let n = |k: &str| j[k].as_u64().unwrap_or(0) as usize;
+    Some(Copy {
+        path: dir.to_path_buf(),
+        remote: j["remote"].as_str().map(String::from),
+        root: j["root"].as_str()?.to_string(),
+        branch: j["branch"].as_str().unwrap_or("").to_string(),
+        head: j["head"].as_str().unwrap_or("").to_string(),
+        when: j["when"].as_i64().unwrap_or(0),
+        dirty: status_count(dir),
+        stashes: n("stashes"),
+        unpushed: n("unpushed"),
+        unpushed_all: n("unpushed_all"),
+        default: j["default"].as_str().map(String::from),
+        behind: n("behind"),
+        ahead: n("ahead"),
+        worktree: j["worktree"].as_bool().unwrap_or(false),
+    })
+}
+
 /// Read one copy. None when the folder is not a repository with at least one commit.
 pub fn read(dir: &Path) -> Option<Copy> {
     let head = git(dir, &["rev-parse", "HEAD"])?;
@@ -364,15 +499,28 @@ fn pick_main(copies: &[Copy], chosen: Option<&PathBuf>) -> usize {
 pub fn group(home: &Path, dirs: &[PathBuf]) -> Vec<Group> {
     let chosen = mains(home);
     let mut by: BTreeMap<String, Vec<Copy>> = BTreeMap::new();
-    // ponytail: 8 copies at a time; each runs about ten short git commands
-    for chunk in dirs.chunks(8) {
-        let read: Vec<Option<Copy>> = std::thread::scope(|s| {
-            let hs: Vec<_> = chunk.iter().map(|d| s.spawn(|| read(d))).collect();
-            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
-        });
-        for c in read.into_iter().flatten() {
-            by.entry(c.root.clone()).or_default().push(c);
+    let mut cache = load_cache(home);
+    let mut copies = read_all(dirs, &cache);
+    // worktrees kept outside the folders searched: each full clone knows where its are
+    let mut seen: std::collections::BTreeSet<PathBuf> = dirs.iter().cloned().collect();
+    let extra: Vec<PathBuf> = copies
+        .iter()
+        .filter(|c| !c.worktree)
+        .flat_map(|c| worktrees(&c.path))
+        .filter(|p| p.is_dir() && seen.insert(p.clone()))
+        .collect();
+    copies.extend(read_all(&extra, &cache));
+    for c in &copies {
+        if let Some(st) = stamp(&c.path) {
+            cache.insert(
+                c.path.display().to_string(),
+                json!({"stamp": st, "copy": to_json(c)}),
+            );
         }
+    }
+    save_cache(home, &cache);
+    for c in copies {
+        by.entry(c.root.clone()).or_default().push(c);
     }
     by.into_iter()
         .map(|(root, mut copies)| {
@@ -794,6 +942,43 @@ mod tests {
         ] {
             assert_eq!(norm_remote(u), "github.com/Owner/Repo", "{u}");
         }
+    }
+
+    #[test]
+    fn worktrees_elsewhere_are_found_and_records_are_cached() {
+        let t = std::env::temp_dir().join(format!("pacwiz-wt-{}", crate::lab::now_id()));
+        let (work, away, home) = (t.join("work"), t.join("away"), t.join("home"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&away).unwrap();
+        let p = work.join("proj");
+        sh(&work, &["init", "-q", "-b", "main", "proj"]);
+        commit(&p, "a");
+        sh(
+            &p,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                away.join("side").to_str().unwrap(),
+            ],
+        );
+        // only work/ is searched, yet the worktree in away/ belongs to the project
+        let g = group(&home, &scan(std::slice::from_ref(&work), 3));
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].copies.len(), 2, "{:?}", g[0].copies);
+        assert!(g[0]
+            .copies
+            .iter()
+            .any(|c| c.worktree && c.path.ends_with("side")));
+        // the second read comes from the cache, and still sees a file changed since
+        assert!(cache_path(&home).is_file());
+        std::fs::write(p.join("new.txt"), "x").unwrap();
+        let g = group(&home, &scan(std::slice::from_ref(&work), 3));
+        let main = g[0].copies.iter().find(|c| !c.worktree).unwrap();
+        assert_eq!(main.dirty, 1);
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]
