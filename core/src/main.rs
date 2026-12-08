@@ -378,7 +378,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             if !o.quiet && !o.json {
                 eprintln!("checking package managers (read-only) ...");
             }
-            let (txt, js) = up::report(&up::check(&o.rest));
+            let (txt, js) = up::report_c(&up::check(&o.rest), !o.json && pacwiz::fmt::color(true));
             let _ = std::fs::create_dir_all(h.join("up"));
             let _ = std::fs::write(h.join("up").join("last"), lab::now_id());
             if o.json {

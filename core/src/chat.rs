@@ -262,7 +262,10 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 focus = main;
                 eprintln!("  {}", status(&p, &l));
             }
-            Line::Up => eprint!("{}", up::report(&up::check(&[])).0),
+            Line::Up => eprint!(
+                "{}",
+                up::report_c(&up::check(&[]), crate::fmt::color(false)).0
+            ),
             Line::Repos => {
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let g = repos::group(home, &repos::scan(&repos::roots(&cwd), 3));

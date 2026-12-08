@@ -562,6 +562,19 @@ fn check_managers(sel: &[String]) -> Vec<Found> {
 }
 
 pub fn report(fs: &[Found]) -> (String, Value) {
+    report_c(fs, false)
+}
+
+/// As report, coloured for a terminal when `c`: the manager bold, what it covers dim, what is
+/// out of date in red, up to date in green.
+pub fn report_c(fs: &[Found], c: bool) -> (String, Value) {
+    let p = |code: &str, s: &str| {
+        if c {
+            format!("{code}{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
+    };
     let mut s = String::new();
     let mut js = vec![];
     let total: usize = fs.iter().map(|f| f.items.len()).sum();
@@ -577,24 +590,34 @@ pub fn report(fs: &[Found]) -> (String, Value) {
             ),
             Some(_) => "up to date".into(),
         };
+        let st = if state.ends_with("outdated") {
+            p("\x1b[1;38;2;224;83;58m", &state)
+        } else if state == "up to date" {
+            p("\x1b[38;2;126;198;124m", &state)
+        } else {
+            p("\x1b[2m", &state)
+        };
         s.push_str(&format!(
-            "{:<8} {:<40} {}{}\n",
-            m.name,
-            m.what,
-            state,
-            if m.root {
-                "  [needs root]"
-            } else if m.heavy {
-                "  [only when named]"
-            } else {
-                ""
-            }
+            "{} {} {}{}\n",
+            p("\x1b[1m", &format!("{:<8}", m.name)),
+            p("\x1b[2m", &format!("{:<40}", m.what)),
+            st,
+            p(
+                "\x1b[2m",
+                if m.root {
+                    "  [needs root]"
+                } else if m.heavy {
+                    "  [only when named]"
+                } else {
+                    ""
+                }
+            )
         ));
         for i in f.items.iter().take(12) {
             let arrow = if i.from.is_empty() && i.to.is_empty() {
                 String::new()
             } else {
-                format!("{} -> {}", i.from, i.to)
+                format!("{} {} {}", p("\x1b[2m", &i.from), p("\x1b[2m", "→"), i.to)
             };
             s.push_str(&format!("           {:<32} {}\n", i.name, arrow));
         }
@@ -605,7 +628,8 @@ pub fn report(fs: &[Found]) -> (String, Value) {
                        "items": f.items.iter().map(|i| json!({"name": i.name, "from": i.from, "to": i.to})).collect::<Vec<_>>()}));
     }
     s.push_str(&format!(
-        "\n{total} updates found across {} package managers.\n",
+        "\n{} updates found across {} package managers.\n",
+        p("\x1b[1m", &total.to_string()),
         fs.len()
     ));
     (s, json!({"managers": js, "total": total}))
