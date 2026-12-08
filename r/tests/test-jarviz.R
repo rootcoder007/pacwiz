@@ -1,6 +1,7 @@
 library(jarviz)
 
 if (!nzchar(jarviz:::core())) {
+  if (identical(Sys.getenv("JARVIZ_REQUIRE_CORE"), "1")) stop("JARVIZ_REQUIRE_CORE=1 but the jarviz program was not found")
   message("jarviz core not found: skipping tests that need it")
   stopifnot(inherits(try(que("x"), silent = TRUE), "try-error"))
 } else {

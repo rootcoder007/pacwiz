@@ -83,6 +83,24 @@ md <- c(
               rv$peers$load_over_bare_ms, rv$peers$size_mb))
   },
   "",
+  "## Every ecosystem: related packages, measured the same way (bench/eco.py)",
+  "",
+  if (!file.exists("bench/out/eco.json")) "Not run yet." else {
+    ec <- jsonlite::fromJSON("bench/out/eco.json", simplifyVector = FALSE)
+    cell <- function(x) if (is.null(x)) "" else as.character(x)
+    tbl <- function(rows, cols, head) c(paste0("| ", paste(head, collapse = " | "), " |"),
+      paste0("|", paste(rep("---", length(head)), collapse = "|"), "|"),
+      vapply(rows, function(r) paste0("| ", paste(vapply(cols, function(k) if (isTRUE(r$ok) || k == "package" || k == "client") cell(r[[k]]) else if (k == cols[2]) "failed to install" else "", ""), collapse = " | "), " |"), ""))
+    c(sprintf("Run %s on %s. Each package in its own fresh environment.", ec$date, ec$machine), "",
+      "### PyPI", "", tbl(ec$pypi, c("package", "deps", "size_mb", "import_ms", "over_bare_ms"), c("package", "dependencies", "installed MB", "import ms", "over bare Python ms")), "",
+      "### npm", "", tbl(ec$npm, c("package", "deps", "size_mb", "import_ms"), c("package", "dependencies", "node_modules MB", "import ms")), "",
+      "### crates.io (resolved dependency graph, no build)", "", tbl(ec$crates, c("package", "deps"), c("crate", "dependencies")), "",
+      "### Go modules (resolved module graph)", "", tbl(ec$go, c("package", "deps"), c("module", "dependencies")), "",
+      "### jarviz clients: start, connect, run one R call, stop (median of 5)", "",
+      sprintf("Bare `Rscript -e cat(1)`: %s ms.", ec$bare_rscript_ms), "",
+      tbl(ec$clients, c("client", "ms"), c("client", "ms")))
+  },
+  "",
   "## Acceptance: rebuild crimlab reference values (no model, no hand edits)",
   "",
   if (is.null(crim)) "Not run yet." else c(

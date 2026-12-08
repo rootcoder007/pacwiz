@@ -67,7 +67,8 @@ jobs:
         shell: bash
         run: |
           chmod +x bin/jarviz* || true
-          echo "JARVIZ_CORE=$PWD/bin/jarviz$([ "$RUNNER_OS" = Windows ] && echo .exe)" >> "$GITHUB_ENV"
+          core="$PWD/bin/jarviz"; [ "$RUNNER_OS" = Windows ] && core="$(cygpath -w "$PWD/bin/jarviz.exe")"
+          echo "JARVIZ_CORE=$core" >> "$GITHUB_ENV"
           echo '[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]' > mock.json
       - name: go
         working-directory: clients/go
@@ -161,9 +162,10 @@ jobs:
         shell: bash
         run: |
           chmod +x bin/jarviz* || true
-          export JARVIZ_CORE="$PWD/bin/jarviz$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+          export JARVIZ_CORE="$PWD/bin/jarviz"; [ "$RUNNER_OS" = Windows ] && export JARVIZ_CORE="$(cygpath -w "$PWD/bin/jarviz.exe")"
+          test -f "$JARVIZ_CORE" || { echo "core missing: $JARVIZ_CORE"; exit 1; }
           R CMD build r
-          R CMD check --as-cran --no-manual jarviz_*.tar.gz
+          JARVIZ_REQUIRE_CORE=1 R CMD check --as-cran --no-manual jarviz_*.tar.gz
       - name: check without core
         shell: bash
         run: JARVIZ_CORE= R CMD check --no-manual jarviz_*.tar.gz
