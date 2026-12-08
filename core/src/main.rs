@@ -1,4 +1,4 @@
-use jarviz::{agent, config, lab, mcp, ollama, prov, skills, sys, up};
+use jarviz::{agent, banner, config, lab, mcp, ollama, prov, skills, sys, up};
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -94,7 +94,7 @@ fn main() -> ExitCode {
 
 fn go(args: &[String]) -> Result<ExitCode, String> {
     config::apply(&lab::home());
-    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let cmd = args.first().map(String::as_str).unwrap_or("banner");
     let o = opts(args.get(1..).unwrap_or(&[]))?;
     let h = lab::home();
     match cmd {
@@ -291,6 +291,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         "model" => {
             println!("{}", prov::Prov::parse(o.model.as_deref())?.label());
+            Ok(ExitCode::SUCCESS)
+        }
+        "banner" => {
+            banner::show();
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
