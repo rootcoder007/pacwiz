@@ -325,12 +325,25 @@ fn wordmark(color: bool) -> Vec<String> {
         .collect()
 }
 
-/// The opening of the interactive screen: the wordmark, then one framed panel with the plate on
-/// the left and `facts` on the right (label, value). `title` sits in the top border, `hint` in
-/// the bottom one. Narrow terminals get the facts without the plate.
+/// Text cut to `n` visible characters, with … where it was cut.
+fn fit(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(n.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    }
+}
+
+/// The opening of the interactive screen: the wordmark, then one framed panel as wide as the
+/// terminal: the plate, then `facts` (label, value), then a divider and `side` (label, value:
+/// recent questions, tips). `title` sits in the top border, `hint` in the bottom one. Narrower
+/// terminals drop the side column, then the plate; text that does not fit ends in ….
 pub fn welcome(
     title: &str,
     facts: &[(String, String)],
+    side: &[(String, String)],
     hint: &str,
     cols: usize,
     color: bool,
@@ -342,64 +355,77 @@ pub fn welcome(
     };
     let mut out = wordmark(color);
     out.push(String::new());
-    let w = cols.clamp(60, 150) - 2;
-    let plate: Vec<String> = if w >= 96 {
+    let w = cols.clamp(60, 240) - 2;
+    let plate: Vec<String> = if w >= 100 {
         cut(&PLATE, &REDS, LAST, color)
     } else {
         vec![]
     };
     let pw = plate.first().map_or(0, |l| shown(l));
-    let label_w = facts
-        .iter()
-        .map(|(k, _)| k.chars().count())
-        .max()
-        .unwrap_or(0);
-    // as wide as its content (and the title and hint), never wider than the terminal
-    let content = facts
+    let lw = |v: &[(String, String)]| v.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
+    let (flw, slw) = (lw(facts), lw(side));
+    // inside the frame: 1 space, plate, 3 spaces, facts, then " │ " and the side column
+    let inner = w - 2;
+    let after_plate = inner - pw - if pw > 0 { 3 } else { 0 };
+    let fact_need = facts
         .iter()
         .map(|(_, v)| v.chars().count())
         .max()
         .unwrap_or(0)
-        + label_w
+        + flw
         + 2;
-    let want = (2 + pw + if pw > 0 { 3 } else { 0 } + content + 3)
-        .max(shown(title) + 6)
-        .max(shown(hint) + 6);
-    let w = w.min(want);
-    let rows: Vec<String> = facts
-        .iter()
-        .map(|(k, v)| {
-            let room = (w - 4 - pw - if pw > 0 { 3 } else { 0 }).saturating_sub(label_w + 2);
-            let v: String = v.chars().take(room).collect();
-            if k.is_empty() {
-                format!("{}  {c}{v}{o}", " ".repeat(label_w))
-            } else {
-                format!("{r}{k:<label_w$}{o}  {c}{v}{o}")
-            }
-        })
-        .collect();
-    let n = plate.len().max(rows.len());
-    let top = plate.len().saturating_sub(rows.len()) / 2;
-    let t = format!(" {title} ");
+    let show_side = !side.is_empty() && after_plate >= fact_need.min(after_plate * 3 / 5) + 30;
+    let fw = if show_side {
+        fact_need.min(after_plate * 3 / 5)
+    } else {
+        after_plate
+    };
+    let sw = if show_side { after_plate - fw - 3 } else { 0 };
+    let cell = |k: &str, v: &str, lw: usize, width: usize| -> String {
+        let v = fit(v, width.saturating_sub(lw + 2));
+        let body = if k.is_empty() {
+            format!("{}  {c}{v}{o}", " ".repeat(lw))
+        } else {
+            format!("{r}{k:<lw$}{o}  {c}{v}{o}")
+        };
+        let pad = width.saturating_sub(shown(&body));
+        format!("{body}{}", " ".repeat(pad))
+    };
+    let frows: Vec<String> = facts.iter().map(|(k, v)| cell(k, v, flw, fw)).collect();
+    let srows: Vec<String> = side.iter().map(|(k, v)| cell(k, v, slw, sw)).collect();
+    let body = frows.len().max(srows.len());
+    let n = plate.len().max(body);
+    let top = plate.len().saturating_sub(body) / 2;
+    let t = format!(" {} ", fit(title, w.saturating_sub(6)));
     out.push(format!(
         "{b}╭─{o}{c}{t}{o}{b}{}╮{o}",
         "─".repeat(w.saturating_sub(shown(&t) + 1))
     ));
     for i in 0..n {
         let p = plate.get(i).cloned().unwrap_or_else(|| " ".repeat(pw));
-        let f = i
-            .checked_sub(top)
-            .and_then(|j| rows.get(j))
+        let j = i.checked_sub(top);
+        let f = j
+            .and_then(|j| frows.get(j))
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_else(|| " ".repeat(fw));
         let gap = if pw > 0 { "   " } else { "" };
-        let used = 1 + pw + gap.len() + shown(&f);
-        out.push(format!(
-            "{b}│{o} {p}{gap}{f}{}{b}│{o}",
-            " ".repeat(w.saturating_sub(used))
-        ));
+        let mut line = format!("{p}{gap}{f}");
+        if show_side {
+            let sdv = if j.is_some_and(|j| j < body) {
+                "│"
+            } else {
+                " "
+            };
+            let sr = j
+                .and_then(|j| srows.get(j))
+                .cloned()
+                .unwrap_or_else(|| " ".repeat(sw));
+            line.push_str(&format!(" {b}{sdv}{o} {sr}"));
+        }
+        let pad = (inner + 1).saturating_sub(shown(&line));
+        out.push(format!("{b}│{o} {line}{}{b}│{o}", " ".repeat(pad)));
     }
-    let h = format!(" {hint} ");
+    let h = format!(" {} ", fit(hint, w.saturating_sub(6)));
     out.push(format!(
         "{b}╰{}{o}{d}{h}{o}{b}─╯{o}",
         "─".repeat(w.saturating_sub(shown(&h) + 1))

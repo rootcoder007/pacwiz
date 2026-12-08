@@ -2,7 +2,7 @@
 # Install pacwiz into ~/.local/bin (no sudo):
 #   curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 # Downloads the release for this system (or, until there is one, the newest build of main: the
-# dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust and git are installed (under a minute), with a progress bar.
+# dev pre-release) and checks its SHA-256 (about a second). With neither, builds from source when Rust is installed (with git, or the source archive without it) (under a minute), with a progress bar.
 # Settings: PACWIZ_VERSION (latest, dev or a version; default latest), PACWIZ_BIN_DIR (default
 # ~/.local/bin), PACWIZ_FROM_SOURCE=1 (compile even when a build exists).
 set -eu
@@ -242,15 +242,21 @@ if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/
   printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/pacwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"
   say ""
   install -m 0755 "${tmp}/pacwiz" "${BIN_DIR}/pacwiz"
-elif have cargo && have git; then
+elif have cargo; then
   say "  ${D}No build for ${asset} to download, so pacwiz is compiled from source (under a minute).${O}"
-  step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
+  if have git; then
+    step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
+  else
+    # no git: the same source as an archive
+    mkdir -p "$tmp/src"
+    step "Fetching source" "${tmp}/clone.log" 0 none - -- sh -c "curl -fsSL https://codeload.github.com/$REPO/tar.gz/HEAD | tar -xz -C /src --strip-components=1"
+  fi
   # crates this machine will compile (the lock file also lists other platforms' crates)
   total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
   step "Building" "${tmp}/build.log" "${total}" crates - -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
   install -m 0755 "$tmp/src/core/target/quick/pacwiz" "$BIN_DIR/pacwiz"
 else
-  die "no release for $asset yet, and building from source needs Rust (https://rustup.rs) and git"
+  die "no release for $asset yet, and building from source needs Rust (https://rustup.rs)"
 fi
 say "  ${A}✓${O} Installed $BIN_DIR/pacwiz ${D}($(($(now) - start))s in all)${O}"
 

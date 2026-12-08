@@ -1,10 +1,14 @@
-//! Bring over what other agents already know: Claude Code, Codex and Hermes Agent.
+//! Bring over what other agents already know: Claude Code, Codex, Hermes Agent, Cursor and
+//! OpenCode.
 //!
 //! - memories: ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.hermes/memories/{MEMORY,USER}.md, copied
 //!   to PACWIZ_HOME/imported/ and shown to the model after its own notes;
 //! - MCP servers: ~/.claude.json, ~/.codex/config.toml, ~/.hermes/config.yaml, into mcp.json;
-//! - API keys pacwiz knows (provider keys only): ~/.hermes/.env, ~/.codex/auth.json, into keys.env;
-//! - the model, when pacwiz has none set: Codex's or Hermes's.
+//! - API keys pacwiz knows (provider keys only): ~/.hermes/.env, ~/.codex/auth.json,
+//!   ~/.local/share/opencode/auth.json, into keys.env;
+//! - the model, when pacwiz has none set: OpenCode's, Codex's or Hermes's.
+//!
+//! Cursor: its MCP servers (~/.cursor/mcp.json). OpenCode: also AGENTS.md and its local servers.
 //!
 //! Skills need no copy: pacwiz reads Claude Code's, Hermes's and Codex's skill folders where they
 //! are. Nothing is copied without a yes; key values are never printed.
@@ -200,6 +204,27 @@ pub fn codex_toml(toml: &str) -> (Map<String, Value>, Option<String>) {
     (out, model)
 }
 
+/// JSONC to JSON: whole-line // comments dropped (enough for opencode.jsonc).
+fn uncomment(s: &str) -> String {
+    s.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// OpenCode's local servers ({"type": "local", "command": [cmd, args...], "environment": {...}})
+/// in the shape mcp.json uses. Remote ones are left out.
+pub fn opencode_mcp(m: &Map<String, Value>) -> Map<String, Value> {
+    m.iter()
+        .filter(|(_, v)| v["type"] == "local" && v["enabled"] != false)
+        .filter_map(|(n, v)| {
+            let cmd = v["command"].as_array()?;
+            let (first, rest) = cmd.split_first()?;
+            Some((n.clone(), json!({"command": first, "args": rest, "env": v.get("environment").cloned().unwrap_or(json!({}))})))
+        })
+        .collect()
+}
+
 /// MCP names pacwiz can use: letters, digits and _.
 fn mcp_name(n: &str) -> String {
     n.chars()
@@ -227,6 +252,11 @@ pub fn found(home: &Path) -> Vec<Item> {
             h.join(".hermes/memories/MEMORY.md"),
         ),
         ("Hermes", "hermes-USER", h.join(".hermes/memories/USER.md")),
+        (
+            "OpenCode",
+            "opencode-AGENTS",
+            h.join(".config/opencode/AGENTS.md"),
+        ),
     ] {
         if let Some(text) = read(p) {
             let mine = imported_dir(home).join(format!("{name}.md"));
@@ -258,6 +288,19 @@ pub fn found(home: &Path) -> Vec<Item> {
         .and_then(|j| j["mcpServers"].as_object().cloned())
     {
         mcp("Claude Code", m);
+    }
+    if let Some(m) = read(h.join(".cursor/mcp.json"))
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|j| j["mcpServers"].as_object().cloned())
+    {
+        mcp("Cursor", m);
+    }
+    let opencode = ["opencode.json", "opencode.jsonc"]
+        .iter()
+        .find_map(|f| read(h.join(".config/opencode").join(f)))
+        .and_then(|s| serde_json::from_str::<Value>(&uncomment(&s)).ok());
+    if let Some(m) = opencode.as_ref().and_then(|j| j["mcp"].as_object()) {
+        mcp("OpenCode", opencode_mcp(m));
     }
     let codex = read(h.join(".codex/config.toml")).map(|t| codex_toml(&t));
     if let Some((m, _)) = &codex {
@@ -301,9 +344,38 @@ pub fn found(home: &Path) -> Vec<Item> {
             key("Codex", "OPENAI_API_KEY", k);
         }
     }
+    // OpenCode: {"anthropic": {"type": "api", "key": "..."}, ...}
+    if let Some(a) = read(h.join(".local/share/opencode/auth.json"))
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    {
+        for (prov, name) in [
+            ("anthropic", "ANTHROPIC_API_KEY"),
+            ("openai", "OPENAI_API_KEY"),
+            ("openrouter", "OPENROUTER_API_KEY"),
+        ] {
+            if a[prov]["type"] == "api" {
+                if let Some(k) = a[prov]["key"].as_str() {
+                    key("OpenCode", name, k);
+                }
+            }
+        }
+    }
     // a model, only when pacwiz has none
     if std::env::var("PACWIZ_MODEL").is_err() && !crate::config::read(home).contains_key("model") {
-        if let Some(m) = codex.and_then(|c| c.1) {
+        let oc = opencode
+            .as_ref()
+            .and_then(|j| j["model"].as_str())
+            .and_then(|m| {
+                let (p, name) = m.split_once('/')?;
+                matches!(p, "anthropic" | "openai" | "openrouter" | "ollama")
+                    .then(|| format!("{p}:{name}"))
+            });
+        if let Some(m) = oc {
+            v.push(Item::Model {
+                from: "OpenCode",
+                model: m,
+            });
+        } else if let Some(m) = codex.and_then(|c| c.1) {
             v.push(Item::Model {
                 from: "Codex",
                 model: format!("openai:{m}"),
@@ -369,7 +441,9 @@ pub fn apply(home: &Path, it: &Item) -> Result<(), String> {
 pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
     let items = found(home);
     if items.is_empty() {
-        return Ok("nothing new to bring over from Claude Code, Codex or Hermes".into());
+        return Ok(
+            "nothing new to bring over from Claude Code, Codex, Hermes, Cursor or OpenCode".into(),
+        );
     }
     let ask = !yes && crate::sys::interactive();
     if !yes && !ask {
@@ -383,7 +457,7 @@ pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
         ));
     }
     let mut done = vec![];
-    for from in ["Claude Code", "Codex", "Hermes"] {
+    for from in ["Claude Code", "Codex", "Hermes", "Cursor", "OpenCode"] {
         let mine: Vec<&Item> = items.iter().filter(|i| i.from() == from).collect();
         if mine.is_empty() {
             continue;
@@ -456,5 +530,11 @@ mod tests {
         assert_eq!(m["docs"]["args"], json!(["-y", "docs-mcp"]));
         assert_eq!(m["docs"]["env"]["KEY"], "v");
         assert_eq!(mcp_name("chrome-devtools"), "chrome_devtools");
+        let oc: Value = serde_json::from_str(&uncomment("{\n// mine\n\"mcp\": {\"fs\": {\"type\": \"local\", \"command\": [\"npx\", \"-y\", \"fs-mcp\"], \"environment\": {\"A\": \"b\"}}, \"web\": {\"type\": \"remote\", \"url\": \"https://x\"}}}")).unwrap();
+        let m = opencode_mcp(oc["mcp"].as_object().unwrap());
+        assert_eq!(m.len(), 1);
+        assert_eq!(m["fs"]["command"], "npx");
+        assert_eq!(m["fs"]["args"], json!(["-y", "fs-mcp"]));
+        assert_eq!(m["fs"]["env"]["A"], "b");
     }
 }

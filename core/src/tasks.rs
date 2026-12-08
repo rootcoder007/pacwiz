@@ -38,6 +38,10 @@ pub fn arm(on: bool) {
     ARMED.with(|a| a.set(on));
 }
 
+pub fn armed() -> bool {
+    ARMED.with(Cell::get)
+}
+
 pub fn current() -> Option<usize> {
     CUR.with(Cell::get)
 }

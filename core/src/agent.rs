@@ -74,7 +74,7 @@ fn ctrl_c(on: bool) {
 /// The subtask tool: a question handed to a fresh model loop in a lab of its own.
 fn subtask_def() -> Value {
     json!({"name": "subtask",
-           "description": "Hand one self-contained part of the work to a helper: a fresh model loop with the same tools, in a lab of its own, that returns its answer and code. Use it for a check that should not see your reasoning (e.g. recompute a number another way) or a side question; the helper cannot start helpers of its own.",
+           "description": "Hand one self-contained part of the work to a helper: a fresh model loop with the same tools, in a lab of its own, that returns its answer and code. Use it for a check that should not see your reasoning (e.g. recompute a number another way), a side question, or when the user asks for subagents. Several subtask calls in one turn run at the same time. Helpers cannot start helpers of their own.",
            "schema": {"type": "object", "properties": {"question": {"type": "string", "description": "everything the helper needs: it sees nothing else"}}, "required": ["question"]}})
 }
 
@@ -191,21 +191,51 @@ pub fn que(
                 break;
             }
             let mut out = vec![];
-            for c in t.calls {
+            // two or more subtasks in one turn run at the same time, each on its own thread
+            let top = DEPTH.with(Cell::get) == 0;
+            let subs: Vec<usize> = (0..t.calls.len())
+                .filter(|&i| top && t.calls[i].name == "subtask")
+                .collect();
+            let mut done: Vec<Option<(String, bool, f64)>> = vec![None; t.calls.len()];
+            if subs.len() >= 2 {
+                let (parent, armed) = (crate::tasks::current(), crate::tasks::armed());
+                let shared: &Lab = lab;
+                std::thread::scope(|s| {
+                    let hs: Vec<_> = subs
+                        .iter()
+                        .map(|&i| {
+                            let args = &t.calls[i].args;
+                            s.spawn(move || {
+                                crate::tasks::arm(armed);
+                                let _w = parent.map(crate::tasks::work_for);
+                                let t1 = Instant::now();
+                                let (txt, err) = subtask(prov, shared, args, max_steps, quiet);
+                                (i, txt, err, t1.elapsed().as_secs_f64())
+                            })
+                        })
+                        .collect();
+                    for h in hs {
+                        if let Ok((i, txt, err, secs)) = h.join() {
+                            done[i] = Some((txt, err, secs));
+                        }
+                    }
+                });
+            }
+            for (i, c) in t.calls.into_iter().enumerate() {
                 let t1 = Instant::now();
-                let (txt, err) = if c.name == "subtask" && DEPTH.with(Cell::get) == 0 {
-                    subtask(prov, lab, &c.args, max_steps, quiet)
-                } else {
-                    tools::call(lab, &c.name, &c.args)
+                let (txt, err, secs) = match done[i].take() {
+                    Some(r) => r,
+                    None => {
+                        let (txt, err) = if c.name == "subtask" && top {
+                            subtask(prov, lab, &c.args, max_steps, quiet)
+                        } else {
+                            tools::call(lab, &c.name, &c.args)
+                        };
+                        (txt, err, t1.elapsed().as_secs_f64())
+                    }
                 };
                 let c2 = crate::fmt::color(false);
-                let line = crate::fmt::step(
-                    !err,
-                    &c.name,
-                    t1.elapsed().as_secs_f64(),
-                    &brief(&c.args),
-                    c2,
-                );
+                let line = crate::fmt::step(!err, &c.name, secs, &brief(&c.args), c2);
                 crate::tasks::note(line, quiet);
                 out.push((c, txt, err));
             }

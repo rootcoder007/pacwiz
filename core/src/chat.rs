@@ -199,7 +199,8 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             lab::home().display()
         ),
         &facts,
-        "/help commands · /new fresh session · Ctrl-D quit",
+        &side(home),
+        "/help commands · /agents · /new fresh session · Ctrl-D quit",
         cols,
         color,
     ) {
@@ -305,7 +306,40 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 }
             }
             Line::Unknown(c) => eprintln!("  no command /{c}; /help lists them"),
-            Line::Agents => eprintln!("{}", crate::tasks::table(focus)),
+            Line::Agents => {
+                let all = crate::tasks::all();
+                let table = crate::tasks::table(focus);
+                let mut lines = table.lines();
+                let head = lines.next().unwrap_or("");
+                let rows: Vec<String> = lines
+                    .take(all.len())
+                    .map(|l| l.chars().skip(1).collect())
+                    .collect();
+                let chosen = if sys::interactive() && rows.len() == all.len() {
+                    eprintln!("  {head}");
+                    let at = all.iter().position(|t| t.id == focus).unwrap_or(0);
+                    let got = pick(&rows, at);
+                    if got.is_none() {
+                        eprintln!("  (↑ ↓ and Enter to open one; Esc to stay)");
+                    }
+                    got
+                } else {
+                    eprintln!("{table}");
+                    None
+                };
+                if let Some(t) = chosen.and_then(|i| all.get(i)) {
+                    eprintln!("{}", transcript(t));
+                    focus = t.id;
+                    if t.id == main {
+                        eprintln!("  back in the main session");
+                    } else {
+                        eprintln!(
+                            "  talking to #{} now; /back returns to the main session",
+                            t.id
+                        );
+                    }
+                }
+            }
             Line::Back => {
                 focus = main;
                 eprintln!("  back to the main session");
@@ -435,6 +469,105 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
             }
         }
     }
+}
+
+/// Choose one of `rows` with ↑ ↓ (or j k, or its number) and Enter; Esc or q leaves. The
+/// terminal is put in raw mode for the choice and put back after. None where that is not
+/// possible (Windows, no terminal): the caller prints the list instead.
+#[cfg(unix)]
+fn pick(rows: &[String], start: usize) -> Option<usize> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let tty = || std::fs::File::open("/dev/tty").ok().map(Stdio::from);
+    let saved = Command::new("stty").arg("-g").stdin(tty()?).output().ok()?;
+    let saved = String::from_utf8_lossy(&saved.stdout).trim().to_string();
+    Command::new("stty")
+        .args(["-icanon", "-echo", "min", "1"])
+        .stdin(tty()?)
+        .status()
+        .ok()?;
+    let mut input = std::fs::File::open("/dev/tty").ok()?;
+    let c = crate::fmt::color(false);
+    let mut at = start.min(rows.len().saturating_sub(1));
+    let draw = |at: usize, again: bool| {
+        if again {
+            eprint!("\x1b[{}A", rows.len());
+        }
+        for (i, r) in rows.iter().enumerate() {
+            if i == at && c {
+                eprintln!("\r\x1b[2K\x1b[7m › {r} \x1b[0m");
+            } else {
+                eprintln!("\r\x1b[2K {} {r}", if i == at { "›" } else { " " });
+            }
+        }
+    };
+    draw(at, false);
+    let mut b = [0u8; 3];
+    let got = loop {
+        let n = input.read(&mut b).unwrap_or(0);
+        match &b[..n] {
+            [b'\r'] | [b'\n'] => break Some(at),
+            [b'q'] | [27] | [3] | [4] => break None,
+            [27, b'[', b'A'] | [b'k'] => at = at.saturating_sub(1),
+            [27, b'[', b'B'] | [b'j'] => at = (at + 1).min(rows.len() - 1),
+            [d] if d.is_ascii_digit() && ((d - b'0') as usize) < rows.len() => {
+                at = (d - b'0') as usize
+            }
+            [] => break None,
+            _ => {}
+        }
+        draw(at, true);
+    };
+    let _ = Command::new("stty").arg(&saved).stdin(tty()?).status();
+    got
+}
+
+#[cfg(not(unix))]
+fn pick(_: &[String], _: usize) -> Option<usize> {
+    None
+}
+
+/// The right-hand column of the opening panel: the last questions asked here, then tips.
+fn side(home: &Path) -> Vec<(String, String)> {
+    let mut labs: Vec<_> = std::fs::read_dir(home.join("labs"))
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    labs.sort();
+    let recent: Vec<String> = labs
+        .iter()
+        .rev()
+        .filter_map(|l| {
+            let j: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(l.join("que.json")).ok()?).ok()?;
+            let q = j["question"]
+                .as_str()?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!q.is_empty()).then_some(q)
+        })
+        .take(4)
+        .collect();
+    let mut v = vec![];
+    for (i, q) in recent.iter().enumerate() {
+        v.push((if i == 0 { "Recent" } else { "" }.to_string(), q.clone()));
+    }
+    if !recent.is_empty() {
+        v.push((String::new(), String::new()));
+    }
+    for (i, t) in [
+        "/agents: ↑ ↓ and Enter open one",
+        "/bg QUESTION: ask in the background",
+        "\"use subagents\": the model starts them",
+        "Ctrl-C stops a question, not pacwiz",
+        "pacwiz import: Claude Code, Codex…",
+    ]
+    .iter()
+    .enumerate()
+    {
+        v.push((if i == 0 { "Tips" } else { "" }.to_string(), t.to_string()));
+    }
+    v
 }
 
 /// One agent's conversation so far: each question and answer, then its latest steps if it is

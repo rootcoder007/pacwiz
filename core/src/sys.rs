@@ -230,6 +230,54 @@ pub fn run_attached(cmd: &[String]) -> bool {
 }
 
 /// After a failed build: offer to install the missing system packages. True if installed.
+/// `pacwiz add git`: git from the system's own package manager, after a yes. Commands that need
+/// root run through sudo, which asks for the password itself.
+pub fn install_git() -> Result<String, String> {
+    if crate::prov::on_path("git") {
+        return Ok("git is already installed".into());
+    }
+    let on = crate::prov::on_path;
+    let cmd: Vec<&str> = if cfg!(windows) {
+        vec![
+            "winget", "install", "--id", "Git.Git", "-e", "--source", "winget",
+        ]
+    } else if cfg!(target_os = "macos") {
+        if on("brew") {
+            vec!["brew", "install", "git"]
+        } else {
+            vec!["xcode-select", "--install"]
+        }
+    } else if on("apt-get") {
+        vec!["sudo", "apt-get", "install", "-y", "git"]
+    } else if on("dnf") {
+        vec!["sudo", "dnf", "install", "-y", "git"]
+    } else if on("pacman") {
+        vec!["sudo", "pacman", "-S", "--noconfirm", "git"]
+    } else if on("zypper") {
+        vec!["sudo", "zypper", "install", "-y", "git"]
+    } else if on("apk") {
+        vec!["sudo", "apk", "add", "git"]
+    } else {
+        return Err(
+            "no package manager pacwiz knows here: get git from https://git-scm.com/downloads"
+                .into(),
+        );
+    };
+    let line = cmd.join(" ");
+    if !ask(&format!("  install git with `{line}`?")) {
+        return Err(format!("not installed. To do it yourself: {line}"));
+    }
+    let st = std::process::Command::new(cmd[0])
+        .args(&cmd[1..])
+        .status()
+        .map_err(|e| format!("{line}: {e}"))?;
+    if st.success() {
+        Ok("git installed".into())
+    } else {
+        Err(format!("{line} failed"))
+    }
+}
+
 pub fn offer(log: &str) -> bool {
     if !interactive() {
         return false;
