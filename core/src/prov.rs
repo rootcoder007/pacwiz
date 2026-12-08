@@ -1,0 +1,504 @@
+//! Model providers. Each keeps its own message format, so nothing (thinking blocks, ids) is lost in conversion.
+//! compat    = any OpenAI-compatible /chat/completions server (OpenAI, Ollama, OpenRouter, vLLM, LM Studio, Groq)
+//! anthropic = Anthropic Messages API (raw HTTP; no official Rust SDK)
+//! claude    = Claude Code CLI, which drives jarviz through MCP (handled in agent.rs)
+//! mock      = scripted replies for tests and CI
+
+use serde_json::{json, Value};
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Compat,
+    Anthropic,
+    Claude,
+    Mock,
+}
+
+#[derive(Debug, Clone)]
+pub struct Prov {
+    pub kind: Kind,
+    pub name: String,
+    pub base: String,
+    pub key: Option<String>,
+    pub model: String,
+    mock: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Debug, Default)]
+pub struct Turn {
+    pub text: String,
+    pub calls: Vec<Call>,
+    pub tin: u64,
+    pub tout: u64,
+}
+
+pub const ANTHROPIC_DEFAULT: &str = "claude-opus-5-5";
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn ollama_base() -> String {
+    let h = env("OLLAMA_HOST").unwrap_or_else(|| "127.0.0.1:11434".into());
+    let h = h.replace("0.0.0.0", "127.0.0.1");
+    let h = if h.starts_with("http") {
+        h
+    } else {
+        format!("http://{h}")
+    };
+    h.trim_end_matches('/').to_string()
+}
+
+/// First local (not cloud-proxied) Ollama model, if Ollama answers within a second.
+fn ollama_model() -> Option<String> {
+    let r: Value = ureq::get(&format!("{}/api/tags", ollama_base()))
+        .timeout(Duration::from_secs(1))
+        .call()
+        .ok()?
+        .into_json()
+        .ok()?;
+    r["models"]
+        .as_array()?
+        .iter()
+        .filter_map(|m| m["name"].as_str())
+        .find(|n| !n.contains("cloud"))
+        .map(String::from)
+}
+
+pub fn on_path(bin: &str) -> bool {
+    let exts: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ""]
+    } else {
+        &[""]
+    };
+    std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .any(|d| exts.iter().any(|e| d.join(format!("{bin}{e}")).is_file()))
+        })
+        .unwrap_or(false)
+}
+
+impl Prov {
+    fn mk(kind: Kind, name: &str, base: &str, key: Option<String>, model: &str) -> Prov {
+        Prov {
+            kind,
+            name: name.into(),
+            base: base.into(),
+            key,
+            model: model.into(),
+            mock: vec![],
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if self.model.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}:{}", self.name, self.model)
+        }
+    }
+
+    /// "provider:model", or None to detect what this machine has.
+    pub fn parse(spec: Option<&str>) -> Result<Prov, String> {
+        let spec = match spec.map(String::from).or_else(|| env("JARVIZ_MODEL")) {
+            Some(s) => s,
+            None => return Prov::detect(),
+        };
+        let (p, m) = spec.split_once(':').unwrap_or((spec.as_str(), ""));
+        let need = |k: &str| env(k).ok_or_else(|| format!("{p} needs {k} set in the environment"));
+        Ok(match p {
+            "ollama" => {
+                let m = if m.is_empty() { ollama_model().ok_or("Ollama is not running or has no local model")? } else { m.into() };
+                Prov::mk(Kind::Compat, "ollama", &format!("{}/v1", ollama_base()), None, &m)
+            }
+            "openai" => Prov::mk(Kind::Compat, "openai", &env("OPENAI_BASE_URL").unwrap_or("https://api.openai.com/v1".into()), Some(need("OPENAI_API_KEY")?), if m.is_empty() { "gpt-5" } else { m }),
+            "openrouter" => Prov::mk(Kind::Compat, "openrouter", "https://openrouter.ai/api/v1", Some(need("OPENROUTER_API_KEY")?), if m.is_empty() { "openrouter/auto" } else { m }),
+            "compat" => Prov::mk(Kind::Compat, "compat", &need("JARVIZ_BASE_URL")?, env("JARVIZ_API_KEY"), m),
+            "anthropic" => {
+                let key = env("ANTHROPIC_API_KEY").or_else(|| env("ANTHROPIC_AUTH_TOKEN").map(|t| format!("Bearer {t}")));
+                Prov::mk(Kind::Anthropic, "anthropic", &env("ANTHROPIC_BASE_URL").unwrap_or("https://api.anthropic.com".into()), Some(key.ok_or("anthropic needs ANTHROPIC_API_KEY set")?), if m.is_empty() { ANTHROPIC_DEFAULT } else { m })
+            }
+            "claude" => {
+                if !on_path("claude") {
+                    return Err("Claude Code (claude) is not on PATH".into());
+                }
+                Prov::mk(Kind::Claude, "claude", "", None, m)
+            }
+            "mock" => {
+                let f = need("JARVIZ_MOCK")?;
+                let txt = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
+                let v: Value = serde_json::from_str(&txt).map_err(|e| format!("{f}: {e}"))?;
+                let mut pv = Prov::mk(Kind::Mock, "mock", "", None, "");
+                pv.mock = v.as_array().cloned().ok_or("JARVIZ_MOCK must hold a JSON array")?;
+                pv
+            }
+            _ => return Err(format!("unknown provider {p:?}: use ollama, openai, openrouter, anthropic, claude, compat or mock")),
+        })
+    }
+
+    /// Zero-setup choice: env model, API keys, Claude Code, then a local Ollama model.
+    pub fn detect() -> Result<Prov, String> {
+        if env("ANTHROPIC_API_KEY").is_some() || env("ANTHROPIC_AUTH_TOKEN").is_some() {
+            return Prov::parse(Some("anthropic"));
+        }
+        if env("OPENAI_API_KEY").is_some() {
+            return Prov::parse(Some("openai"));
+        }
+        if env("OPENROUTER_API_KEY").is_some() {
+            return Prov::parse(Some("openrouter"));
+        }
+        if on_path("claude") {
+            return Prov::parse(Some("claude"));
+        }
+        if let Some(m) = ollama_model() {
+            return Prov::parse(Some(&format!("ollama:{m}")));
+        }
+        Err("no model found. Do one of: install Ollama (https://ollama.com) and run `ollama pull qwen3.5:4b`; \
+             or set ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY; or install Claude Code."
+            .into())
+    }
+
+    /// First message list for a question.
+    pub fn start(&self, question: &str) -> Vec<Value> {
+        vec![json!({"role": "user", "content": question})]
+    }
+
+    /// One model call. Appends the assistant message to `msgs` and returns its text and tool calls.
+    pub fn step(
+        &self,
+        system: &str,
+        tools: &[Value],
+        msgs: &mut Vec<Value>,
+    ) -> Result<Turn, String> {
+        match self.kind {
+            Kind::Compat => self.step_compat(system, tools, msgs),
+            Kind::Anthropic => self.step_anthropic(system, tools, msgs),
+            Kind::Mock => self.step_mock(msgs),
+            Kind::Claude => Err("claude runs through MCP, not step()".into()),
+        }
+    }
+
+    /// Append tool results (call, output, is_error) in this provider's format.
+    pub fn push_results(&self, msgs: &mut Vec<Value>, res: &[(Call, String, bool)]) {
+        match self.kind {
+            Kind::Anthropic => {
+                let blocks: Vec<Value> = res
+                    .iter()
+                    .map(|(c, out, err)| json!({"type": "tool_result", "tool_use_id": c.id, "content": out, "is_error": err}))
+                    .collect();
+                msgs.push(json!({"role": "user", "content": blocks}));
+            }
+            _ => {
+                for (c, out, _) in res {
+                    msgs.push(json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": out}));
+                }
+            }
+        }
+    }
+
+    fn step_compat(
+        &self,
+        system: &str,
+        tools: &[Value],
+        msgs: &mut Vec<Value>,
+    ) -> Result<Turn, String> {
+        let mut all = vec![json!({"role": "system", "content": system})];
+        all.extend(msgs.iter().cloned());
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["schema"]}}))
+            .collect();
+        let mut body = json!({"model": self.model, "messages": all});
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let mut hdr = vec![];
+        if let Some(k) = &self.key {
+            hdr.push(("Authorization".to_string(), format!("Bearer {k}")));
+        }
+        let r = post(
+            &format!("{}/chat/completions", self.base.trim_end_matches('/')),
+            &hdr,
+            &body,
+        )?;
+        let msg = r["choices"][0]["message"].clone();
+        if msg.is_null() {
+            return Err(format!(
+                "unexpected reply: {}",
+                crate::lab::clip(&r.to_string(), 500)
+            ));
+        }
+        let mut t = parse_compat(&msg, msgs.len());
+        t.tin = r["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+        t.tout = r["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+        // Store the message with ids filled in, so tool results can refer to them.
+        let mut keep =
+            json!({"role": "assistant", "content": msg["content"].as_str().unwrap_or("")});
+        if !t.calls.is_empty() {
+            keep["tool_calls"] = json!(t
+                .calls
+                .iter()
+                .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
+                .collect::<Vec<_>>());
+        }
+        msgs.push(keep);
+        Ok(t)
+    }
+
+    fn step_anthropic(
+        &self,
+        system: &str,
+        tools: &[Value],
+        msgs: &mut Vec<Value>,
+    ) -> Result<Turn, String> {
+        let tools: Vec<Value> = tools
+            .iter()
+            .map(|t| json!({"name": t["name"], "description": t["description"], "input_schema": t["schema"]}))
+            .collect();
+        let mut body = json!({
+            "model": self.model, "max_tokens": 16000,
+            "system": [{"type": "text", "text": system}],
+            "cache_control": {"type": "ephemeral"},
+            "messages": msgs,
+        });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let key = self.key.clone().unwrap_or_default();
+        let mut hdr = vec![("anthropic-version".to_string(), "2023-06-01".to_string())];
+        if let Some(tok) = key.strip_prefix("Bearer ") {
+            hdr.push(("Authorization".into(), format!("Bearer {tok}")));
+        } else {
+            hdr.push(("x-api-key".into(), key));
+        }
+        // Server-side refusal fallback on current models; JARVIZ_NO_FALLBACK=1 turns it off.
+        let fb = [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+            "claude-fable-5-1",
+            "claude-opus-5",
+        ];
+        if fb.contains(&self.model.as_str()) && env("JARVIZ_NO_FALLBACK").is_none() {
+            hdr.push((
+                "anthropic-beta".into(),
+                "server-side-fallback-2026-07-01".into(),
+            ));
+            body["fallbacks"] = json!("default");
+        }
+        let r = post(
+            &format!("{}/v1/messages", self.base.trim_end_matches('/')),
+            &hdr,
+            &body,
+        )?;
+        let content = r["content"].clone();
+        if !content.is_array() {
+            return Err(format!(
+                "unexpected reply: {}",
+                crate::lab::clip(&r.to_string(), 500)
+            ));
+        }
+        let mut t = Turn::default();
+        for b in content.as_array().unwrap() {
+            match b["type"].as_str() {
+                Some("text") => t.text.push_str(b["text"].as_str().unwrap_or("")),
+                Some("tool_use") => t.calls.push(Call {
+                    id: b["id"].as_str().unwrap_or("").into(),
+                    name: b["name"].as_str().unwrap_or("").into(),
+                    args: b["input"].clone(),
+                }),
+                _ => {}
+            }
+        }
+        if r["stop_reason"] == "refusal" {
+            t.calls.clear();
+            t.text = format!(
+                "[the model declined: {}]",
+                r["stop_details"]["category"]
+                    .as_str()
+                    .unwrap_or("no reason given")
+            );
+        }
+        let u = &r["usage"];
+        t.tin = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .iter()
+        .map(|k| u[k].as_u64().unwrap_or(0))
+        .sum();
+        t.tout = u["output_tokens"].as_u64().unwrap_or(0);
+        // Keep the whole content (thinking blocks included) exactly as returned.
+        msgs.push(json!({"role": "assistant", "content": content}));
+        Ok(t)
+    }
+
+    fn step_mock(&self, msgs: &mut Vec<Value>) -> Result<Turn, String> {
+        let i = msgs.iter().filter(|m| m["role"] == "assistant").count();
+        let r = self
+            .mock
+            .get(i)
+            .cloned()
+            .unwrap_or(json!({"text": "(mock script ended)"}));
+        let msg = json!({
+            "content": r["text"],
+            "tool_calls": r["calls"].as_array().map(|a| a.iter().map(|c| json!({"function": {"name": c["name"], "arguments": c["args"]}})).collect::<Vec<_>>()),
+        });
+        let t = parse_compat(&msg, msgs.len());
+        let mut keep = json!({"role": "assistant", "content": t.text});
+        keep["tool_calls"] = json!(t.calls.iter().map(|c| json!({"id": c.id, "function": {"name": c.name, "arguments": c.args.to_string()}})).collect::<Vec<_>>());
+        msgs.push(keep);
+        Ok(t)
+    }
+}
+
+/// OpenAI-style assistant message -> Turn. Arguments may be a JSON string or an object (Ollama).
+pub fn parse_compat(msg: &Value, n: usize) -> Turn {
+    let mut t = Turn {
+        text: msg["content"].as_str().unwrap_or("").to_string(),
+        ..Default::default()
+    };
+    for (j, c) in msg["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let f = &c["function"];
+        let args = match &f["arguments"] {
+            Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
+            Value::Null => json!({}),
+            v => v.clone(),
+        };
+        let id = c["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| format!("call_{n}_{j}"));
+        t.calls.push(Call {
+            id,
+            name: f["name"].as_str().unwrap_or("").into(),
+            args,
+        });
+    }
+    t
+}
+
+/// POST JSON with retries on 429/5xx and network errors (1, 2, 4 s, or the server's retry-after).
+fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, String> {
+    let mut wait = 1u64;
+    for attempt in 0..4 {
+        let mut rq = ureq::post(url).timeout(Duration::from_secs(600));
+        for (k, v) in hdr {
+            rq = rq.set(k, v);
+        }
+        match rq.send_json(body.clone()) {
+            Ok(r) => {
+                return r
+                    .into_json()
+                    .map_err(|e| format!("bad JSON from {url}: {e}"))
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let ra = r.header("retry-after").and_then(|s| s.parse::<u64>().ok());
+                let txt = r.into_string().unwrap_or_default();
+                if (code == 429 || code >= 500) && attempt < 3 {
+                    std::thread::sleep(Duration::from_secs(ra.unwrap_or(wait).min(60)));
+                    wait *= 2;
+                    continue;
+                }
+                return Err(format!(
+                    "HTTP {code} from {url}: {}",
+                    crate::lab::clip(&txt, 800)
+                ));
+            }
+            Err(e) => {
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_secs(wait));
+                    wait *= 2;
+                    continue;
+                }
+                return Err(format!("{url}: {e}"));
+            }
+        }
+    }
+    unreachable!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compat_args_string_object_and_bad() {
+        let m = json!({"content": null, "tool_calls": [
+            {"id": "a", "function": {"name": "run", "arguments": "{\"code\":\"1\"}"}},
+            {"function": {"name": "find", "arguments": {"query": "x"}}},
+            {"id": "", "function": {"name": "run", "arguments": "{broken"}}
+        ]});
+        let t = parse_compat(&m, 3);
+        assert_eq!(t.text, "");
+        assert_eq!(
+            t.calls[0],
+            Call {
+                id: "a".into(),
+                name: "run".into(),
+                args: json!({"code": "1"})
+            }
+        );
+        assert_eq!(t.calls[1].id, "call_3_1");
+        assert_eq!(t.calls[1].args, json!({"query": "x"}));
+        assert_eq!(t.calls[2].args, Value::Null);
+    }
+
+    #[test]
+    fn anthropic_results_in_one_user_message() {
+        let p = Prov::mk(Kind::Anthropic, "anthropic", "", None, ANTHROPIC_DEFAULT);
+        let c = |id: &str| Call {
+            id: id.into(),
+            name: "run".into(),
+            args: json!({}),
+        };
+        let mut m = vec![];
+        p.push_results(
+            &mut m,
+            &[(c("1"), "ok".into(), false), (c("2"), "bad".into(), true)],
+        );
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0]["content"][1]["tool_use_id"], "2");
+        assert_eq!(m[0]["content"][1]["is_error"], true);
+    }
+
+    #[test]
+    fn compat_results_one_message_each() {
+        let p = Prov::mk(Kind::Compat, "ollama", "", None, "x");
+        let c = Call {
+            id: "9".into(),
+            name: "run".into(),
+            args: json!({}),
+        };
+        let mut m = vec![];
+        p.push_results(
+            &mut m,
+            &[(c.clone(), "a".into(), false), (c, "b".into(), false)],
+        );
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[1]["tool_call_id"], "9");
+    }
+
+    #[test]
+    fn unknown_provider_is_an_error() {
+        assert!(Prov::parse(Some("nope:x"))
+            .unwrap_err()
+            .contains("unknown provider"));
+    }
+}

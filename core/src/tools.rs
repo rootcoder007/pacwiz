@@ -1,0 +1,145 @@
+//! The four tools every front end shares: find, help, run, install.
+
+use crate::lab::{rq, valid_pkg, Lab};
+use serde_json::{json, Value};
+use std::fmt::Write;
+use std::time::Duration;
+
+/// Neutral tool list: {name, description, schema}. Providers rename `schema` as they need.
+pub fn defs(allow_install: bool) -> Vec<Value> {
+    let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+    let mut v = vec![
+        json!({"name": "find",
+               "description": "Search CRAN and r-universe for R packages on a topic. Returns package names, titles and how many packages depend on each.",
+               "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression'"}}), &["query"])}),
+        json!({"name": "help",
+               "description": "Read R documentation of an installed package. With only pkg: version, title and exported functions. With pkg and topic: the full help page as text.",
+               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}}), &["pkg"])}),
+        json!({"name": "run",
+               "description": "Run R code in a new R process and return printed output, warnings and errors. Nothing persists between calls: load packages and data in every call. Print only what you need.",
+               "schema": obj(json!({"code": {"type": "string"}}), &["code"])}),
+    ];
+    if allow_install {
+        v.push(json!({"name": "install",
+               "description": "Install R packages into this lab's throwaway library (the user's own library is never changed). Give CRAN names, or user/pkg for a package from that user's r-universe (as find shows it). Already installed packages are skipped.",
+               "schema": obj(json!({"pkgs": {"type": "array", "items": {"type": "string"}}}), &["pkgs"])}));
+    }
+    v
+}
+
+/// Run one tool call. Returns (text for the model, is_error).
+pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
+    let s = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    match name {
+        "find" => match find(&s("query")) {
+            Ok(t) => (t, false),
+            Err(e) => (format!("search failed: {e}"), true),
+        },
+        "help" => {
+            let (pkg, topic) = (s("pkg"), s("topic"));
+            if !valid_pkg(&pkg) {
+                return (format!("not a package name: {pkg:?}"), true);
+            }
+            let o = lab.run_r("help", &help_code(&pkg, &topic), args);
+            (o.text(), !o.ok())
+        }
+        "run" => {
+            let code = s("code");
+            if code.trim().is_empty() {
+                return ("no code given".into(), true);
+            }
+            let o = lab.run_r("run", &code, &json!({"code": code}));
+            (o.text(), !o.ok())
+        }
+        "install" if lab.allow_install => {
+            let pkgs: Vec<String> = match args.get("pkgs") {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect(),
+                Some(Value::String(one)) => vec![one.clone()],
+                _ => vec![],
+            };
+            let o = lab.install(&pkgs);
+            (o.text(), !o.ok())
+        }
+        "install" => (
+            "installing is off: ask the user to allow installs (--allow-install)".into(),
+            true,
+        ),
+        _ => (format!("unknown tool {name:?}"), true),
+    }
+}
+
+fn help_code(pkg: &str, topic: &str) -> String {
+    format!(
+        "p <- {}; t <- {}\nif (!requireNamespace(p, quietly = TRUE)) stop(\"package not installed: \", p)\nif (!nzchar(t)) {{\n  d <- utils::packageDescription(p)\n  cat(p, d$Version, \"-\", d$Title, \"\\n\\nExported:\\n\")\n  cat(sort(getNamespaceExports(p)), fill = 100)\n}} else {{\n  h <- do.call(utils::help, list(t, package = p))\n  if (!length(h)) stop(\"no help page \", t, \" in \", p)\n  tools::Rd2txt(utils:::.getHelpFile(h[1]), options = list(underline_titles = FALSE))\n}}\n",
+        rq(pkg),
+        rq(topic)
+    )
+}
+
+fn find(q: &str) -> Result<String, String> {
+    if q.trim().is_empty() {
+        return Err("empty query".into());
+    }
+    let r: Value = ureq::get("https://r-universe.dev/api/search")
+        .query("q", q)
+        .query("limit", "12")
+        .timeout(Duration::from_secs(20))
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    let mut out = String::new();
+    for p in r["results"].as_array().into_iter().flatten() {
+        let title: String = p["Title"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(
+            out,
+            "{} ({}): {} [used by {}]",
+            p["Package"].as_str().unwrap_or("?"),
+            p["_user"].as_str().unwrap_or("?"),
+            title,
+            p["_usedby"].as_u64().unwrap_or(0)
+        );
+    }
+    if out.is_empty() {
+        out = "no packages found".into();
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_offered_only_when_allowed() {
+        assert_eq!(defs(false).len(), 3);
+        assert_eq!(defs(true).len(), 4);
+        for d in defs(true) {
+            assert!(d["schema"]["required"].is_array());
+        }
+    }
+
+    #[test]
+    fn bad_calls_are_errors_not_panics() {
+        let home = std::env::temp_dir().join(format!("jarviz-test-tools-{}", crate::lab::now_id()));
+        let mut lab = Lab::new(&home, false).unwrap();
+        assert!(call(&mut lab, "nope", &json!({})).1);
+        assert!(call(&mut lab, "run", &Value::Null).1);
+        assert!(call(&mut lab, "help", &json!({"pkg": "x;y"})).1);
+        assert!(call(&mut lab, "install", &json!({"pkgs": ["fixest"]})).1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+}

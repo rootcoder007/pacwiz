@@ -1,0 +1,16 @@
+Package: jarviz
+Title: Let an AI Model Try R Packages in a Throwaway Library
+Version: 0.1.0
+Authors@R: person("rootcoder007", role = c("aut", "cre"),
+    email = "rootcoder007@users.noreply.github.com")
+Description: Asks a large language model a research question and lets it
+    find, install and run R packages in a throwaway library, in separate
+    R processes, keeping a record of every step that can be replayed later.
+    Works with local models through 'Ollama' and with hosted models from
+    'Anthropic', 'OpenAI' and 'OpenRouter', and with 'Claude Code'. Needs the
+    'jarviz' core program.
+License: Apache License (>= 2)
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports: jsonlite, tools
+SystemRequirements: jarviz core program

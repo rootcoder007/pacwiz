@@ -100,7 +100,22 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
 0.3  clients: Python, TS, Go, Java, C, C++; conformance suite; general rivals benchmarked
 0.4  GEPA tuning, Rust/Go labs, release licence decision, CRAN + registries
 
-## 11. Open
+## 11. Licence model (VSR 2026-12-08: as Esri does with ArcGIS)
+Esri: R packages open source (arcgislayers etc. Apache-2.0, on CRAN), talking to proprietary
+ArcGIS services; arcgisbinding needs a licensed ArcGIS Pro. Same split here:
+  - core/ (Rust program): proprietary, all rights reserved, shipped as binaries
+  - r/ and every language client: Apache-2.0, on CRAN / PyPI / npm ...
+The process + MCP boundary keeps the two legally apart: clients never link to the core.
+CRAN gap: a CRAN package must work alone, so the R client needs its pure-R fallback
+(providers + lab in R) before submission; today it needs the core.
+
+## 12. CLI-Anything (HKUDS, Apache-2.0)
+Its CLI-Hub registry lists agent-ready CLIs for desktop software (QGIS, Blender, Zotero,
+LibreOffice, ...). Plan: find also searches CLI-Hub; install can add a CLI-Hub CLI to the lab
+(Python venv); run gains a shell mode. That extends "any package" to "any software".
+Also list jarviz itself in CLI-Hub once there is a public release.
+
+## 13. Open
   - name: jarviz conflicts (two Java tools named jarviz on GitHub/Maven, jarviz.com taken,
     near-copy of the JARVIS mark)
   - release licence (later)

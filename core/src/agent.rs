@@ -1,0 +1,203 @@
+//! The agent loop: ask the model, run its tool calls in the lab, repeat until it answers.
+
+use crate::lab::Lab;
+use crate::prov::{Kind, Prov};
+use crate::tools;
+use serde_json::{json, Value};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+pub const SYSTEM: &str = "You are jarviz, a careful research assistant that answers questions by running real code.\n\
+Tools: find searches for R packages; help reads an installed package's documentation; run executes R code in a new R process \
+(nothing persists between run calls, so load packages and data in every call); install, when offered, adds CRAN packages to a throwaway library.\n\
+Method: read the help page before using an unfamiliar function. Compute numbers, never guess them. When comparing packages, \
+run each one on the same data and report the results side by side with package versions. Print only what you need.\n\
+Finish with the answer in plain words, then the final R code that reproduces it.";
+
+#[derive(Debug, Default)]
+pub struct Res {
+    pub answer: String,
+    pub model: String,
+    pub lab: String,
+    pub steps: usize,
+    pub tin: u64,
+    pub tout: u64,
+    pub cost_usd: Option<f64>,
+    pub secs: f64,
+}
+
+impl Res {
+    pub fn json(&self) -> Value {
+        json!({"answer": self.answer, "model": self.model, "lab": self.lab, "steps": self.steps,
+               "tokens_in": self.tin, "tokens_out": self.tout, "cost_usd": self.cost_usd,
+               "secs": (self.secs * 1000.0).round() / 1000.0})
+    }
+}
+
+pub fn que(
+    prov: &Prov,
+    lab: &mut Lab,
+    q: &str,
+    max_steps: usize,
+    quiet: bool,
+) -> Result<Res, String> {
+    let t0 = Instant::now();
+    let mut res = if prov.kind == Kind::Claude {
+        que_claude(prov, lab, q)?
+    } else {
+        let defs = tools::defs(lab.allow_install);
+        let mut msgs = prov.start(q);
+        let mut res = Res::default();
+        loop {
+            if res.steps >= max_steps {
+                res.answer = format!(
+                    "[stopped after {max_steps} steps without a final answer]\n{}",
+                    res.answer
+                );
+                break;
+            }
+            res.steps += 1;
+            let t = prov.step(SYSTEM, &defs, &mut msgs)?;
+            res.tin += t.tin;
+            res.tout += t.tout;
+            res.answer = t.text.clone();
+            if t.calls.is_empty() {
+                break;
+            }
+            let mut out = vec![];
+            for c in t.calls {
+                let t1 = Instant::now();
+                let (txt, err) = tools::call(lab, &c.name, &c.args);
+                if !quiet {
+                    eprintln!(
+                        "  {} {:<7} {:>6.1} s  {}",
+                        if err { "x" } else { "+" },
+                        c.name,
+                        t1.elapsed().as_secs_f64(),
+                        brief(&c.args)
+                    );
+                }
+                out.push((c, txt, err));
+            }
+            prov.push_results(&mut msgs, &out);
+        }
+        let _ = std::fs::write(
+            lab.dir.join("messages.json"),
+            serde_json::to_string_pretty(&msgs).unwrap_or_default(),
+        );
+        res
+    };
+    res.model = prov.label();
+    res.lab = lab.id();
+    res.secs = t0.elapsed().as_secs_f64();
+    let mut rec = res.json();
+    rec["question"] = json!(q);
+    let _ = std::fs::write(
+        lab.dir.join("que.json"),
+        serde_json::to_string_pretty(&rec).unwrap_or_default(),
+    );
+    Ok(res)
+}
+
+fn brief(a: &Value) -> String {
+    let s = a.to_string().replace("\\n", " ");
+    let s: String = s.chars().take(70).collect();
+    s
+}
+
+/// Claude Code runs its own loop and calls this binary back as an MCP server on the same lab.
+fn que_claude(prov: &Prov, lab: &mut Lab, q: &str) -> Result<Res, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut args = vec![
+        json!("serve"),
+        json!("--lab"),
+        json!(lab.dir.to_string_lossy()),
+    ];
+    if lab.allow_install {
+        args.push(json!("--allow-install"));
+    }
+    let cfg = json!({"mcpServers": {"jarviz": {"command": exe.to_string_lossy(), "args": args}}});
+    let cfg_f = lab.dir.join("mcp.json");
+    std::fs::write(&cfg_f, cfg.to_string()).map_err(|e| e.to_string())?;
+    let allowed: Vec<String> = tools::defs(lab.allow_install)
+        .iter()
+        .map(|d| format!("mcp__jarviz__{}", d["name"].as_str().unwrap_or("")))
+        .collect();
+    let mut cmd = Command::new("claude");
+    cmd.arg("-p")
+        .arg(q)
+        .args([
+            "--output-format",
+            "json",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "dontAsk",
+            "--no-session-persistence",
+        ])
+        .arg("--mcp-config")
+        .arg(&cfg_f)
+        .arg("--allowedTools")
+        .arg(allowed.join(","))
+        .arg("--append-system-prompt")
+        .arg(SYSTEM)
+        .current_dir(&lab.dir);
+    if !prov.model.is_empty() {
+        cmd.args(["--model", &prov.model]);
+    }
+    let o = crate::lab::exec(&mut cmd, Duration::from_secs(3600))
+        .map_err(|e| format!("cannot start claude: {e}"))?;
+    let v: Value = serde_json::from_str(o.stdout.trim())
+        .map_err(|_| format!("claude failed: {}", o.text()))?;
+    if v["is_error"] == true {
+        return Err(format!(
+            "claude: {}",
+            v["result"].as_str().unwrap_or(&o.stdout)
+        ));
+    }
+    let u = &v["usage"];
+    Ok(Res {
+        answer: v["result"].as_str().unwrap_or("").into(),
+        steps: v["num_turns"].as_u64().unwrap_or(0) as usize,
+        tin: [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .iter()
+        .map(|k| u[k].as_u64().unwrap_or(0))
+        .sum(),
+        tout: u["output_tokens"].as_u64().unwrap_or(0),
+        cost_usd: v["total_cost_usd"].as_f64(),
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mock_loop_runs_tools_and_records() {
+        let home = std::env::temp_dir().join(format!("jarviz-test-agent-{}", crate::lab::now_id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let script = home.join("mock.json");
+        std::fs::write(&script, r#"[{"calls":[{"name":"run","args":{"code":"cat(6*7)"}}]},{"text":"The answer is 42."}]"#).unwrap();
+        std::env::set_var("JARVIZ_MOCK", &script);
+        let p = Prov::parse(Some("mock")).unwrap();
+        let mut lab = Lab::new(&home, false).unwrap();
+        let r = que(&p, &mut lab, "6 times 7?", 5, true).unwrap();
+        assert_eq!(r.answer, "The answer is 42.");
+        assert_eq!(r.steps, 2);
+        let msgs = std::fs::read_to_string(lab.dir.join("messages.json")).unwrap();
+        assert!(msgs.contains("tool_call_id"));
+        assert!(lab.dir.join("que.json").exists());
+        if Command::new(crate::lab::rscript())
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            assert!(msgs.contains("42"), "{msgs}");
+        }
+        let _ = std::fs::remove_dir_all(home);
+    }
+}

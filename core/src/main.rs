@@ -1,0 +1,226 @@
+mod agent;
+mod lab;
+mod mcp;
+mod prov;
+mod tools;
+
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "jarviz: let any AI model try packages in a throwaway library, with a replayable record
+
+usage:
+  jarviz que [-m MODEL] [--allow-install] [--steps N] [--json] [-q] QUESTION
+  jarviz serve [--allow-install] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)
+  jarviz run [FILE|-]                              run R code in a new lab
+  jarviz replay LAB                                re-run a lab, report what changed
+  jarviz labs                                      list labs
+  jarviz model                                     show which model would be used
+  jarviz version
+
+MODEL: ollama[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
+       default: JARVIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
+       Claude Code on PATH, a local Ollama model
+env:   JARVIZ_HOME (labs folder), JARVIZ_RSCRIPT, JARVIZ_CRAN, JARVIZ_TIMEOUT (seconds per R call)";
+
+fn home() -> PathBuf {
+    if let Some(h) = std::env::var_os("JARVIZ_HOME") {
+        return PathBuf::from(h);
+    }
+    let h = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or(h)
+            .join("jarviz")
+    } else if cfg!(target_os = "macos") {
+        h.join("Library/Application Support/jarviz")
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| h.join(".local/share"))
+            .join("jarviz")
+    }
+}
+
+fn lab_path(arg: &str) -> PathBuf {
+    let p = PathBuf::from(arg);
+    if p.is_dir() {
+        p
+    } else {
+        home().join("labs").join(arg)
+    }
+}
+
+struct Opts {
+    model: Option<String>,
+    allow_install: bool,
+    steps: usize,
+    json: bool,
+    quiet: bool,
+    lab: Option<PathBuf>,
+    rest: Vec<String>,
+}
+
+fn opts(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        model: None,
+        allow_install: std::env::var("JARVIZ_ALLOW_INSTALL").is_ok_and(|v| v == "1"),
+        steps: 25,
+        json: false,
+        quiet: false,
+        lab: None,
+        rest: vec![],
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "-m" | "--model" => o.model = Some(val()?),
+            "--allow-install" => o.allow_install = true,
+            "--steps" => o.steps = val()?.parse().map_err(|_| "--steps needs a number")?,
+            "--json" => o.json = true,
+            "-q" | "--quiet" => o.quiet = true,
+            "--lab" => o.lab = Some(lab_path(&val()?)),
+            s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
+            _ => o.rest.push(a.clone()),
+        }
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match go(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("jarviz: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn go(args: &[String]) -> Result<ExitCode, String> {
+    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let o = opts(args.get(1..).unwrap_or(&[]))?;
+    let h = home();
+    match cmd {
+        "que" => {
+            let q = o.rest.join(" ");
+            if q.trim().is_empty() {
+                return Err("que needs a question".into());
+            }
+            let p = prov::Prov::parse(o.model.as_deref())?;
+            let mut lab = match o.lab {
+                Some(d) => lab::Lab::open(d, o.allow_install),
+                None => lab::Lab::new(&h, o.allow_install),
+            }
+            .map_err(|e| e.to_string())?;
+            if !o.quiet {
+                eprintln!(
+                    "jarviz {} | model {} | lab {}{}",
+                    env!("CARGO_PKG_VERSION"),
+                    p.label(),
+                    lab.id(),
+                    if o.allow_install {
+                        " | installs allowed"
+                    } else {
+                        ""
+                    }
+                );
+                eprintln!("  note: R code runs as you, in a separate process (no sandbox yet)");
+            }
+            let r = agent::que(&p, &mut lab, &q, o.steps, o.quiet)?;
+            if o.json {
+                println!("{}", r.json());
+            } else {
+                println!("{}", r.answer.trim());
+                if !o.quiet {
+                    eprintln!(
+                        "\n[{} steps, {} tokens in, {} out, {:.1} s, lab {}]",
+                        r.steps, r.tin, r.tout, r.secs, r.lab
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "serve" => {
+            mcp::serve(mcp::State::new(h, o.lab, o.allow_install)).map_err(|e| e.to_string())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "run" => {
+            let src = o.rest.first().map(String::as_str).unwrap_or("-");
+            let code = if src == "-" {
+                let mut s = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut s)
+                    .map_err(|e| e.to_string())?;
+                s
+            } else {
+                std::fs::read_to_string(src).map_err(|e| format!("{src}: {e}"))?
+            };
+            let mut lab = lab::Lab::new(&h, false).map_err(|e| e.to_string())?;
+            let out = lab.run_r("run", &code, &serde_json::json!({"code": code}));
+            print!("{}", out.stdout);
+            eprint!("{}", out.stderr);
+            if !o.quiet {
+                eprintln!(
+                    "[lab {} | {:.2} s | status {}]",
+                    lab.id(),
+                    out.secs,
+                    out.status
+                );
+            }
+            Ok(if out.ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
+        "replay" => {
+            let id = o.rest.first().ok_or("replay needs a lab id or folder")?;
+            let (rep, same) = lab::replay(&h, &lab_path(id)).map_err(|e| format!("{id}: {e}"))?;
+            print!("{rep}");
+            Ok(if same {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
+        "labs" => {
+            let mut v: Vec<_> = std::fs::read_dir(h.join("labs"))
+                .map(|d| d.flatten().collect())
+                .unwrap_or_default();
+            v.sort_by_key(|e| e.file_name());
+            for e in v {
+                let q = std::fs::read_to_string(e.path().join("que.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    .and_then(|j| j["question"].as_str().map(String::from))
+                    .unwrap_or_default();
+                println!(
+                    "{}  {}",
+                    e.file_name().to_string_lossy(),
+                    q.chars().take(80).collect::<String>()
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "model" => {
+            println!("{}", prov::Prov::parse(o.model.as_deref())?.label());
+            Ok(ExitCode::SUCCESS)
+        }
+        "version" | "--version" | "-V" => {
+            println!("jarviz {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        "help" | "--help" | "-h" => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        c => Err(format!("unknown command {c:?}\n\n{USAGE}")),
+    }
+}
