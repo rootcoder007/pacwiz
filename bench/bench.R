@@ -23,8 +23,8 @@ core <- list(
 )
 core$run_overhead_ms <- core$run_ms - core$rscript_ms
 
-# --- dependencies: jarviz R client vs rivals (live CRAN metadata) -----------
-rivals <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
+# --- dependencies: jarviz R client vs related packages (peers) (live CRAN metadata) -----------
+peers <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
             "rairai", "aisdk", "LLMRagent", "mini007", "tidyllm", "agenticr", "rtemis.llm")
 db <- tools::CRAN_package_db()
 base <- rownames(installed.packages(priority = "base"))
@@ -38,11 +38,11 @@ own_imp <- trimws(strsplit(desc[, "Imports"], ",")[[1]])
 own <- unique(c(own_imp, unlist(tools::package_dependencies(own_imp, db = db,
   which = c("Depends", "Imports", "LinkingTo"), recursive = TRUE))))
 own <- setdiff(own, c(base, "R"))
-tab <- data.frame(package = c("jarviz (R client)", rivals),
-                  version = c(desc[, "Version"], db$Version[match(rivals, db$Package)]),
-                  hard_deps = c(length(own), vapply(rivals, function(p) length(deps(p)), 0L)),
+tab <- data.frame(package = c("jarviz (R client)", peers),
+                  version = c(desc[, "Version"], db$Version[match(peers, db$Package)]),
+                  hard_deps = c(length(own), vapply(peers, function(p) length(deps(p)), 0L)),
                   stringsAsFactors = FALSE)
-tab$compiled <- c("no", ifelse(db$NeedsCompilation[match(rivals, db$Package)] == "yes", "yes", "no"))
+tab$compiled <- c("no", ifelse(db$NeedsCompilation[match(peers, db$Package)] == "yes", "yes", "no"))
 
 res <- list(date = format(Sys.time(), "%Y-%m-%d %H:%M %Z"),
             machine = paste(Sys.info()[["sysname"]], Sys.info()[["machine"]], R.version.string),
@@ -75,12 +75,12 @@ md <- c(
   "",
   "## Load time and installed size (package + recursive hard dependencies)",
   "",
-  if (!file.exists("bench/out/rivals.json")) "Not run yet (`bench/rivals.R`)." else {
-    rv <- jsonlite::fromJSON("bench/out/rivals.json")
+  if (!file.exists("bench/out/peers.json")) "Not run yet (`bench/peers.R`)." else {
+    rv <- jsonlite::fromJSON("bench/out/peers.json")
     c(sprintf("Run %s on %s; bare `Rscript -e 1` = %d ms.", rv$date, rv$machine, rv$bare_rscript_ms), "",
       "| package | installed | library() ms | over bare R ms | size MB |", "|---|---|---|---|---|",
-      sprintf("| %s | %s | %s | %s | %s |", rv$rivals$package, rv$rivals$installed, rv$rivals$load_ms,
-              rv$rivals$load_over_bare_ms, rv$rivals$size_mb))
+      sprintf("| %s | %s | %s | %s | %s |", rv$peers$package, rv$peers$installed, rv$peers$load_ms,
+              rv$peers$load_over_bare_ms, rv$peers$size_mb))
   },
   "",
   "## Acceptance: rebuild crimlab reference values (no model, no hand edits)",
@@ -92,7 +92,7 @@ md <- c(
   "",
   "## Not measured yet",
   "",
-  "- task success, tokens, cost and time against rivals with the same model (needs the task set and model budget)",
+  "- task success, tokens, cost and time against related packages with the same model (needs the task set and model budget)",
   "- other operating systems (needs CI)"
 )
 writeLines(md, "BENCH.md")

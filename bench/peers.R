@@ -1,15 +1,15 @@
-# Rivals on CRAN: install each into one benchmark library, then measure, per package,
+# Related packages on CRAN (peers): install each into one benchmark library, then measure, per package,
 # the time of library() in a fresh R process (median of 5) and the installed size of the
-# package plus its recursive hard dependencies. Writes bench/out/rivals.json.
-#   Rscript bench/rivals.R LIBDIR
+# package plus its recursive hard dependencies. Writes bench/out/peers.json.
+#   Rscript bench/peers.R LIBDIR
 a <- commandArgs(TRUE)
 lib <- a[1]
 dir.create(lib, showWarnings = FALSE, recursive = TRUE)
 .libPaths(c(lib, .libPaths()[length(.libPaths())]))   # benchmark lib + base library only
 rs <- file.path(R.home("bin"), "Rscript")
-rivals <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
+peers <- c("ellmer", "btw", "mcptools", "mcplite", "corteza", "saber", "gptr", "hal",
             "rairai", "aisdk", "LLMRagent", "mini007", "tidyllm", "agenticr", "rtemis.llm")
-pkgs <- c("jsonlite", rivals)   # jsonlite = the jarviz R client's only dependency
+pkgs <- c("jsonlite", peers)   # jsonlite = the jarviz R client's only dependency
 repo <- "https://cloud.r-project.org"
 t_inst <- system.time(
   install.packages(setdiff(pkgs, rownames(installed.packages(lib))), lib = lib, repos = repo,
@@ -36,7 +36,7 @@ load_ms <- function(p) {
 }
 bare <- median(vapply(1:5, function(i) system.time(system2(rs, c("--vanilla", "-e", "1"),
   stdout = FALSE))[["elapsed"]], 0)) * 1000
-m <- c("jarviz", rivals)
+m <- c("jarviz", peers)
 size_own <- function(p) if (p == "jarviz") size_mb("jsonlite") + round(sum(file.size(list.files(file.path(lib, "jarviz"), recursive = TRUE, full.names = TRUE))) / 2^20, 1) else size_mb(p)
 tab <- data.frame(package = m, installed = m %in% list.files(lib),
                   load_ms = vapply(m, load_ms, 0),
@@ -45,6 +45,6 @@ tab$load_over_bare_ms <- tab$load_ms - round(bare)
 dir.create("bench/out", showWarnings = FALSE)
 jsonlite::write_json(list(date = format(Sys.time(), "%Y-%m-%d %H:%M %Z"),
                           machine = paste(Sys.info()[["sysname"]], Sys.info()[["machine"]], R.version.string),
-                          bare_rscript_ms = round(bare), install_all_s = round(t_inst), rivals = tab),
-                     "bench/out/rivals.json", auto_unbox = TRUE, pretty = TRUE)
+                          bare_rscript_ms = round(bare), install_all_s = round(t_inst), peers = tab),
+                     "bench/out/peers.json", auto_unbox = TRUE, pretty = TRUE)
 print(tab)

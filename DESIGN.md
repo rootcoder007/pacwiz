@@ -7,7 +7,7 @@ Earlier drafts: v1 (this file, R-only) and the "peira" artifact. Both critiqued 
 Checking a result across packages is slow manual work: find candidate packages, install them
 without breaking your own library, learn each API, run the same analysis in each, compare,
 write down versions. VSR does this by hand today: crimlab tests read stored dev/ref values
-computed from rival packages; bricklayer was checked against other implementations.
+computed from related packages; bricklayer was checked against other implementations.
 jarviz does that loop for anyone, in any language, and keeps a replayable record:
   1. "Do fixest, plm and lm agree on this model?"         (cross-check)
   2. "Which package fits this fastest / most accurately?"  (choose)
@@ -65,7 +65,7 @@ EvoMemBench (per peira draft) found no-memory beat memory on easy tasks, so memo
 retrieved only when relevant and the benchmark always reports with vs without memory.
 Stored as SKILL.md folders, readable and editable by hand and by Claude Code.
 
-## 7. Rivals to benchmark (all, same model, same tasks)
+## 7. Related packages (peers) to benchmark (all, same model, same tasks)
 R:       ellmer+btw, mcptools, corteza+saber, gptr, hal, rairai, aisdk, LLMRagent, mini007,
          tidyllm, agenticr, rtemis.llm
 general: Claude Code alone, Codex CLI, Gemini CLI, aider, OpenHands, smolagents, Goose
@@ -84,7 +84,7 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
 ## 9. Critique of v1 and of the peira draft
   1. R-only: conflicts with "every language"; fixed by core + thin clients.
   2. No stated problem: fixed by section 1 and the crimlab acceptance test.
-  3. "Better than every rival" was asserted; now it is a benchmark that can fail.
+  3. "Better than every other package" was asserted; now it is a benchmark that can fail.
   4. Separate process presented as safe: it is not a sandbox; ladder + honest record.
   5. peira: "two tools (find, run)" is right; keep it. Thousands of tools hurt retrieval.
   6. peira: Jev typed decisions: gptr already ships typed decision models with probabilities;
@@ -95,9 +95,9 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
 
 ## 10. Plan
 0.1  core: providers (OpenAI-compatible, Anthropic, claude -p), find/run, R lab, records,
-     MCP server; R client; bench harness + 3 rivals; crimlab acceptance test
-0.2  Python + Node labs, isolation ladder, memory, all R rivals benchmarked
-0.3  clients: Python, TS, Go, Java, C, C++; conformance suite; general rivals benchmarked
+     MCP server; R client; bench harness + 3 peers; crimlab acceptance test
+0.2  Python + Node labs, isolation ladder, memory, all R peers benchmarked
+0.3  clients: Python, TS, Go, Java, C, C++; conformance suite; general peers benchmarked
 0.4  GEPA tuning, Rust/Go labs, release licence decision, CRAN + registries
 
 ## 11. Licence model (VSR 2026-12-08: as Esri does with ArcGIS)
