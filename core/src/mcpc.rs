@@ -182,12 +182,18 @@ impl Server {
         self.id += 1;
         let id = self.id;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        let wait = Duration::from_secs(
-            std::env::var("PACWIZ_TIMEOUT")
-                .ok()
-                .and_then(|t| t.parse().ok())
-                .unwrap_or(300),
-        );
+        // starting and listing are quick for any working server: a broken one costs 20 s, not
+        // the time a tool call may take
+        let wait = if method == "tools/call" {
+            Duration::from_secs(
+                std::env::var("PACWIZ_TIMEOUT")
+                    .ok()
+                    .and_then(|t| t.parse().ok())
+                    .unwrap_or(300),
+            )
+        } else {
+            Duration::from_secs(20)
+        };
         loop {
             let l = self
                 .lines
@@ -220,17 +226,23 @@ fn running() -> &'static Mutex<Running> {
     static S: OnceLock<Mutex<Running>> = OnceLock::new();
     S.get_or_init(|| {
         let home = crate::lab::home();
-        let v = servers(&home)
-            .iter()
-            .filter(|(n, _)| name_ok(n))
-            .map(|(n, spec)| {
-                let s = Server::start(n, spec);
-                if let Err(e) = &s {
-                    eprintln!("  note: MCP server {n} did not start: {e}");
-                }
-                (n.clone(), s)
-            })
-            .collect();
+        let all = servers(&home);
+        // all at once: a server that does not answer costs its 20 s once, not per server
+        let v = std::thread::scope(|sc| {
+            let hs: Vec<_> = all
+                .iter()
+                .filter(|(n, _)| name_ok(n))
+                .map(|(n, spec)| sc.spawn(move || (n.clone(), Server::start(n, spec))))
+                .collect();
+            hs.into_iter()
+                .filter_map(|h| h.join().ok())
+                .inspect(|(n, s)| {
+                    if let Err(e) = s {
+                        eprintln!("  note: MCP server {n} did not start: {e}");
+                    }
+                })
+                .collect()
+        });
         Mutex::new(v)
     })
 }
