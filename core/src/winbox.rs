@@ -179,41 +179,62 @@ fn resolve(prog: &OsStr) -> PathBuf {
     p
 }
 
-/// The program's install folder when it is inside your profile: the folder two levels above it,
-/// but never a profile root itself (home, AppData, Local, Roaming, Programs, .cargo).
+/// The folder a program is installed in, when an app container cannot already read it: two
+/// levels above the program, never a drive root or a profile root (home, AppData, Local,
+/// Roaming, Programs, .cargo). Windows and Program Files are readable by every app container.
 fn install_dir(exe: &Path) -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
-    if !exe.starts_with(&home) {
-        return None; // Program Files and Windows are readable by every app container already
-    }
-    let roots: Vec<PathBuf> = [
-        "",
-        "AppData",
-        "AppData\\Local",
-        "AppData\\Roaming",
-        "AppData\\Local\\Programs",
-        ".cargo",
-        "scoop",
-        "scoop\\apps",
-        "go",
+    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let open: Vec<PathBuf> = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
     ]
     .iter()
-    .map(|r| {
-        if r.is_empty() {
-            home.clone()
-        } else {
-            home.join(r)
-        }
-    })
+    .filter_map(|v| env(v))
     .collect();
+    if open.iter().any(|o| exe.starts_with(o)) {
+        return None;
+    }
+    let mut stops: Vec<PathBuf> = vec![];
+    if let Some(home) = env("USERPROFILE") {
+        for r in [
+            "",
+            "AppData",
+            "AppData\\Local",
+            "AppData\\Roaming",
+            "AppData\\Local\\Programs",
+            ".cargo",
+            "scoop",
+            "scoop\\apps",
+            "go",
+        ] {
+            stops.push(if r.is_empty() {
+                home.clone()
+            } else {
+                home.join(r)
+            });
+        }
+    }
+    let stop = |p: &Path| p.parent().is_none() || stops.iter().any(|s| s == p);
     let mut d = exe.parent()?.to_path_buf();
     for _ in 0..2 {
         match d.parent() {
-            Some(p) if !roots.iter().any(|r| r == p) => d = p.to_path_buf(),
+            Some(p) if !stop(p) => d = p.to_path_buf(),
             _ => break,
         }
     }
-    (!roots.contains(&d)).then_some(d)
+    (!stop(&d)).then_some(d)
+}
+
+/// A Python virtual environment's launcher runs the interpreter named by `home` in pyvenv.cfg.
+fn venv_base(exe: &Path) -> Option<PathBuf> {
+    let cfg = exe.parent()?.parent()?.join("pyvenv.cfg");
+    let s = std::fs::read_to_string(cfg).ok()?;
+    s.lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| k.trim() == "home")
+        .map(|(_, v)| PathBuf::from(v.trim()).join("python.exe"))
 }
 
 /// `pacwiz __sandbox POLICY -- PROGRAM ARGS...`: run PROGRAM in the AppContainer, return its exit
@@ -241,8 +262,10 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         }
     }
     let exe = resolve(prog);
-    if let Some(d) = install_dir(&exe) {
-        grant(&d, sid, READ_EXECUTE)?;
+    for e in std::iter::once(exe.clone()).chain(venv_base(&exe)) {
+        if let Some(d) = install_dir(&e) {
+            grant(&d, sid, READ_EXECUTE)?;
+        }
     }
     // network only through the internetClient capability
     let mut caps: Vec<SID_AND_ATTRIBUTES> = vec![];
