@@ -8,7 +8,7 @@
 //!   pacwiz bridge --tools          the custom tool definitions to give the agent (JSON)
 //!   pacwiz bridge SESSION_ID       serve that session's tool calls until it ends
 //!
-//! The tools are named pacwiz_find, pacwiz_run, ... so they never collide with the agent's own.
+//! The tools are named pacwiz-find, pacwiz-run, ... so they never collide with the agent's own.
 
 use crate::lab::Lab;
 use serde_json::{json, Value};
@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const VERSION: &str = "2026-10-21";
 const BETA: &str = "managed-agents-2026-04-01";
-pub const PREFIX: &str = "pacwiz_";
+pub const PREFIX: &str = "pacwiz-";
 
 /// pacwiz's tools as Managed Agents custom tools.
 pub fn tools_json(lab: &Lab) -> Value {
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(sse_data("data: {\"type\":\"x\"}").unwrap()["type"], "x");
         assert!(sse_data("event: agent.message").is_none());
         // a pacwiz tool runs here and its result goes back with the same id
-        let ev = json!({"type": "agent.custom_tool_use", "id": "sevt_1", "name": "pacwiz_skill", "input": {"name": "no-such-skill"}});
+        let ev = json!({"type": "agent.custom_tool_use", "id": "sevt_1", "name": "pacwiz-skill", "input": {"name": "no-such-skill"}});
         let out = respond(&ev, &mut l, &|_| false).unwrap();
         assert_eq!(out["type"], "user.custom_tool_result");
         assert_eq!(out["custom_tool_use_id"], "sevt_1");

@@ -9,7 +9,7 @@
 //! - off: nothing is asked. The sandbox still applies.
 //!
 //! Without a terminal nobody can say yes, so whatever would be asked is denied.
-//! The model asks for network, installs, --here or updates with the request_permission tool;
+//! The model asks for network, installs, --here or updates with the permission tool;
 //! a yes holds for the rest of the session.
 
 use crate::lab::Lab;
@@ -109,7 +109,7 @@ pub fn risks(name: &str, args: &Value, net: bool) -> Vec<String> {
     check(&SECRETS, "reads the environment or credentials");
     check(&PATHS, "uses paths outside its lab");
     // reaching the network is not checked here: with it off the sandbox already blocks it, the
-    // run fails, and the model is told to ask with request_permission
+    // run fails, and the model is told to ask with permission
     let _ = net;
     r
 }
@@ -215,7 +215,7 @@ pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
     }
 }
 
-/// request_permission: the model asks for network, installs, --here or updates. A yes turns it on
+/// permission: the model asks for network, installs, --here or updates. A yes turns it on
 /// for the rest of this lab's session.
 pub fn request(lab: &mut Lab, what: &str, why: &str) -> (String, bool) {
     let (on, label) = match what {
@@ -266,7 +266,7 @@ pub fn request(lab: &mut Lab, what: &str, why: &str) -> (String, bool) {
 /// The tool definition, offered when something can still be asked for.
 pub fn def(lab_allows_all: bool) -> Option<Value> {
     (!lab_allows_all).then(|| {
-        json!({"name": "request_permission",
+        json!({"name": "permission",
                "description": "Ask the user for a permission you do not have: net (network for your code, e.g. to download data), install (add packages), here (work in the user's own R/Python setup and folder), update (apply updates). Give a short reason. If they say yes it holds for the rest of the session and the matching tools appear.",
                "schema": {"type": "object", "properties": {
                    "what": {"type": "string", "enum": ["net", "install", "here", "update"]},

@@ -77,7 +77,7 @@ pub fn que(
                 break;
             }
             res.steps += 1;
-            // the tools follow what the user allowed so far (request_permission can add some)
+            // the tools follow what the user allowed so far (the permission tool can add some)
             let defs = tools::defs(lab.allow_install, lab.allow_update);
             let t = prov.step(&sys, &defs, &mut msgs)?;
             res.tin += t.tin;

@@ -241,7 +241,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
             if model.is_empty() {
                 return Err("no model name given".into());
             }
-            save(home, "base_url", &url)?;
+            save(home, "url", &url)?;
             if sys::ask("  Does it need an API key?") {
                 key(home, "PACWIZ_API_KEY", "the server's own settings")?;
             }
@@ -270,14 +270,14 @@ fn places(home: &Path) -> Result<(), String> {
     if roots == shown {
         return Ok(());
     }
-    save(home, "repo_roots", &roots)
+    save(home, "repos", &roots)
 }
 
 fn prefs(home: &Path) -> Result<(), String> {
     eprintln!("\nPreferences");
     let inst =
         sys::ask("  Let the model install packages into its own lab without asking each time?");
-    save(home, "allow_install", if inst { "1" } else { "0" })?;
+    save(home, "install", if inst { "1" } else { "0" })?;
     let here = sys::ask("  Answer in your own R and Python and the current folder by default (instead of a fresh lab)?");
     save(home, "here", if here { "1" } else { "0" })?;
     if sys::ask("  Check now which software on this machine is out of date?") {
