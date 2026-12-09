@@ -386,10 +386,16 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
                 c
             } else {
                 let mut c = Command::new(py_exe(lab));
-                c.arg("-I").arg(&w).arg(&f).arg(&pk).current_dir(&lab.dir);
+                // -I ignores PYTHON* variables, so UTF-8 is asked for with -X: on Windows, piped
+                // output is otherwise cp1252, and printing any other character stops the code
+                c.args(["-I", "-X", "utf8"])
+                    .arg(&w)
+                    .arg(&f)
+                    .arg(&pk)
+                    .current_dir(&lab.dir);
                 c
             };
-            c.env("PYTHONIOENCODING", "utf-8");
+            c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
             let out = exec(&mut c, lab.timeout).unwrap_or_else(|e| fail(e.to_string()));
             let pkgs: Vec<String> = fs::read_to_string(&pk)
                 .map(|s| s.lines().map(String::from).collect())
