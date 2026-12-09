@@ -19,7 +19,7 @@ PackageLocale: en-US
 Publisher: Vansh Singh Ruhela
 PackageName: pacwiz
 PackageUrl: https://pacwiz.crimlab.dev
-License: MIT
+License: BSD-3-Clause OR Apache-2.0
 LicenseUrl: https://github.com/rootcoder007/pacwiz/blob/v$v/LICENSE
 ShortDescription: AI package manager and research agent
 Tags: [package-manager, agent, r, python, sandbox]

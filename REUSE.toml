@@ -1,13 +1,13 @@
-# Which files are under which licence (REUSE, https://reuse.software). pacwiz is MIT
-# (LICENSES/MIT.txt); the benchmark results and data are CC BY-SA 4.0 (LICENSES/CC-BY-SA-4.0.txt),
-# and the scripts that produce them are MIT like the rest. Where two entries match a file, the
+# Which files are under which licence (REUSE, https://reuse.software). pacwiz is BSD-3-Clause OR Apache-2.0
+# (LICENSES/BSD-3-Clause.txt, LICENSES/Apache-2.0.txt); the benchmark results and data are CC BY-SA 4.0 (LICENSES/CC-BY-SA-4.0.txt),
+# and the scripts that produce them are under the same two licences as the rest. Where two entries match a file, the
 # later one wins.
 version = 1
 
 [[annotations]]
 path = "**"
 SPDX-FileCopyrightText = "2026 Vansh Singh Ruhela (rootcoder007)"
-SPDX-License-Identifier = "MIT"
+SPDX-License-Identifier = "BSD-3-Clause OR Apache-2.0"
 
 [[annotations]]
 path = [
