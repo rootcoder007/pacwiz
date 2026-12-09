@@ -17,6 +17,28 @@ pacwiz installs and updates packages for seven languages, keeps track of the cop
 
 The package manager works on its own, with no AI. With a model, you can also ask for it in plain words: install these packages, what is out of date, update these managers.
 
+## Repository sprawl, and what pacwiz does about it
+
+Coding agents clone, copy and add worktrees freely, and the same project ends up in many folders and on several machines. On the laptop pacwiz is developed on, `pacwiz repos` found, on 2026-12-09:
+
+| | |
+|---|---|
+| projects | 49 |
+| copies of them (clones, copied folders, worktrees) | 258 |
+| worktrees | 151 |
+| the most copies of one project | 60 |
+| copies holding commits that were never pushed | 104 |
+| copies behind their remote | 128 |
+| spare copies, with nothing the main one lacks | 83 |
+
+Work done in a copy that is behind can undo, on push, work already on GitHub; work left in a spare copy is easy to lose. pacwiz keeps this in hand:
+
+- `pacwiz repos` groups every copy by its first commit, names the main one, and says for each whether it is current, behind, holds unpushed commits or changed files, or is spare.
+- `pacwiz repos check --push` exits 1 in a copy it is risky to push from, and `pacwiz repos guard` installs that check as a pre-push hook; `pacwiz repos check hook` is the same for a Claude Code hook, so an agent is stopped before it pushes from a stale copy.
+- `pacwiz repos sync --apply` fast-forwards main copies; `pacwiz repos tidy --apply` moves spare copies to an attic and never deletes.
+- `pacwiz repos --on laptop,server` does the same across machines, over ssh.
+- The model has it as the `repos` tool, and calls it before committing or pushing when unsure which folder is the real repository.
+
 ## Usages
 
 - **Set up a project in several languages at once.** `pacwiz add fixest pypi:polars npm:typescript` installs each package where its own language expects it, with its dependencies.
