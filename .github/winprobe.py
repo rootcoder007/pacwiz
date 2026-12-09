@@ -1,47 +1,43 @@
 r"""Windows sandbox probe (run by .github/workflows/winprobe.yml, by hand only).
 
-Round 4 (12-09): R through a lab (pacwiz call run), as the R client does. The R client's replay
-found the sandboxed run of cat(median(mtcars$mpg)) printed nothing, though it exited 0, while
-R run straight through the launcher (round 3) prints. A lab run differs in three ways: --vanilla,
-a wrapper that source()s the code file by its C:\ path (not rewritten to a drive letter), and
-output without a final newline. Each is tried on its own here, with everything R returns shown.
+Round 5 (12-09): the R client's failure. Under R CMD check, pacwiz's home is a path with mixed
+slashes (R's tempdir() writes C:\Users\x\Temp\RtmpA/working_dir\RtmpB/jz), and a lab run there
+printed nothing. The drive-letter targets now take backslashes only. This runs the R client's own
+steps in such a home: a scripted question, then replay; and the R client's test file itself.
 usage: python winprobe.py PACWIZ_EXE
 """
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
-B = sys.argv[1]
-home = Path(tempfile.mkdtemp(prefix="probe-"))
-env = dict(os.environ, PACWIZ_HOME=str(home / "pw"), PACWIZ_APPROVALS="off")
+B = os.path.abspath(sys.argv[1])
+tmp = Path(tempfile.mkdtemp(prefix="probe-"))
+home = str(tmp) + "/working_dir\\Rtmp/jz"  # the mixed form R hands on
+os.makedirs(home, exist_ok=True)
+mock = tmp / "mock.json"
+mock.write_text('[{"calls":[{"name":"run","args":{"code":"cat(median(mtcars$mpg))"}}]},{"text":"19.2"}]')
+env = dict(os.environ, PACWIZ_HOME=home, PACWIZ_MOCK=str(mock))
 ok = True
 
+r = subprocess.run([B, "que", "-m", "mock", "--json", "median mpg?"], capture_output=True, text=True, env=env)
+print("que exit", r.returncode, "|", r.stdout[-300:], "|", r.stderr[-400:])
+lab = json.loads(r.stdout).get("lab", "") if r.stdout.strip().startswith("{") else ""
+if not lab:
+    labs = sorted(Path(home.replace("\\", "/")).glob("labs/*"))
+    lab = str(labs[-1]) if labs else ""
+log = Path(lab) / "log.jsonl" if lab else None
+if log and log.exists():
+    rec = [json.loads(l) for l in log.read_text().splitlines() if l.strip()]
+    print("recorded stdout of the run step:", json.dumps(rec[0].get("stdout", "")))
+    ok &= "19.2" in rec[0].get("stdout", "")
+rp = subprocess.run([B, "replay", lab], capture_output=True, text=True, env=env)
+print("replay exit", rp.returncode, "|", rp.stdout[-400:], rp.stderr[-300:])
+ok &= rp.returncode == 0 and "DIFFERENT" not in rp.stdout
 
-def call(code):
-    r = subprocess.run([B, "call", "run", json.dumps({"lang": "r", "code": code})], capture_output=True, text=True, env=env)
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return {"text": r.stdout + r.stderr, "error": True}
-
-
-for what, code, want in [
-    ("cat, no newline (the R client's step)", "cat(median(mtcars$mpg))", "19.2"),
-    ("cat with a newline", "cat(median(mtcars$mpg), '\\n')", "19.2"),
-    ("print", "print(6 * 7)", "42"),
-    ("message (stderr)", "message('to stderr')", "to stderr"),
-]:
-    j = call(code)
-    good = want in j.get("text", "") and not j.get("error")
-    ok &= good
-    print(("PASS " if good else "FAIL ") + what)
-    print("    " + json.dumps(j.get("text", ""))[:600])
-# the same lab files, run straight through the launcher, with and without --vanilla
-lab = next((home / "pw" / "labs").iterdir(), None)
-if lab:
-    wrap = sorted(lab.glob("*-run.run.R"))[0]
-    pol = json.dumps({"write": [str(lab)], "net": False})
-    for args in (["--vanilla", str(wrap)], [str(wrap)]):
-        r = subprocess.run([B, "__sandbox", pol, "--", "Rscript", *args], capture_output=True, text=True, env=env, cwd=lab)
-        print("launcher", args[0], "| exit", r.returncode, "| out", json.dumps(r.stdout)[:300], "| err", json.dumps(r.stderr)[-400:])
-    print("wrapper:", wrap.read_text()[:300])
+# the R client's test file, as R CMD check runs it (without the check itself)
+inst = subprocess.run(["R", "CMD", "INSTALL", "r"], capture_output=True, text=True)
+print("R client install:", "ok" if inst.returncode == 0 else inst.stderr[-300:])
+t = subprocess.run(["Rscript", "r/tests/test-pacwiz.R"], capture_output=True, text=True,
+                   env=dict(os.environ, PACWIZ_CORE=B, PACWIZ_REQUIRE_CORE="1"))
+print("R client tests exit", t.returncode, "|", (t.stdout + t.stderr)[-700:])
+ok &= t.returncode == 0
 sys.exit(0 if ok else 1)
