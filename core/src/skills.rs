@@ -304,6 +304,20 @@ pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
+        // a skill is instructions the model follows: one with hidden characters or orders aimed at
+        // overriding pacwiz's own is not installed
+        let found = crate::guard::scan(&text);
+        if !found.is_empty() || crate::guard::clean(&text, false).1 > 0 {
+            eprintln!(
+                "  skipped {name}: its SKILL.md contains {}",
+                if found.is_empty() {
+                    "hidden characters".to_string()
+                } else {
+                    found.join("; ")
+                }
+            );
+            continue;
+        }
         if !valid_name(&name) {
             eprintln!(
                 "  skipped {}: skill name {name:?} is not lowercase letters, digits and hyphens",
@@ -314,7 +328,17 @@ pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
         let to = dest.join(&name);
         let _ = fs::remove_dir_all(&to);
         copy_dir(dir, &to).map_err(|e| e.to_string())?;
-        let _ = fs::write(to.join("SOURCE"), format!("{spec}\n{url}\n"));
+        // the exact commit it came from, so what was checked is what stays
+        let commit = std::process::Command::new("git")
+            .args(["-C"])
+            .arg(&tmp)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let _ = fs::write(to.join("SOURCE"), format!("{spec}\n{url}\n{commit}\n"));
         names.push(name);
     }
     let _ = fs::remove_dir_all(&tmp);

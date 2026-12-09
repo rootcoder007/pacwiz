@@ -128,6 +128,18 @@ pub fn remember(home: &Path, note: &str) -> Result<String, String> {
     if n.is_empty() {
         return Err("an empty note".into());
     }
+    // notes are read at the start of every later session: no orders may hide in one
+    let found = crate::guard::scan(&n);
+    if !found.is_empty() || crate::guard::clean(&n, true).1 > 0 {
+        return Err(format!(
+            "not kept: the note contains {}",
+            if found.is_empty() {
+                "hidden characters".into()
+            } else {
+                found.join("; ")
+            }
+        ));
+    }
     let cur = std::fs::read_to_string(memory_path(home)).unwrap_or_default();
     if cur.lines().any(|l| l.trim_start_matches("- ") == n) {
         return Ok("already noted".into());

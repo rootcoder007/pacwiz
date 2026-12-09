@@ -8,6 +8,7 @@ pub mod config;
 pub mod egress;
 pub mod fmt;
 pub mod gh;
+pub mod guard;
 pub mod import;
 pub mod lab;
 pub mod mcp;

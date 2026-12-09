@@ -91,6 +91,11 @@ pub fn memories(home: &Path) -> String {
     v.iter()
         .filter_map(|p| {
             let s = std::fs::read_to_string(p).ok()?;
+            // another agent's notes go into the instructions: none that carry orders
+            if !crate::guard::scan(&s).is_empty() {
+                return None;
+            }
+            let s = crate::guard::clean(&s, true).0;
             let mut end = s.len().min(MEM_BYTES);
             while !s.is_char_boundary(end) {
                 end -= 1;
