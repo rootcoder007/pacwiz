@@ -249,7 +249,23 @@ fn ensure_py(lab: &Lab) -> Result<(), String> {
     let st = if on_path("uv") {
         Command::new("uv").args(["venv", "-q"]).arg(&d).status()
     } else {
-        Command::new(python()).args(["-m", "venv"]).arg(&d).status()
+        let full = Command::new(python())
+            .args(["-m", "venv"])
+            .arg(&d)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if full.as_ref().is_ok_and(|s| s.success()) {
+            full
+        } else {
+            // Debian and Ubuntu ship python3 without ensurepip (python3-venv is a package of its
+            // own): an environment without pip still runs code; installs then need uv or pip
+            let _ = std::fs::remove_dir_all(&d);
+            Command::new(python())
+                .args(["-m", "venv", "--without-pip"])
+                .arg(&d)
+                .status()
+        }
     };
     match st {
         Ok(s) if s.success() => Ok(()),
@@ -589,6 +605,18 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
             &mut all,
             match ensure_py(lab) {
                 Err(e) => fail(e),
+                // an environment made without pip (Debian, Ubuntu): installs need uv or the venv package
+                Ok(())
+                    if !on_path("uv")
+                        && !Command::new(py_exe(lab))
+                            .args(["-m", "pip", "--version"])
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status()
+                            .is_ok_and(|s| s.success()) =>
+                {
+                    fail("installing Python packages needs uv (https://docs.astral.sh/uv/) or pip in Python's venv (Debian, Ubuntu: apt install python3-venv)".into())
+                }
                 Ok(()) => {
                     let n = lab.next_step();
                     let mut c = if on_path("uv") {
