@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+# offline, from the vendored source: the crates are in core/vendor
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+%:
+	dh $@
+
+override_dh_auto_build:
+	cd core && cargo build --release --frozen --offline
+
+override_dh_auto_test:
+	cd core && cargo test --release --frozen --offline --lib
+
+override_dh_auto_install:
+	install -Dm755 core/target/release/pacwiz debian/pacwiz/usr/bin/pacwiz
+
+override_dh_auto_clean:
+	rm -rf core/target debian/cargo-home

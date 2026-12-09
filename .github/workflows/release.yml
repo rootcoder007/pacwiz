@@ -139,6 +139,7 @@ jobs:
         run: |
           mkdir -p dist
           git archive --format=tar.gz --prefix="pacwiz-$V/" -o "dist/pacwiz-$V.tar.gz" HEAD
+          sh packaging/vendored.sh "$V" dist
           (cd core && cargo cyclonedx --format json --override-filename sbom)
           cp core/sbom.json "dist/pacwiz-$V.cdx.json"
           ls -l dist
