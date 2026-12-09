@@ -14,7 +14,7 @@
 //!   can limit TCP only by port, never by address, so the proxy for allowed sites is not offered
 //!   here: sandbox.rs uses bubblewrap for that, or gives no network.
 //! - Never, whatever the policy: ptrace and reading other processes' memory, loading kernel
-//!   modules or BPF, mounting, keyrings, kexec. On kernels with Landlock ABI 6 (Linux 6.12),
+//!   modules or BPF, mounting, keyrings. On kernels with Landlock ABI 6 (Linux 6.12),
 //!   signals to processes outside the sandbox and abstract Unix sockets outside it are refused
 //!   too.
 
@@ -77,8 +77,6 @@ fn seccomp(net: bool) -> Result<(), String> {
         libc::SYS_ptrace,
         libc::SYS_process_vm_readv,
         libc::SYS_process_vm_writev,
-        libc::SYS_kexec_load,
-        libc::SYS_kexec_file_load,
         libc::SYS_init_module,
         libc::SYS_finit_module,
         libc::SYS_delete_module,
