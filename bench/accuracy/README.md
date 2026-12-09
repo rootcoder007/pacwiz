@@ -49,3 +49,7 @@ python3 run.py --qs qs2.json --files files2 --out results2.jsonl
 - **The model and its address:** the `M` and `URL` constants, an Ollama server reached on `127.0.0.1:11435`.
 - **Where pacwiz runs:** a host named `zeus`, with the data under `/tmp/evq` and the binary in `core/target/release`.
 - **Hermes:** it runs under `sandbox-exec`, which exists only on macOS.
+
+## Licence
+
+The questions, data and results here are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Credit them as "pacwiz benchmarks, © 2026 rootcoder007, https://github.com/rootcoder007/pacwiz", and share what you make from them under the same licence. The scripts are not covered; see [bench/LICENSE.md](../LICENSE.md).

@@ -173,4 +173,5 @@ Documentation: https://pacwiz.crimlab.dev
 
 ## Licence
 
-Copyright (c) 2026 rootcoder007. All rights reserved: see [LICENSE](LICENSE).
+- **The software** is copyright (c) 2026 rootcoder007, all rights reserved: see [LICENSE](LICENSE).
+- **The benchmark results and data** (`BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You may reuse them if you credit "pacwiz benchmarks, © 2026 rootcoder007" and share what you make from them alike. See [bench/LICENSE.md](bench/LICENSE.md); `REUSE.toml` lists the files exactly.
