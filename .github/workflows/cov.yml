@@ -1,7 +1,9 @@
 name: cov
 
-# Line coverage of the core's tests (cargo-llvm-cov), to Codecov. By hand until it has passed once.
+# Line coverage of the core's tests (cargo-llvm-cov), to Codecov.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

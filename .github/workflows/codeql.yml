@@ -1,8 +1,12 @@
 name: codeql
 
-# CodeQL on every language in the repository. By hand until it has passed once; then on push and
-# weekly.
+# CodeQL on every language in the repository, on every push and weekly.
 on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:

@@ -1,7 +1,12 @@
 name: scorecard
 
-# OpenSSF Scorecard. By hand until it has passed once; then weekly and on push.
+# OpenSSF Scorecard.
 on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 2"
+  branch_protection_rule:
   workflow_dispatch:
 
 permissions: read-all

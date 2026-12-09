@@ -1,8 +1,10 @@
 name: fuzz
 
 # The core's cargo-fuzz targets (core/fuzz): MCP lines, every text parser, tool calls. Five
-# minutes each; a crash is kept as an artifact. By hand until it has passed once.
+# minutes each; a crash is kept as an artifact.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

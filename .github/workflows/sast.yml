@@ -1,8 +1,11 @@
 name: sast
 
 # The workflows themselves (zizmor) and the core's dependencies (cargo-deny: advisories, licences,
-# sources). By hand until it has passed once; then on every push.
+# sources).
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
