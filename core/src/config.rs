@@ -75,6 +75,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "0",
     ),
     (
+        "max_tokens",
+        "PACWIZ_MAX_TOKENS",
+        "the most tokens (in and out) one question may use before it stops; 0 means no limit",
+        "2000000",
+    ),
+    (
         "steps",
         "PACWIZ_STEPS",
         "most model turns per question",
@@ -207,6 +213,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
             }
         }
         "steps" => num(1, 500),
+        "max_tokens" => num(0, 1_000_000_000),
         "timeout" => num(5, 86_400),
         "ctx" => num(1024, 2_097_152),
         "webhook"

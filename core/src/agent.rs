@@ -153,6 +153,14 @@ impl Res {
     }
 }
 
+/// The token limit for one question (the max_tokens setting); 0 means none.
+fn max_tokens() -> u64 {
+    std::env::var("PACWIZ_MAX_TOKENS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2_000_000)
+}
+
 pub fn que(
     prov: &Prov,
     lab: &mut Lab,
@@ -192,6 +200,16 @@ pub fn que(
             res.tout += t.tout;
             res.answer = t.text.clone();
             if t.calls.is_empty() {
+                break;
+            }
+            // a spending limit: a loop that keeps going (or a page that keeps it going) stops
+            let cap = max_tokens();
+            if cap > 0 && res.tin + res.tout > cap {
+                res.answer = format!(
+                    "[stopped: this question used {} tokens, over the limit of {cap} (the max_tokens setting)]\n{}",
+                    res.tin + res.tout,
+                    res.answer
+                );
                 break;
             }
             let mut out = vec![];
