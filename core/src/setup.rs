@@ -59,7 +59,7 @@ fn no(q: &str) -> bool {
 }
 
 /// The choices, in menu order: (label, what it needs).
-pub const CHOICES: [(&str, &str); 7] = [
+pub const CHOICES: [(&str, &str); 9] = [
     (
         "Ollama on this machine",
         "free and private; a few GB of disk",
@@ -71,6 +71,11 @@ pub const CHOICES: [(&str, &str); 7] = [
     ("Anthropic", "Claude models; an API key"),
     ("OpenAI", "GPT models; an API key"),
     ("OpenRouter", "one key for many providers"),
+    (
+        "Google Gemini",
+        "Gemini models; a key from Google AI Studio",
+    ),
+    ("DeepSeek", "DeepSeek models; an API key"),
     ("Claude Code", "uses your Claude Code sign-in"),
     (
         "Another server",
@@ -196,7 +201,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
     for (i, (what, needs)) in CHOICES.iter().enumerate() {
         eprintln!("  {}  {what:<24} {needs}", i + 1);
     }
-    let Some(c) = choice(&line("  1-7, or Enter to keep", "")) else {
+    let Some(c) = choice(&line("  1-9, or Enter to keep", "")) else {
         return Ok(());
     };
     match c {
@@ -226,6 +231,18 @@ fn pick_model(home: &Path) -> Result<(), String> {
             save(home, "model", "openrouter")
         }
         5 => {
+            key(home, "GEMINI_API_KEY", "https://aistudio.google.com/apikey")?;
+            save(home, "model", "gemini")
+        }
+        6 => {
+            key(
+                home,
+                "DEEPSEEK_API_KEY",
+                "https://platform.deepseek.com/api_keys",
+            )?;
+            save(home, "model", "deepseek")
+        }
+        7 => {
             if !on_path("claude") {
                 eprintln!("  Claude Code is not installed: https://docs.claude.com/en/docs/claude-code/setup");
                 return Ok(());
@@ -327,8 +344,8 @@ mod tests {
     #[test]
     fn menu_answers() {
         assert_eq!(choice("1"), Some(0));
-        assert_eq!(choice(" 7 "), Some(6));
-        for a in ["", "0", "8", "x", "-1"] {
+        assert_eq!(choice(" 9 "), Some(8));
+        for a in ["", "0", "10", "x", "-1"] {
             assert_eq!(choice(a), None, "{a:?}");
         }
     }

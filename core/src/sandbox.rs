@@ -118,6 +118,14 @@ const HIDE: &[&str] = &[
     // other agents' logins, and tokens tools keep in files
     ".codex/auth.json",
     ".config/opencode",
+    ".local/share/opencode",
+    // Gemini CLI and Antigravity: GEMINI_API_KEY in .env, sign-in and MCP OAuth tokens
+    ".gemini",
+    // MCP server lists, whose env often holds a server's token
+    ".claude.json",
+    ".cursor/mcp.json",
+    ".config/Claude",
+    "Library/Application Support/Claude",
     ".npmrc",
     ".pgpass",
     ".my.cnf",
