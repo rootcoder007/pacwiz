@@ -1,18 +1,65 @@
-//! Rust client for the pacwiz program: starts `pacwiz serve` and talks MCP (JSON-RPC lines on
-//! stdin/stdout). The program is found through `PACWIZ_CORE`, else `pacwiz` on `PATH`.
+//! Rust client for pacwiz, an AI package manager and research agent.
+//!
+//! It starts the pacwiz program (`pacwiz serve`) and talks to it over MCP, JSON-RPC lines on
+//! stdin and stdout, so a Rust program can run R code in a lab and ask a model research
+//! questions.
+//!
+//! # The program
+//!
+//! The client needs the pacwiz program: install it with the script in the project's README,
+//! or set `PACWIZ_CORE` to its path (see [`bin`]).
+//!
+//! # Running code
+//!
+//! [`Client::start`] gives a client with a lab of its own:
 //!
 //! ```no_run
-//! let mut j = pacwiz::Client::start(false)?;
-//! println!("{}", j.run("summary(lm(mpg ~ wt, mtcars))")?.text);
+//! let mut c = pacwiz::Client::start(false)?;
+//! let r = c.run("fit <- lm(mpg ~ wt, data = mtcars)\nprint(round(coef(fit), 3))")?;
+//! println!("{}", r.text);
+//! assert!(c.run("stop('no')")?.is_error); // an R error is reported, not an Err
 //! # Ok::<(), std::io::Error>(())
 //! ```
+//!
+//! With installs allowed, packages go into the lab's own library, never yours:
+//!
+//! ```no_run
+//! let mut c = pacwiz::Client::start(true)?;
+//! println!("{}", c.find("negative binomial mixed model")?.text);
+//! c.install(&["glmmTMB"])?;
+//! println!("{}", c.run("packageVersion('glmmTMB')")?.text);
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! # Asking a model
+//!
+//! [`que`] asks a research question. The model writes and runs the code in the operating
+//! system's sandbox, and every step is kept:
+//!
+//! ```no_run
+//! let a = pacwiz::que("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
+//! println!("{}", a["answer"]);
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! Models: Ollama on this or another machine (`OLLAMA_HOST`), Ollama Cloud, Anthropic,
+//! OpenAI, Google Gemini, DeepSeek, OpenRouter, any OpenAI-compatible server, or Claude Code.
+//! `pacwiz setup` in a terminal sets a model and keys once.
+//!
+//! # Environment
+//!
+//! - `PACWIZ_CORE`: the pacwiz program; else `pacwiz` on `PATH`.
+//! - `PACWIZ_HOME`: where labs and settings are kept.
+//! - `PACWIZ_MODEL`: the model, as in [`que`].
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-/// The pacwiz program to run.
+/// The pacwiz program this client starts: the environment variable `PACWIZ_CORE` when it is
+/// set, else `"pacwiz"`, found on `PATH`.
 pub fn bin() -> String {
     std::env::var("PACWIZ_CORE")
         .ok()
@@ -20,10 +67,13 @@ pub fn bin() -> String {
         .unwrap_or_else(|| "pacwiz".into())
 }
 
-/// Text a tool returned and whether it reported an error.
+/// What a tool returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolResult {
+    /// The tool's output: for [`Client::run`], what the R code printed, then its messages,
+    /// warnings and errors.
     pub text: String,
+    /// True when the tool reported a failure, such as an R error or a refused install.
     pub is_error: bool,
 }
 
@@ -31,7 +81,10 @@ fn other<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// One running `pacwiz serve` with its own lab. Stops it when dropped.
+/// A running `pacwiz serve`, with a lab of its own.
+///
+/// Every call runs in that lab, so packages added with [`Client::install`] are there for later
+/// [`Client::run`] calls. The process stops when the client is dropped; the lab is kept.
 pub struct Client {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -41,6 +94,13 @@ pub struct Client {
 
 impl Client {
     /// Start `pacwiz serve` and complete the MCP handshake.
+    ///
+    /// With `allow_install`, [`Client::install`] may add packages to the lab's own library;
+    /// your own libraries are never changed.
+    ///
+    /// # Errors
+    ///
+    /// When the program cannot be started (see [`bin`]) or closes during the handshake.
     pub fn start(allow_install: bool) -> io::Result<Client> {
         let mut cmd = Command::new(bin());
         cmd.arg("serve");
@@ -82,7 +142,11 @@ impl Client {
         Ok(r["result"].take())
     }
 
-    /// Names of the tools the server offers.
+    /// The names of the tools this pacwiz offers, such as `run`, `find` and `help`.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz has closed.
     pub fn tools(&mut self) -> io::Result<Vec<String>> {
         let r = self.rpc("tools/list", json!({}))?;
         Ok(r["tools"]
@@ -93,7 +157,13 @@ impl Client {
             .collect())
     }
 
-    /// Run one tool with JSON arguments.
+    /// Call any tool by name, with the arguments its schema gives.
+    ///
+    /// A failure inside the tool is not an `Err`: it comes back with `is_error` set.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz refuses the call (an unknown tool, for one) or has closed.
     pub fn call(&mut self, tool: &str, args: Value) -> io::Result<ToolResult> {
         let r = self.rpc("tools/call", json!({"name": tool, "arguments": args}))?;
         Ok(ToolResult {
@@ -102,20 +172,43 @@ impl Client {
         })
     }
 
-    /// Run R code in a new R process inside the lab.
+    /// Run R code in a new R process inside the lab (`--vanilla`, the lab's library first).
+    /// An R error comes back with `is_error` set.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz has closed.
     pub fn run(&mut self, code: &str) -> io::Result<ToolResult> {
         self.call("run", json!({"code": code}))
     }
 
+    /// Search CRAN, r-universe and GitHub for R packages, such as
+    /// `"negative binomial mixed model"`.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz has closed.
     pub fn find(&mut self, query: &str) -> io::Result<ToolResult> {
         self.call("find", json!({"query": query}))
     }
 
+    /// Read a package's help: one topic, such as a function name, or with `""` the package's
+    /// index.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz has closed.
     pub fn help(&mut self, pkg: &str, topic: &str) -> io::Result<ToolResult> {
         self.call("help", json!({"pkg": pkg, "topic": topic}))
     }
 
-    /// Add packages ("pkg", "user/pkg", "github:owner/repo") to the lab; needs `allow_install`.
+    /// Install packages into the lab's own library: `"pkg"` (CRAN), `"user/pkg"` (r-universe)
+    /// or `"github:owner/repo"`. Refused, with `is_error` set, unless the client was started
+    /// with `allow_install`.
+    ///
+    /// # Errors
+    ///
+    /// When pacwiz has closed.
     pub fn install(&mut self, pkgs: &[&str]) -> io::Result<ToolResult> {
         self.call("install", json!({"pkgs": pkgs}))
     }
@@ -128,7 +221,22 @@ impl Drop for Client {
     }
 }
 
-/// Ask a model a question (`model` None lets pacwiz choose). Returns the JSON answer object.
+/// Ask a model a research question; it answers by running code.
+///
+/// Runs `pacwiz que --json`: the model writes and runs code in a new lab, in the operating
+/// system's sandbox, and every step is kept there. `model` is `provider:model`, such as
+/// `"ollama:qwen3.5:4b"`, `"anthropic"`, `"openai:gpt-5"`, `"gemini"`, `"deepseek"`,
+/// `"openrouter"` or `"claude"`; `None` lets pacwiz choose (its model setting, else the first
+/// API key in the environment, Claude Code, then a local Ollama model). `allow_install` lets
+/// the model install packages into the lab's own library.
+///
+/// Returns the answer object: `answer`, `model`, `lab`, `steps`, `tokens_in`, `tokens_out`,
+/// `cost_usd` and `secs`.
+///
+/// # Errors
+///
+/// When pacwiz fails, for example with no model available, or prints something that is not
+/// JSON.
 pub fn que(question: &str, model: Option<&str>, allow_install: bool) -> io::Result<Value> {
     let mut cmd = Command::new(bin());
     cmd.args(["que", "--json", "-q"]);

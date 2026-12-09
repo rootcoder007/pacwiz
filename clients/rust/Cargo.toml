@@ -7,6 +7,7 @@ license = "MPL-2.0"
 publish = false
 description = "Rust client for the pacwiz program: an AI package manager and research agent"
 repository = "https://github.com/rootcoder007/pacwiz"
+documentation = "https://pacwiz.crimlab.dev/api/rust/"
 readme = "README.md"
 keywords = ["llm", "mcp", "r", "agent", "reproducibility"]
 categories = ["science", "development-tools"]
