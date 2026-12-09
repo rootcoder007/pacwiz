@@ -315,7 +315,7 @@ pub fn install_code(lib: &str, pkgs: &[String]) -> Result<String, String> {
     );
     if !gh.is_empty() {
         code.push_str(&format!(
-            "if (!requireNamespace(\"remotes\", quietly = TRUE)) utils::install.packages(\"remotes\", lib = lib, repos = repos)\nfor (g in c({})) want <- c(want, remotes::install_github(g, lib = lib, repos = repos, upgrade = \"never\", dependencies = NA, Ncpus = nc))\n",
+            "if (!requireNamespace(\"remotes\", quietly = TRUE)) utils::install.packages(\"remotes\", lib = lib, repos = repos)\n# on CI with no token of its own, remotes sends a bundled one GitHub rejects (401): ask anonymously\nif (!nzchar(Sys.getenv(\"GITHUB_PAT\")) && !nzchar(Sys.getenv(\"GITHUB_TOKEN\"))) Sys.unsetenv(\"CI\")\nfor (g in c({})) want <- c(want, remotes::install_github(g, lib = lib, repos = repos, upgrade = \"never\", dependencies = NA, Ncpus = nc))\n",
             gh.join(", ")
         ));
     }
