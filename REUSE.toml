@@ -25,3 +25,10 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Vansh Singh Ruhela (rootcoder007)"
 SPDX-License-Identifier = "CC-BY-SA-4.0"
+
+[[annotations]]
+# the T2 recipe carries T2's own header (GPL-2.0, as T2 writes it: GPL-2.0-only), kept as T2 wants it
+path = "packaging/community/t2/package/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The T2 SDE Project"
+SPDX-License-Identifier = "GPL-2.0-only"
