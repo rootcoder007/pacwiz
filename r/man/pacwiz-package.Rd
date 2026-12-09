@@ -35,7 +35,7 @@ read from the environment or from pacwiz's own \code{keys.env} (set them with \v
 Useful links:
 \itemize{
   \item \url{https://github.com/rootcoder007/pacwiz}
-  \item \url{https://pacwiz.crimlab.dev/api/r/}
+  \item \url{https://pacwiz.crimlab.dev/manual/r/}
   \item Report bugs at \url{https://github.com/rootcoder007/pacwiz/issues}
 }
 

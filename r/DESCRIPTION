@@ -20,5 +20,5 @@ VignetteBuilder: knitr
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 8.0.0
 SystemRequirements: pacwiz program (install_core() downloads it)
-URL: https://github.com/rootcoder007/pacwiz, https://pacwiz.crimlab.dev/api/r/
+URL: https://github.com/rootcoder007/pacwiz, https://pacwiz.crimlab.dev/manual/r/
 BugReports: https://github.com/rootcoder007/pacwiz/issues

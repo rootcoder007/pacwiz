@@ -3,7 +3,7 @@ name: docs
 # The manual of every client, each built in its language's own way and strictly (a warning
 # fails the build): R (roxygen pages and vignette, as a pkgdown site), Python (Sphinx),
 # TypeScript (TypeDoc), Go (go doc), Java (Javadoc), C++ (Doxygen) and Rust (rustdoc). The
-# result is one artifact, "manuals", that the site publishes under /api/.
+# result is one artifact, "manuals", that the site publishes under /manual/.
 on:
   push:
     branches: [main]
