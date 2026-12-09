@@ -445,19 +445,30 @@ pub fn parse_compat(msg: &Value, n: usize) -> Turn {
 fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, String> {
     let mut wait = 1u64;
     for attempt in 0..4 {
-        let mut rq = ureq::post(url).timeout(Duration::from_secs(600));
+        // an error status is a response here, not an Err: its body says what went wrong
+        let mut rq = ureq::post(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .build();
         for (k, v) in hdr {
-            rq = rq.set(k, v);
+            rq = rq.header(k, v);
         }
         match rq.send_json(body.clone()) {
-            Ok(r) => {
+            Ok(mut r) if r.status().is_success() => {
                 return r
-                    .into_json()
+                    .body_mut()
+                    .read_json()
                     .map_err(|e| format!("bad JSON from {url}: {e}"))
             }
-            Err(ureq::Error::Status(code, r)) => {
-                let ra = r.header("retry-after").and_then(|s| s.parse::<u64>().ok());
-                let txt = r.into_string().unwrap_or_default();
+            Ok(mut r) => {
+                let code = r.status().as_u16();
+                let ra = r
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse::<u64>().ok());
+                let txt = r.body_mut().read_to_string().unwrap_or_default();
                 if (code == 429 || code >= 500) && attempt < 3 {
                     std::thread::sleep(Duration::from_secs(ra.unwrap_or(wait).min(60)));
                     wait *= 2;

@@ -90,8 +90,10 @@ fn webhook(rec: &Value) {
         return;
     }
     let r = ureq::post(&url)
-        .timeout(Duration::from_secs(10))
-        .set("User-Agent", concat!("pacwiz/", env!("CARGO_PKG_VERSION")))
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .header("User-Agent", concat!("pacwiz/", env!("CARGO_PKG_VERSION")))
         .send_json(json!({"event": "question.done", "record": rec}));
     if let Err(e) = r {
         eprintln!("  note: webhook {url}: {e}");

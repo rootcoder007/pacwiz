@@ -124,7 +124,7 @@ pub fn run(home: &Path) -> (String, bool) {
         }
         if s.from == "pacwiz" {
             let src = std::fs::read_to_string(s.dir.join("SOURCE")).unwrap_or_default();
-            if src.lines().nth(2).map_or(true, |l| l.trim().len() < 40) {
+            if src.lines().nth(2).is_none_or(|l| l.trim().len() < 40) {
                 r.info(&format!("skill {} has no recorded commit (added before pacwiz pinned skills): pacwiz skill add again to pin it", s.name));
             }
         }

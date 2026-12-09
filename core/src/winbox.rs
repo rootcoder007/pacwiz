@@ -11,7 +11,7 @@ use std::ffi::{c_void, OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE, PSID};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, ProgressInvokeNever, SetEntriesInAclW,
     TreeSetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
@@ -21,7 +21,7 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_CAPABILITIES,
+    ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
     SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -71,7 +71,7 @@ pub fn quote(a: &OsStr) -> Vec<u16> {
         if c == b'\\' as u16 {
             slashes += 1;
         } else if c == b'"' as u16 {
-            out.extend(std::iter::repeat(b'\\' as u16).take(slashes * 2 + 1));
+            out.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2 + 1));
             out.push(c);
             slashes = 0;
             continue;
@@ -80,7 +80,7 @@ pub fn quote(a: &OsStr) -> Vec<u16> {
         }
         out.push(c);
     }
-    out.extend(std::iter::repeat(b'\\' as u16).take(slashes));
+    out.extend(std::iter::repeat_n(b'\\' as u16, slashes));
     out.push(b'"' as u16);
     out
 }

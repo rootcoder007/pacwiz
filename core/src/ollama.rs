@@ -50,19 +50,24 @@ pub fn cloud_name(n: &str) -> String {
 
 fn get(url: &str, secs: u64) -> Option<Value> {
     ureq::get(url)
-        .timeout(Duration::from_secs(secs))
+        .config()
+        .timeout_global(Some(Duration::from_secs(secs)))
+        .build()
         .call()
         .ok()?
-        .into_json()
+        .into_body()
+        .read_json()
         .ok()
 }
 
 fn show(name: &str) -> (Vec<String>, u64) {
     let r: Value = ureq::post(&format!("{}/api/show", base()))
-        .timeout(Duration::from_secs(10))
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
         .send_json(json!({"model": name}))
         .ok()
-        .and_then(|r| r.into_json().ok())
+        .and_then(|r| r.into_body().read_json().ok())
         .unwrap_or(Value::Null);
     let caps = r["capabilities"]
         .as_array()

@@ -108,19 +108,21 @@ impl Api {
         })
     }
 
-    fn req(&self, method: &str, path: &str) -> ureq::Request {
-        ureq::request(
-            method,
-            &format!("{}/v1/sessions/{}{path}", self.base, self.session),
-        )
-        .set(&self.key.0, &self.key.1)
-        .set("anthropic-version", VERSION)
-        .set("anthropic-beta", BETA)
+    fn url(&self, path: &str) -> String {
+        format!("{}/v1/sessions/{}{path}", self.base, self.session)
+    }
+
+    fn auth<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        r.header(&self.key.0, &self.key.1)
+            .header("anthropic-version", VERSION)
+            .header("anthropic-beta", BETA)
     }
 
     fn send(&self, ev: Value) -> Result<(), String> {
-        self.req("POST", "/events")
-            .timeout(Duration::from_secs(60))
+        self.auth(ureq::post(&self.url("/events")))
+            .config()
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
             .send_json(json!({"events": [ev]}))
             .map(|_| ())
             .map_err(|e| format!("sending the result failed: {e}"))
@@ -131,14 +133,19 @@ impl Api {
         let mut out = vec![];
         let mut page: Option<String> = None;
         loop {
-            let mut r = self.req("GET", "/events").timeout(Duration::from_secs(60));
+            let mut r = self
+                .auth(ureq::get(&self.url("/events")))
+                .config()
+                .timeout_global(Some(Duration::from_secs(60)))
+                .build();
             if let Some(p) = &page {
                 r = r.query("page", p);
             }
             let v: Value = r
                 .call()
                 .map_err(|e| format!("listing the session's events failed: {e}"))?
-                .into_json()
+                .into_body()
+                .read_json()
                 .map_err(|e| e.to_string())?;
             out.extend(v["data"].as_array().cloned().unwrap_or_default());
             match v["next_page"].as_str() {
@@ -185,8 +192,8 @@ pub fn run(session: &str, lab: &mut Lab) -> Result<(), String> {
     loop {
         // open the stream first, then catch up from the history, so nothing falls between them
         let stream = api
-            .req("GET", "/events/stream")
-            .set("accept", "text/event-stream")
+            .auth(ureq::get(&api.url("/events/stream")))
+            .header("accept", "text/event-stream")
             .call()
             .map_err(|e| format!("opening the event stream failed: {e}"))?;
         for ev in unanswered(&api.history()?) {
@@ -197,7 +204,7 @@ pub fn run(session: &str, lab: &mut Lab) -> Result<(), String> {
                 api.send(out)?;
             }
         }
-        for line in std::io::BufReader::new(stream.into_reader()).lines() {
+        for line in std::io::BufReader::new(stream.into_body().into_reader()).lines() {
             let Ok(line) = line else { break };
             let Some(ev) = sse_data(&line) else { continue };
             let id = ev["id"].as_str().unwrap_or("").to_string();

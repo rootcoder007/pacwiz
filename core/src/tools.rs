@@ -280,10 +280,13 @@ fn find(q: &str) -> Result<String, String> {
     let r: Value = ureq::get("https://r-universe.dev/api/search")
         .query("q", q)
         .query("limit", "12")
-        .timeout(Duration::from_secs(20))
+        .config()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
         .call()
         .map_err(|e| e.to_string())?
-        .into_json()
+        .into_body()
+        .read_json()
         .map_err(|e| e.to_string())?;
     let mut out = String::new();
     for p in r["results"].as_array().into_iter().flatten() {

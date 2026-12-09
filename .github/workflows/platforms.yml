@@ -137,6 +137,22 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
         run: cargo test --lib --locked --target x86_64-unknown-linux-gnu
 
+  msrv:
+    # the oldest Rust pacwiz promises to build with: rust-version in core/Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.88"
+      - working-directory: core
+        run: |
+          grep -qx 'rust-version = "1.88"' Cargo.toml || { echo "::error::rust-version changed: update this job"; exit 1; }
+          cargo build --locked
+          cargo test --locked --lib
+
   beta:
     runs-on: ubuntu-latest
     steps:
