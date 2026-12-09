@@ -34,7 +34,7 @@ static WARNED: std::sync::Once = std::sync::Once::new();
 static R_WARNED: std::sync::Once = std::sync::Once::new();
 
 /// R, Rscript or Rterm, by file name.
-fn is_r(prog: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_r(prog: &std::ffi::OsStr) -> bool {
     Path::new(prog)
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
