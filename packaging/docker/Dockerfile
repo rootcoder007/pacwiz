@@ -1,0 +1,9 @@
+# The pacwiz image: Wolfi with the release's static binary for the image's architecture.
+# The release job puts pacwiz-amd64 and pacwiz-arm64 next to this file.
+#   docker run --rm -it ghcr.io/rootcoder007/pacwiz up
+# Languages are added as needed: apk add python-3.13 nodejs R ...
+FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
+ARG TARGETARCH
+COPY pacwiz-${TARGETARCH} /usr/bin/pacwiz
+RUN apk add --no-cache ca-certificates-bundle && pacwiz version
+ENTRYPOINT ["/usr/bin/pacwiz"]
