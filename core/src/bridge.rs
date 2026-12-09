@@ -1,4 +1,4 @@
-//! pacwiz bridge: the laptop side of a Claude Managed Agents session. The agent's loop runs at
+//! pacwiz bridge: this machine's side of a Claude Managed Agents session. The agent's loop runs at
 //! Anthropic; its custom tools run here. The bridge holds the session's event stream open (no
 //! inbound networking), runs each `agent.custom_tool_use` through pacwiz's own tools (sandbox,
 //! approvals, labs and records included) and posts the `user.custom_tool_result` back. Calls the
