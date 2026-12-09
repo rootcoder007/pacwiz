@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="AI package manager and research agent: packages for seven languages, and questions answered by running code in a sandbox"
 arch=('x86_64' 'aarch64')
 url='https://pacwiz.crimlab.dev'
-license=('MIT OR Apache-2.0')
+license=('Apache-2.0 OR BSD-3-Clause OR MIT')
 depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 # ring compiles C: makepkg's link-time optimisation makes it GCC bitcode, which the Rust link
@@ -41,6 +41,6 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 core/target/release/pacwiz -t "$pkgdir/usr/bin"
-  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 LICENSE-APACHE LICENSE-BSD LICENSE-MIT -t "$pkgdir/usr/share/licenses/$pkgname"
   install -Dm644 README.md NEWS.md -t "$pkgdir/usr/share/doc/$pkgname"
 }

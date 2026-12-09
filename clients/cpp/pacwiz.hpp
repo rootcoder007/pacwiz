@@ -2,7 +2,7 @@
 /// @brief C++ client for the pacwiz program, in one header.
 ///
 /// C++17 or later (also C++20, C++23), the standard library plus the OS process API. Starts
-/// `pacwiz serve` and talks MCP (JSON-RPC lines). Licence: MIT OR Apache-2.0.
+/// `pacwiz serve` and talks MCP (JSON-RPC lines). Licence: Apache-2.0 OR BSD-3-Clause OR MIT.
 #ifndef PACWIZ_HPP
 #define PACWIZ_HPP
 

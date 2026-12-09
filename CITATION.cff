@@ -10,8 +10,9 @@ authors:
 repository-code: "https://github.com/rootcoder007/pacwiz"
 url: "https://pacwiz.crimlab.dev"
 license:
-  - MIT
   - Apache-2.0
+  - BSD-3-Clause
+  - MIT
 version: 0.1.0
 keywords:
   - package manager
