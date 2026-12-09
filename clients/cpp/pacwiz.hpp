@@ -1,6 +1,8 @@
-// pacwiz.hpp: C++ client for the pacwiz program. One header, C++17 or later (also C++20, C++23),
-// standard library plus the OS process API. Starts `pacwiz serve` and talks MCP (JSON-RPC lines).
-// Licence: MPL-2.0 (see LICENSE).
+/// @file pacwiz.hpp
+/// @brief C++ client for the pacwiz program, in one header.
+///
+/// C++17 or later (also C++20, C++23), the standard library plus the OS process API. Starts
+/// `pacwiz serve` and talks MCP (JSON-RPC lines). Licence: MPL-2.0 (see LICENSE).
 #ifndef PACWIZ_HPP
 #define PACWIZ_HPP
 
@@ -27,32 +29,58 @@
 #include <unistd.h>
 #endif
 
+/// The pacwiz client: Client, que(), and the small JSON Value they use.
 namespace pacwiz {
 
 // ---------------------------------------------------------------- JSON
 struct Value;
+/// A JSON array.
 using Array = std::vector<Value>;
-using Object = std::vector<std::pair<std::string, Value>>;  // keeps order; small objects
+/// A JSON object, as name-value pairs in their order (lookups are linear: objects are small).
+using Object = std::vector<std::pair<std::string, Value>>;
 
+/// A JSON value: null, a boolean, a number, a string, an Array or an Object.
+///
+/// The accessors (str(), num(), arr(), obj()) throw `std::bad_variant_access` when the value
+/// holds another type; operator[] never throws.
 struct Value {
+    /// The value itself.
     std::variant<std::nullptr_t, bool, double, std::string, Array, Object> v{nullptr};
+    // A Value is made implicitly from any of these, so Object{{"code", "print(1)"}} builds a JSON object.
+    /// JSON null.
     Value() = default;
+    /// JSON null.
     Value(std::nullptr_t) {}
+    /// A boolean. @param b the boolean
     Value(bool b) : v(b) {}
+    /// A number (JSON numbers are doubles). @param n the number
     Value(int n) : v(static_cast<double>(n)) {}
+    /// A number. @param d the number
     Value(double d) : v(d) {}
+    /// A string, from a C string. @param s the string
     Value(const char* s) : v(std::string(s)) {}
+    /// A string. @param s the string
     Value(std::string s) : v(std::move(s)) {}
+    /// An array. @param a the array
     Value(Array a) : v(std::move(a)) {}
+    /// An object. @param o the object
     Value(Object o) : v(std::move(o)) {}
 
+    /// @return true for JSON null (also what operator[] gives for a missing member)
     bool is_null() const { return std::holds_alternative<std::nullptr_t>(v); }
+    /// @return the string; throws when the value is not a string
     const std::string& str() const { return std::get<std::string>(v); }
+    /// @return the number; throws when the value is not a number
     double num() const { return std::get<double>(v); }
+    /// @return true only for JSON true; false for anything else
     bool boolean() const { return std::holds_alternative<bool>(v) && std::get<bool>(v); }
+    /// @return the array; throws when the value is not an array
     const Array& arr() const { return std::get<Array>(v); }
+    /// @return the object; throws when the value is not an object
     const Object& obj() const { return std::get<Object>(v); }
-    // object member, or a shared null when missing / not an object
+    /// An object's member.
+    /// @param k the member's name
+    /// @return the member, or null when it is missing or the value is not an object
     const Value& operator[](const std::string& k) const {
         static const Value none;
         if (auto o = std::get_if<Object>(&v))
@@ -201,6 +229,10 @@ inline void quote(std::string& o, const std::string& s) {
 }
 }  // namespace detail
 
+/// Parses JSON text (RFC 8259).
+/// @param s the text
+/// @return the value
+/// @throws std::runtime_error on text that is not one complete JSON value
 inline Value parse(const std::string& s) {
     detail::Parser p{s};
     Value v = p.val();
@@ -209,6 +241,9 @@ inline Value parse(const std::string& s) {
     return v;
 }
 
+/// Appends a value as compact JSON. Numbers that are not finite are written as null.
+/// @param o the string to append to
+/// @param x the value
 inline void write(std::string& o, const Value& x) {
     if (x.is_null()) o += "null";
     else if (auto b = std::get_if<bool>(&x.v)) o += *b ? "true" : "false";
@@ -235,6 +270,9 @@ inline void write(std::string& o, const Value& x) {
     }
 }
 
+/// A value as compact JSON text.
+/// @param x the value
+/// @return the text
 inline std::string dump(const Value& x) {
     std::string o;
     write(o, x);
@@ -242,6 +280,8 @@ inline std::string dump(const Value& x) {
 }
 
 // ---------------------------------------------------------------- process
+/// The pacwiz program the client starts.
+/// @return the environment variable `PACWIZ_CORE` when it is set, else `"pacwiz"`, found on `PATH`
 inline std::string bin() {
     const char* b = std::getenv("PACWIZ_CORE");
     return b && *b ? b : "pacwiz";
@@ -405,11 +445,25 @@ class Proc {
 }  // namespace detail
 
 // ---------------------------------------------------------------- client
+/// What a tool returned.
 struct Result {
+    /// The tool's output: for Client::run(), what the R code printed, then its messages,
+    /// warnings and errors.
     std::string text;
+    /// True when the tool reported a failure, such as an R error or a refused install.
     bool is_error = false;
 };
 
+/// A running `pacwiz serve`, with a lab of its own.
+///
+/// Every call runs in that lab, so packages added with install() are there for later run()
+/// calls. The process stops when the Client is destroyed; the lab is kept. Not safe to share
+/// between threads without a lock.
+///
+/// @code
+/// pacwiz::Client c;
+/// std::cout << c.run("print(6 * 7)").text;   // [1] 42
+/// @endcode
 class Client {
     detail::Proc p_;
     long id_ = 0;
@@ -421,10 +475,19 @@ class Client {
     }
 
    public:
+    /// Starts `pacwiz serve` and completes the MCP handshake.
+    /// @param allow_install let install() add packages to the lab's own library; your own
+    ///   libraries are never changed
+    /// @throws std::runtime_error when the program cannot be started (see bin()) or closes
     explicit Client(bool allow_install = false) : p_(argv(allow_install)) {
         rpc("initialize", Object{{"protocolVersion", "2025-06-18"}});
     }
 
+    /// Sends one MCP request and returns its result.
+    /// @param method the JSON-RPC method, such as `"tools/list"`
+    /// @param params its parameters
+    /// @return the result member of the reply
+    /// @throws std::runtime_error when pacwiz returns an error or has closed
     Value rpc(const std::string& method, Value params) {
         Object req{{"jsonrpc", "2.0"}, {"id", static_cast<double>(++id_)}, {"method", method}, {"params", std::move(params)}};
         p_.send(dump(Value(std::move(req))) + "\n");
@@ -435,6 +498,8 @@ class Client {
         return r["result"];
     }
 
+    /// The tools this pacwiz offers.
+    /// @return their names, such as `run`, `find` and `help`
     std::vector<std::string> tools() {
         std::vector<std::string> n;
         Value r = rpc("tools/list", Object{});
@@ -442,6 +507,11 @@ class Client {
         return n;
     }
 
+    /// Calls any tool by name.
+    /// @param tool a name from tools()
+    /// @param args the tool's arguments, as its schema gives them
+    /// @return the tool's text; a failure inside the tool comes back with is_error set
+    /// @throws std::runtime_error when pacwiz refuses the call (an unknown tool, for one)
     Result call(const std::string& tool, Object args) {
         Value r = rpc("tools/call", Object{{"name", tool}, {"arguments", std::move(args)}});
         Result o;
@@ -450,16 +520,43 @@ class Client {
         return o;
     }
 
+    /// Runs R code in a new R process inside the lab (`--vanilla`, the lab's library first).
+    /// An R error does not throw: it comes back with is_error set.
+    /// @param code R code, one or more lines
+    /// @return what the code printed, then its messages, warnings and errors
     Result run(const std::string& code) { return call("run", {{"code", code}}); }
+    /// Searches CRAN, r-universe and GitHub for R packages.
+    /// @param q words to search for, such as `"negative binomial mixed model"`
+    /// @return the packages found
     Result find(const std::string& q) { return call("find", {{"query", q}}); }
+    /// Reads a package's help.
+    /// @param pkg the package name
+    /// @param topic a help topic, such as a function name; empty for the package's index
+    /// @return the help text
     Result help(const std::string& pkg, const std::string& topic = "") { return call("help", {{"pkg", pkg}, {"topic", topic}}); }
+    /// Installs packages into the lab's own library. Refused, with is_error set, unless the
+    /// Client was started with allow_install.
+    /// @param pkgs `"pkg"` (CRAN), `"user/pkg"` (r-universe) or `"github:owner/repo"`
+    /// @return the install log
     Result install(const std::vector<std::string>& pkgs) {
         Array a(pkgs.begin(), pkgs.end());
         return call("install", {{"pkgs", std::move(a)}});
     }
 };
 
-// Ask a model a question; model "" lets pacwiz choose. Returns the JSON answer object.
+/// Asks a model a research question; it answers by running code.
+///
+/// Runs `pacwiz que --json`: the model writes and runs code in a new lab, in the operating
+/// system's sandbox, and every step is kept there.
+/// @param question the question, in plain words
+/// @param model `provider:model`, such as `"ollama:qwen3.5:4b"`, `"anthropic"`,
+///   `"openai:gpt-5"`, `"gemini"`, `"deepseek"`, `"openrouter"` or `"claude"`; empty lets
+///   pacwiz choose (its model setting, else the first API key in the environment, Claude Code,
+///   then a local Ollama model)
+/// @param allow_install let the model install packages into the lab's own library
+/// @return the answer object: `answer`, `model`, `lab`, `steps`, `tokens_in`, `tokens_out`,
+///   `cost_usd` and `secs`
+/// @throws std::runtime_error when pacwiz fails, for example with no model available
 inline Value que(const std::string& question, const std::string& model = "", bool allow_install = false) {
     std::vector<std::string> a{bin(), "que", "--json", "-q"};
     if (!model.empty()) { a.push_back("-m"); a.push_back(model); }
