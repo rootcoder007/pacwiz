@@ -561,7 +561,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_net = o.net;
             lab.allow_update = o.allow_update;
             lab.interactive = sys::interactive();
-            if o.rest.first().map_or(true, |a| a == "tools") {
+            if o.rest.first().is_none_or(|a| a == "tools") {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&pacwiz::bridge::tools_json(&lab))

@@ -238,11 +238,7 @@ fn running() -> &'static Mutex<Running> {
             let hs: Vec<_> = all
                 .iter()
                 .filter(|(n, _)| name_ok(n))
-                .filter(|(_, spec)| {
-                    spec["project"]
-                        .as_str()
-                        .map_or(true, |p| here.starts_with(p))
-                })
+                .filter(|(_, spec)| spec["project"].as_str().is_none_or(|p| here.starts_with(p)))
                 .map(|(n, spec)| sc.spawn(move || (n.clone(), Server::start(n, spec))))
                 .collect();
             hs.into_iter()

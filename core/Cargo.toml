@@ -2,23 +2,23 @@
 name = "pacwiz"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.88"
 license = "MPL-2.0"
 publish = false
-description = "Research lab agent: lets any LLM try packages in a throwaway library and keep a replayable record"
+description = "AI package manager and research agent: answers questions by running code in a sandbox, and keeps every step to replay"
 
 [dependencies]
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "3", features = ["json"] }
 serde_json = "1"
 # the egress proxy (egress.rs): TLS for hosts a key goes to; rustls, ring and webpki-roots are
 # already in the lock file through ureq
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "0.26"
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "crypto"] }
+webpki-roots = "1.0"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 
 # the Windows sandbox (winbox.rs): AppContainer, ACLs, a job object; already in the lock file
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.52", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

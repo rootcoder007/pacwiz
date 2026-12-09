@@ -750,8 +750,8 @@ impl Swap {
 // ---- TLS for the hosts a key goes to ----
 
 struct Ca {
-    cert: rcgen::Certificate,
-    key: rcgen::KeyPair,
+    pem: String,
+    issuer: rcgen::Issuer<'static, rcgen::KeyPair>,
 }
 
 fn ca() -> Result<&'static Ca, String> {
@@ -761,10 +761,17 @@ fn ca() -> Result<&'static Ca, String> {
         let mut p =
             rcgen::CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
         p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
+        p.key_usages = vec![
+            rcgen::KeyUsagePurpose::KeyCertSign,
+            rcgen::KeyUsagePurpose::CrlSign,
+        ];
         p.distinguished_name
             .push(rcgen::DnType::CommonName, "pacwiz run CA");
-        let cert = p.self_signed(&key).map_err(|e| e.to_string())?;
-        Ok(Ca { cert, key })
+        let pem = p.self_signed(&key).map_err(|e| e.to_string())?.pem();
+        Ok(Ca {
+            pem,
+            issuer: rcgen::Issuer::new(p, key),
+        })
     })
     .as_ref()
     .map_err(Clone::clone)
@@ -786,7 +793,7 @@ fn ca_bundle() -> Option<PathBuf> {
     };
     let ca = ca().ok()?;
     let p = std::env::temp_dir().join(format!("pacwiz-ca-{}.pem", std::process::id()));
-    std::fs::write(&p, format!("{sys}\n{}", ca.cert.pem())).ok()?;
+    std::fs::write(&p, format!("{sys}\n{}", ca.pem)).ok()?;
     Some(p)
 }
 
@@ -806,8 +813,15 @@ fn mitm(
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
     let ca = ca()?;
     let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
+    // what strict checkers (Python 3.13 and later, OpenSSL's X509_STRICT) require of a site's
+    // certificate: the authority key identifier, and that it is for a server
     let leaf = rcgen::CertificateParams::new(vec![host.to_string()])
-        .and_then(|p| p.signed_by(&key, &ca.cert, &ca.key))
+        .and_then(|mut p| {
+            p.use_authority_key_identifier_extension = true;
+            p.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+            p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+            p.signed_by(&key, &ca.issuer)
+        })
         .map_err(|e| e.to_string())?;
     let sc = rustls::ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()

@@ -242,13 +242,16 @@ fn tarball(url: &str, rf: Option<&str>, to: &Path) -> Result<(), String> {
         return Err(format!("not a plain ref: {r:?}"));
     }
     let resp = ureq::get(&format!("https://codeload.github.com/{repo}/tar.gz/{r}"))
-        .timeout(std::time::Duration::from_secs(120))
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
         .call()
         .map_err(|e| format!("download of {repo} failed: {e}"))?;
     fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let file = to.with_extension("tar.gz");
     let mut f = fs::File::create(&file).map_err(|e| e.to_string())?;
-    std::io::copy(&mut resp.into_reader().take(200 << 20), &mut f).map_err(|e| e.to_string())?;
+    std::io::copy(&mut resp.into_body().into_reader().take(200 << 20), &mut f)
+        .map_err(|e| e.to_string())?;
     let st = Command::new("tar")
         .arg("-xzf")
         .arg(&file)

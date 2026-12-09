@@ -66,7 +66,7 @@ pub fn valid_npm(s: &str) -> bool {
             Some(sc) => sc.split_once('/').is_some_and(|(a, b)| part(a) && part(b)),
             None => part(&name),
         };
-    let ver_ok = ver.map_or(true, |v| {
+    let ver_ok = ver.is_none_or(|v| {
         !v.is_empty()
             && v.bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b".^~<>=*+-x ".contains(&c))
@@ -83,7 +83,7 @@ pub fn valid_crate(s: &str) -> bool {
         && n.as_bytes()[0].is_ascii_alphabetic()
         && n.bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-        && v.map_or(true, |v| {
+        && v.is_none_or(|v| {
             !v.is_empty()
                 && v.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b".^~=<>*+-".contains(&c))
@@ -104,7 +104,7 @@ pub fn valid_gomod(s: &str) -> bool {
                 && p.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
         })
-        && v.map_or(true, |v| {
+        && v.is_none_or(|v| {
             !v.is_empty()
                 && v.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
@@ -119,7 +119,7 @@ pub fn valid_gem(s: &str) -> bool {
         && n.as_bytes()[0].is_ascii_alphanumeric()
         && n.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        && v.map_or(true, |v| {
+        && v.is_none_or(|v| {
             !v.is_empty() && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
         })
 }
@@ -961,7 +961,7 @@ fn look(p: &str) -> Look {
         return Look::Fine;
     };
     let r = ureq::get(&url)
-        .set(
+        .header(
             "User-Agent",
             concat!(
                 "pacwiz/",
@@ -969,14 +969,16 @@ fn look(p: &str) -> Look {
                 " (https://pacwiz.crimlab.dev)"
             ),
         )
-        .timeout(Duration::from_secs(15))
+        .config()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
         .call();
     let v: Value = match r {
-        Ok(r) => match r.into_json() {
+        Ok(r) => match r.into_body().read_json() {
             Ok(v) => v,
             Err(_) => return Look::Fine,
         },
-        Err(ureq::Error::Status(404, _)) => return Look::Missing,
+        Err(ureq::Error::StatusCode(404)) => return Look::Missing,
         Err(_) => return Look::Fine,
     };
     match judge(reg, &v, now_days()) {
@@ -1041,10 +1043,13 @@ fn judge(reg: &str, v: &Value, today: i64) -> Option<String> {
 pub fn find(eco: &str, q: &str) -> Result<String, String> {
     let get = |url: &str| -> Result<Value, String> {
         ureq::get(url)
-            .timeout(Duration::from_secs(20))
+            .config()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
             .call()
             .map_err(|e| e.to_string())?
-            .into_json()
+            .into_body()
+            .read_json()
             .map_err(|e| e.to_string())
     };
     match eco {
@@ -1052,10 +1057,13 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
             let r: Value = ureq::get("https://registry.npmjs.org/-/v1/search")
                 .query("text", q)
                 .query("size", "12")
-                .timeout(Duration::from_secs(20))
+                .config()
+                .timeout_global(Some(Duration::from_secs(20)))
+                .build()
                 .call()
                 .map_err(|e| e.to_string())?
-                .into_json()
+                .into_body()
+                .read_json()
                 .map_err(|e| e.to_string())?;
             let mut out = String::new();
             for o in r["objects"].as_array().into_iter().flatten() {
@@ -1101,13 +1109,16 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
         }
         "crates" => {
             let r: Value = ureq::get("https://crates.io/api/v1/crates")
-                .set("User-Agent", "pacwiz")
+                .header("User-Agent", "pacwiz")
                 .query("q", q)
                 .query("per_page", "12")
-                .timeout(Duration::from_secs(20))
+                .config()
+                .timeout_global(Some(Duration::from_secs(20)))
+                .build()
                 .call()
                 .map_err(|e| e.to_string())?
-                .into_json()
+                .into_body()
+                .read_json()
                 .map_err(|e| e.to_string())?;
             let mut out = String::new();
             for c in r["crates"].as_array().into_iter().flatten() {
@@ -1134,10 +1145,13 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
         "gems" => {
             let r: Value = ureq::get("https://rubygems.org/api/v1/search.json")
                 .query("query", q)
-                .timeout(Duration::from_secs(20))
+                .config()
+                .timeout_global(Some(Duration::from_secs(20)))
+                .build()
                 .call()
                 .map_err(|e| e.to_string())?
-                .into_json()
+                .into_body()
+                .read_json()
                 .map_err(|e| e.to_string())?;
             let mut out = String::new();
             for g in r.as_array().into_iter().flatten().take(12) {
@@ -1165,10 +1179,13 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
                 .query("q", q)
                 .query("rows", "12")
                 .query("wt", "json")
-                .timeout(Duration::from_secs(20))
+                .config()
+                .timeout_global(Some(Duration::from_secs(20)))
+                .build()
                 .call()
                 .map_err(|e| e.to_string())?
-                .into_json()
+                .into_body()
+                .read_json()
                 .map_err(|e| e.to_string())?;
             let mut out = String::new();
             for d in r["response"]["docs"].as_array().into_iter().flatten() {
