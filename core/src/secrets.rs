@@ -7,12 +7,15 @@
 use std::path::{Path, PathBuf};
 
 /// The keys pacwiz knows: the environment variable each provider reads.
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 10] = [
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
     "GEMINI_API_KEY",
     "DEEPSEEK_API_KEY",
+    "XAI_API_KEY",
+    "MODEL_API_KEY",
+    "META_API_KEY",
     "OLLAMA_API_KEY",
     "PACWIZ_API_KEY",
 ];
