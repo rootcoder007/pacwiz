@@ -330,6 +330,15 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         CapabilityCount: caps.len() as u32,
         Reserved: 0,
     };
+    // the container cannot open a working folder it has no access to ("The current directory is
+    // invalid"): outside the writable folders, start in the first one (the lab)
+    let here = std::env::current_dir().ok();
+    let cwd: Option<Vec<u16>> = match (&here, writes.first()) {
+        (Some(h), Some(lab)) if !writes.iter().any(|w| h.starts_with(w)) => {
+            Some(wide(lab.as_os_str()))
+        }
+        _ => None,
+    };
     let mut line: Vec<u16> = quote(exe.as_os_str());
     for a in args {
         line.push(b' ' as u16);
@@ -375,7 +384,7 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
             1,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
             null(),
-            null(),
+            cwd.as_ref().map_or(null(), |c| c.as_ptr()),
             &si as *const STARTUPINFOEXW as *const STARTUPINFOW,
             &mut pi,
         );
