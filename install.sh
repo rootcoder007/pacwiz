@@ -233,7 +233,11 @@ if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; the
 fi
 if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/null; then
   # a build exists: about a second
-  size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+  # the last Content-Length of the redirects (plain sh: minimal systems may have no awk)
+  size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | while read -r k v; do
+    case $k in ([Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]:) echo "${v%%[!0-9]*}" ;; esac
+  done | tail -n 1)
+  size=${size:-0}
   step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/pacwiz" -- curl -fsSL -o "${tmp}/pacwiz" "${url}"
   curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
   [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
