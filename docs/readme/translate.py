@@ -34,7 +34,8 @@ def bar(here):
         link = f"docs/readme/README_{code}.md" if here == "en" else f"README_{code}.md"
         items.append(f"**{name}**" if code == here else f"[{name}]({link})")
     # a blank line on each side: GitHub renders Markdown inside an HTML block only then
-    return f"{BAR_START}\n<div align=\"center\">\n\n{' · '.join(items)}\n\n</div>\n{BAR_END}\n"
+    # <sub>: a size smaller than the text, so the bar does not crowd the name above it
+    return f"{BAR_START}\n<div align=\"center\">\n\n<sub>{' · '.join(items)}</sub>\n\n</div>\n{BAR_END}\n"
 
 
 def english():
