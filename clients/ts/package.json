@@ -2,7 +2,7 @@
   "name": "pacwiz",
   "version": "0.1.0",
   "description": "TypeScript client for the pacwiz program",
-  "license": "MPL-2.0",
+  "license": "MIT",
   "type": "module",
   "main": "pacwiz.ts",
   "engines": {

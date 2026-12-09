@@ -10,7 +10,7 @@ The benchmark results and data in this repository are licensed under the
 - the results in `bench/redteam/`;
 - the READMEs that describe them, and this file.
 
-**What it does not cover.** The scripts that produce the results (`bench/*.R`, `bench/*.py`, `bench/accuracy/run.py`, `bench/accuracy/truth*.R`, `bench/redteam/run.py`) are licensed like the rest of pacwiz, under MPL-2.0. See [LICENSE](../LICENSE).
+**What it does not cover.** The scripts that produce the results (`bench/*.R`, `bench/*.py`, `bench/accuracy/run.py`, `bench/accuracy/truth*.R`, `bench/redteam/run.py`) are licensed like the rest of pacwiz, under MIT. See [LICENSE](../LICENSE).
 
 **What you may do.** Share, republish, quote, chart, compare and build on these results, commercially or not.
 

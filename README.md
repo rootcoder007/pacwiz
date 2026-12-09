@@ -10,7 +10,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-b7410e)](core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
-[![Licence: MPL-2.0](https://img.shields.io/badge/licence-MPL--2.0-brightgreen)](LICENSE)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-brightgreen)](LICENSE)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](bench/LICENSE.md)
 
 pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.
@@ -207,5 +207,5 @@ Use GitHub's "Cite this repository" button, which reads [CITATION.cff](CITATION.
 
 ## Licence
 
-- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/) (MPL-2.0): see [LICENSE](LICENSE). You may use it in any project, open or closed, commercial or not; changes to pacwiz's own files are shared under MPL-2.0.
+- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under the [MIT License](https://opensource.org/license/mit): see [LICENSE](LICENSE). You may use, change and share it in any project, open or closed, commercial or not, keeping the copyright and licence notice.
 - **The benchmark results and data** (`BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You may reuse them if you credit "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" and share what you make from them alike. See [bench/LICENSE.md](bench/LICENSE.md); `REUSE.toml` lists the files exactly.
