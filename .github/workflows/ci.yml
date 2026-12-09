@@ -77,6 +77,12 @@ jobs:
       - name: assume breach (code a fooled model runs goes for credentials, keys, files, network)
         shell: bash
         run: sh core/tests/breach.sh core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: on Linux, the sandbox is Landlock (no fallback), and bubblewrap holds too
+        if: runner.os == 'Linux'
+        run: |
+          PACWIZ_HOME=$(mktemp -d) core/target/release/pacwiz doctor | grep -q "sandbox: landlock" ||
+            { echo "::error::Landlock is not the sandbox here"; core/target/release/pacwiz doctor | grep -i sandbox; exit 1; }
+          PACWIZ_LINUX_SANDBOX=bubblewrap sh core/tests/breach.sh core/target/release/pacwiz
 
   clients:
     name: clients ${{ matrix.os }}

@@ -13,6 +13,8 @@ pub mod gh;
 pub mod guard;
 pub mod import;
 pub mod lab;
+#[cfg(target_os = "linux")]
+pub mod llock;
 pub mod mcp;
 pub mod mcpc;
 pub mod ollama;
