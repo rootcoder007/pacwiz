@@ -188,15 +188,20 @@ fn status_in(dir: &Path, limit: std::time::Duration) -> (usize, Changes) {
                 .filter(|t| !t.timed_out && t.status == 0)
                 .map(|t| t.stdout)
                 .unwrap_or_default();
-            let c = Changes {
-                slow: true,
-                ..Changes::parse(&out)
-            };
-            // one more than what was counted: whatever is untracked is not known
-            (Changes::files(&out) + 1, c)
+            slow_counts(&out)
         }
         _ => (0, Changes::default()),
     }
+}
+
+/// The counts when the untracked files could not be counted in time: the tracked ones, and one
+/// more for whatever is untracked, which is not known.
+fn slow_counts(tracked: &str) -> (usize, Changes) {
+    let c = Changes {
+        slow: true,
+        ..Changes::parse(tracked)
+    };
+    (Changes::files(tracked) + 1, c)
 }
 
 fn status(dir: &Path) -> (usize, Changes) {
@@ -1397,6 +1402,602 @@ mod tests {
         // the hook installs once
         assert!(guard(&work.join("proj")).unwrap().starts_with("installed"));
         assert!(guard(&work.join("proj")).unwrap().contains("already"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// Tests that set PACWIZ_REPO_ROOTS, one at a time.
+    static ROOTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn tmpd(n: &str) -> PathBuf {
+        let t = std::env::temp_dir().join(format!("pacwiz-r{n}-{}", crate::lab::now_id()));
+        std::fs::create_dir_all(&t).unwrap();
+        t
+    }
+
+    /// A copy record on a plain folder (git finds nothing there).
+    fn copy(path: &Path) -> Copy {
+        Copy {
+            path: path.to_path_buf(),
+            remote: Some("github.com/o/proj".into()),
+            root: "r".into(),
+            branch: "main".into(),
+            head: "0123456789abcdef".into(),
+            when: 100,
+            dirty: 0,
+            changes: Changes::default(),
+            stashes: 0,
+            unpushed: 0,
+            unpushed_all: 0,
+            default: Some("origin/main".into()),
+            behind: 0,
+            ahead: 0,
+            worktree: false,
+        }
+    }
+
+    fn git_ok() -> bool {
+        crate::prov::on_path("git")
+    }
+
+    #[test]
+    fn remotes_with_a_colon_are_scp_only_after_a_dotted_host() {
+        assert_eq!(
+            norm_remote("git.example.org:team/proj.git"),
+            "git.example.org/team/proj"
+        );
+        assert_eq!(
+            norm_remote("https://Example.com:8080/x"),
+            "example.com:8080/x"
+        );
+        assert_eq!(norm_remote("localhost:repo"), "localhost:repo");
+        assert_eq!(norm_remote("C:/Users/x/repo"), "c:/Users/x/repo");
+    }
+
+    #[test]
+    fn every_kind_of_conflict_counts() {
+        let c = Changes::parse("DD a\nAU b\nUD c\nDU d\n");
+        assert_eq!((c.conflicts, c.staged, c.unstaged), (4, 0, 0));
+    }
+
+    #[test]
+    fn status_counts_and_falls_back_when_slow() {
+        if !git_ok() {
+            return;
+        }
+        let t = tmpd("st");
+        sh(&t, &["init", "-q"]);
+        commit(&t, "a");
+        assert_eq!(
+            status_in(&t, std::time::Duration::from_secs(10)),
+            (0, Changes::default())
+        );
+        std::fs::write(t.join("a"), "changed").unwrap();
+        std::fs::write(t.join("new"), "x").unwrap();
+        let (n, c) = status_in(&t, std::time::Duration::from_secs(10));
+        assert_eq!((n, c.unstaged, c.untracked, c.slow), (2, 1, 1, false));
+        // past the limit: the tracked files alone, one more for what was not counted
+        let (n, c) = slow_counts(" M a\nM  b\n");
+        assert_eq!(
+            (n, c.unstaged, c.staged, c.untracked, c.slow),
+            (3, 1, 1, 0, true)
+        );
+        assert_eq!(slow_counts("").0, 1);
+        let plain = tmpd("plain");
+        assert_eq!(
+            status_in(&plain, std::time::Duration::from_secs(10)),
+            (0, Changes::default())
+        );
+        let _ = std::fs::remove_dir_all(&t);
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn a_copy_is_remembered_until_git_changes_something() {
+        if !git_ok() {
+            return;
+        }
+        let t = tmpd("st2");
+        let r = t.join("r");
+        std::fs::create_dir(&r).unwrap();
+        sh(&r, &["init", "-q"]);
+        commit(&r, "a");
+        assert_eq!(stamp(&t), None, "no repository, no stamp");
+        let s1 = stamp(&r).unwrap();
+        assert_eq!(s1.matches('-').count(), 7);
+        assert!(s1.split('-').any(|p| p != "0"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        commit(&r, "b");
+        assert_ne!(stamp(&r).unwrap(), s1);
+        // the record, saved and read back, stands in for reading the copy
+        let home = t.join("home");
+        let c = read(&r).unwrap();
+        let mut m = serde_json::Map::new();
+        m.insert(
+            r.display().to_string(),
+            json!({"stamp": stamp(&r).unwrap(), "copy": to_json(&c)}),
+        );
+        save_cache(&home, &m);
+        let back = load_cache(&home);
+        assert_eq!(back, m);
+        let k = cached(&r, &back).unwrap();
+        assert_eq!(
+            (k.head, k.root, k.branch, k.when),
+            (c.head.clone(), c.root.clone(), c.branch.clone(), c.when)
+        );
+        let mut stale = back.clone();
+        stale.insert(
+            r.display().to_string(),
+            json!({"stamp": "0", "copy": to_json(&c)}),
+        );
+        assert!(
+            cached(&r, &stale).is_none(),
+            "a changed stamp is read again"
+        );
+        // a worktree's .git is a file naming its folder, relative or not
+        let wt = t.join("wt");
+        sh(
+            &r,
+            &["worktree", "add", "-q", "-b", "w", wt.to_str().unwrap()],
+        );
+        let (gd, common) = git_dirs(&wt).unwrap();
+        assert!(gd.ends_with("worktrees/wt") || gd.to_string_lossy().contains("worktrees"));
+        assert_eq!(
+            common.canonicalize().unwrap(),
+            r.join(".git").canonicalize().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn scanning_stops_at_its_depth_and_skips_build_and_hidden_folders() {
+        let t = tmpd("scan");
+        for d in [
+            "a/b/deep/.git",
+            "a/near/.git",
+            "node_modules/x/.git",
+            ".hidden/x/.git",
+            "top/.git",
+        ] {
+            std::fs::create_dir_all(t.join(d)).unwrap();
+        }
+        let names = |depth| -> Vec<String> {
+            scan(std::slice::from_ref(&t), depth)
+                .iter()
+                .map(|p| {
+                    p.strip_prefix(t.canonicalize().unwrap())
+                        .unwrap()
+                        .display()
+                        .to_string()
+                })
+                .collect()
+        };
+        assert_eq!(names(1), ["top"]);
+        assert_eq!(names(2), ["a/near", "top"]);
+        assert_eq!(names(3), ["a/b/deep", "a/near", "top"]);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn roots_come_from_the_setting_or_the_usual_folders_and_the_repository_here() {
+        let _g = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        assert_eq!(expand("~/x"), home.join("x"));
+        assert_eq!(expand("/x"), PathBuf::from("/x"));
+        let plain = tmpd("roots");
+        std::env::set_var("PACWIZ_REPO_ROOTS", "~/x:/abs");
+        assert_eq!(roots(&plain), vec![PathBuf::from("/abs"), home.join("x")]);
+        std::env::set_var("PACWIZ_REPO_ROOTS", "  ");
+        assert!(
+            !roots(&plain).contains(&PathBuf::from("  ")),
+            "a blank setting is no setting"
+        );
+        if git_ok() {
+            // inside a repository outside home: its parent is searched, not the folder above that
+            let r = plain.join("p").join("repo");
+            std::fs::create_dir_all(&r).unwrap();
+            sh(&r, &["init", "-q"]);
+            std::env::set_var("PACWIZ_REPO_ROOTS", "/abs");
+            let v = roots(&r);
+            let top = r.canonicalize().unwrap();
+            assert!(v.contains(&top.parent().unwrap().to_path_buf()), "{v:?}");
+            let outside_home = !top.starts_with(&home);
+            if outside_home {
+                assert!(
+                    !v.contains(&top.parent().unwrap().parent().unwrap().to_path_buf()),
+                    "{v:?}"
+                );
+            }
+        }
+        std::env::remove_var("PACWIZ_REPO_ROOTS");
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    #[test]
+    fn the_main_copy_is_the_chosen_one_else_a_full_clone_named_for_its_remote_else_the_newest() {
+        let t = tmpd("pick");
+        let mk = |n: &str| copy(&t.join(n));
+        let mut wt = mk("proj");
+        wt.worktree = true;
+        wt.when = 999;
+        let other = mk("elsewhere");
+        let named = mk("proj");
+        let v = vec![wt.clone(), other.clone(), named.clone()];
+        assert_eq!(
+            pick_main(&v, None),
+            2,
+            "named after its remote, and not a worktree"
+        );
+        assert_eq!(pick_main(&v, Some(&t.join("elsewhere"))), 1);
+        assert_eq!(pick_main(&v, Some(&t.join("missing"))), 2);
+        let mut newer = mk("b");
+        newer.when = 200;
+        assert_eq!(pick_main(&[mk("a"), newer.clone()], None), 1);
+        assert_eq!(
+            pick_main(&[mk("a"), mk("c")], None),
+            0,
+            "a tie keeps the first"
+        );
+        let mut no_remote = mk("z");
+        no_remote.remote = None;
+        no_remote.when = 300;
+        assert_eq!(
+            pick_main(&[mk("a"), no_remote], None),
+            0,
+            "a remote counts before age"
+        );
+    }
+
+    #[test]
+    fn each_state_and_its_words() {
+        let t = tmpd("state");
+        let main = copy(&t.join("main"));
+        let with = |f: &dyn Fn(&mut Copy)| {
+            let mut c = copy(&t.join("c"));
+            f(&mut c);
+            c
+        };
+        let s = |c: &Copy| state(c, &main);
+        assert_eq!(s(&with(&|c| c.unpushed = 1)), State::Unpushed);
+        assert_eq!(s(&with(&|c| c.unpushed_all = 1)), State::Unpushed);
+        assert_eq!(
+            s(&with(&|c| {
+                c.unpushed_all = 1;
+                c.worktree = true;
+            })),
+            State::Current,
+            "a worktree's other branches are its clone's"
+        );
+        assert_eq!(s(&with(&|c| c.dirty = 1)), State::Dirty);
+        assert_eq!(s(&with(&|c| c.stashes = 1)), State::Dirty);
+        assert_eq!(s(&with(&|c| c.remote = None)), State::NoRemote);
+        assert_eq!(s(&with(&|c| c.behind = 1)), State::Behind);
+        assert_eq!(s(&with(&|_| {})), State::Current);
+        assert_eq!(state(&main, &main), State::Current);
+        // the words
+        let l = |st, f: &dyn Fn(&mut Copy)| label(st, &with(f));
+        assert_eq!(
+            l(State::Unpushed, &|c| c.unpushed_all = 3),
+            "3 unpushed commit(s) on other branches"
+        );
+        assert_eq!(
+            l(State::Unpushed, &|c| c.unpushed = 2),
+            "2 unpushed commit(s)"
+        );
+        assert_eq!(
+            l(State::Dirty, &|c| {
+                c.dirty = 1;
+                c.changes.unstaged = 1;
+                c.stashes = 2;
+            }),
+            "1 changed; 2 stash(es)"
+        );
+        assert_eq!(l(State::Dirty, &|c| c.stashes = 1), "1 stash(es)");
+        assert_eq!(
+            l(State::Behind, &|c| c.behind = 4),
+            "4 commit(s) behind origin/main"
+        );
+        assert_eq!(
+            l(State::Current, &|_| {}),
+            "up to date with what was last fetched"
+        );
+        assert_eq!(l(State::NoRemote, &|_| {}), "no remote");
+        assert!(l(State::Spare, &|_| {}).starts_with("spare"));
+    }
+
+    #[test]
+    fn warnings_name_newer_work_a_main_copy_behind_and_unpushed_commits() {
+        let t = tmpd("warn");
+        let mut main = copy(&t.join("main"));
+        main.behind = 1;
+        let mut same_time = copy(&t.join("same"));
+        same_time.when = main.when;
+        let mut older = copy(&t.join("older"));
+        older.when = main.when - 1;
+        let mut one = copy(&t.join("one"));
+        one.when = 0;
+        one.unpushed = 1;
+        let mut two = copy(&t.join("two"));
+        two.when = 0;
+        two.unpushed = 2;
+        let g = Group {
+            name: "g".into(),
+            copies: vec![main.clone(), same_time, older, one, two],
+        };
+        let w = warnings(&g);
+        assert!(
+            w.iter()
+                .any(|x| x.contains("newer work (012345678) is only in") && x.contains("same")),
+            "{w:?}"
+        );
+        assert!(
+            !w.iter().any(|x| x.contains("older")),
+            "older work is not newer: {w:?}"
+        );
+        assert!(
+            w.iter()
+                .any(|x| x.contains("main copy's main is 1 commit behind origin/main")),
+            "{w:?}"
+        );
+        assert!(
+            w.iter()
+                .any(|x| x.contains("one has 1 commit on no remote")),
+            "{w:?}"
+        );
+        assert!(
+            w.iter()
+                .any(|x| x.contains("two has 2 commits on no remote")),
+            "{w:?}"
+        );
+        main.behind = 3;
+        let w = warnings(&Group {
+            name: "g".into(),
+            copies: vec![main.clone()],
+        });
+        assert_eq!(w, ["the main copy's main is 3 commits behind origin/main (last fetched): `pacwiz repos sync --apply`"]);
+        main.behind = 0;
+        assert!(warnings(&Group {
+            name: "g".into(),
+            copies: vec![main]
+        })
+        .is_empty());
+    }
+
+    #[test]
+    fn copies_pushed_but_not_fetched_by_the_main_copy_are_counted() {
+        if !git_ok() {
+            return;
+        }
+        let t = tmpd("unseen");
+        let origin = t.join("o.git");
+        sh(&t, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        let (a, b) = (t.join("a"), t.join("b"));
+        sh(
+            &t,
+            &["clone", "-q", origin.to_str().unwrap(), a.to_str().unwrap()],
+        );
+        commit(&a, "x");
+        sh(&a, &["push", "-q", "origin", "main"]);
+        sh(
+            &t,
+            &["clone", "-q", origin.to_str().unwrap(), b.to_str().unwrap()],
+        );
+        commit(&b, "y");
+        sh(&b, &["push", "-q", "origin", "main"]);
+        let (ca, cb) = (read(&a).unwrap(), read(&b).unwrap());
+        assert!(has(&b, &ca.head) && has(&a, &ca.head));
+        assert!(!has(&a, &cb.head), "a has not fetched b's commit");
+        let mut cb2 = cb.clone();
+        cb2.when = ca.when.max(cb.when);
+        let w = warnings(&Group {
+            name: "g".into(),
+            copies: vec![ca.clone(), cb2.clone()],
+        });
+        assert!(
+            w.iter().any(|x| x.contains("1 other copy pushed commits")),
+            "{w:?}"
+        );
+        let w = warnings(&Group {
+            name: "g".into(),
+            copies: vec![ca, cb2.clone(), cb2],
+        });
+        assert!(
+            w.iter()
+                .any(|x| x.contains("2 other copies pushed commits")),
+            "{w:?}"
+        );
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn the_report_lists_groups_with_more_than_one_copy_or_a_warning() {
+        let t = tmpd("rep");
+        let solo = Group {
+            name: "solo".into(),
+            copies: vec![copy(&t.join("s"))],
+        };
+        let (txt, js) = report(std::slice::from_ref(&solo), false);
+        assert_eq!(txt, "no repository has more than one copy here\n");
+        assert_eq!(js, json!([]));
+        let (txt, js) = report(std::slice::from_ref(&solo), true);
+        assert!(txt.starts_with("solo  (1 copies)\n  main "), "{txt}");
+        assert_eq!(js[0]["copies"][0]["main"], true);
+        let mut behind = copy(&t.join("b"));
+        behind.behind = 1;
+        let (txt, _) = report(
+            &[Group {
+                name: "w".into(),
+                copies: vec![behind],
+            }],
+            false,
+        );
+        assert!(
+            txt.contains("  ! the main copy's main is 1 commit behind"),
+            "a warning lists a single copy: {txt}"
+        );
+        let mut wt = copy(&t.join("w2"));
+        wt.worktree = true;
+        let two = Group {
+            name: "two".into(),
+            copies: vec![copy(&t.join("m")), wt],
+        };
+        let (txt, js) = report(&[two], false);
+        assert!(
+            txt.contains("[main, worktree]") && txt.contains("\n       "),
+            "{txt}"
+        );
+        assert_eq!(js[0]["copies"][1]["main"], false);
+        assert_eq!(js[0]["copies"][1]["state"], "current");
+    }
+
+    #[test]
+    fn a_bad_host_is_refused_before_ssh_and_a_failure_is_ssh_s_own_words() {
+        let r = remote(&["-oProxyCommand=x".to_string()]);
+        assert_eq!(r[0].1.as_ref().unwrap_err(), "not a host name");
+        if crate::prov::on_path("ssh") {
+            let r = remote(&["pacwiz-no-such-host.invalid".to_string()]);
+            let e = r[0].1.as_ref().unwrap_err();
+            assert!(!e.starts_with("not pacwiz output"), "{e}");
+        }
+    }
+
+    #[test]
+    fn across_machines_copies_meet_by_remote_without_a_root_and_ages_read_well() {
+        let c = |when: i64, head: &str| json!({"path": "/p", "branch": "main", "head": head, "root": "", "remote": "github.com/o/p", "when": when});
+        let base = 1_000_000;
+        let (t, _) = across(&[
+            (
+                "a".into(),
+                json!([{"name": "p", "copies": [c(base, "new")]}]),
+            ),
+            (
+                "b".into(),
+                json!([{"name": "p", "copies": [c(base - 48 * 3600, "b")]}]),
+            ),
+            (
+                "c".into(),
+                json!([{"name": "p", "copies": [c(base - 47 * 3600, "c")]}]),
+            ),
+            (
+                "d".into(),
+                json!([{"name": "p", "copies": [c(base - 30, "d")]}]),
+            ),
+        ]);
+        assert!(t.contains("p  (on 4 machines)"), "{t}");
+        assert!(
+            t.contains("older by 2 days")
+                && t.contains("older by 47 h")
+                && t.contains("older by 1 min"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn options_before_the_git_command_are_skipped() {
+        let c = |cmd: &str| hook_command(&json!({"tool_input": {"command": cmd}}).to_string());
+        assert_eq!(c("git -c user.name=x push"), Some(true));
+        assert_eq!(c("git --no-pager push"), Some(true));
+        assert_eq!(c("/usr/bin/git commit -m x"), Some(false));
+    }
+
+    #[test]
+    fn a_dry_sync_names_only_what_is_behind() {
+        let t = tmpd("sync");
+        let mut m = copy(&t.join("m"));
+        assert!(sync(
+            &[Group {
+                name: "g".into(),
+                copies: vec![m.clone()]
+            }],
+            false
+        )
+        .is_empty());
+        m.behind = 2;
+        let s = sync(
+            &[Group {
+                name: "g".into(),
+                copies: vec![m.clone()],
+            }],
+            false,
+        );
+        assert_eq!(
+            s,
+            [format!(
+                "would fast-forward {} main by 2",
+                t.join("m").display()
+            )]
+        );
+        m.default = None;
+        assert!(sync(
+            &[Group {
+                name: "g".into(),
+                copies: vec![m]
+            }],
+            false
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn check_says_what_to_know_before_committing_or_pushing_here() {
+        if !git_ok() {
+            return;
+        }
+        let _g = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tmpd("check");
+        let (origin, work, home) = (t.join("o.git"), t.join("work"), t.join("home"));
+        std::fs::create_dir_all(&work).unwrap();
+        sh(&t, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        let seed = t.join("seed");
+        sh(
+            &t,
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                seed.to_str().unwrap(),
+            ],
+        );
+        commit(&seed, "a");
+        sh(&seed, &["push", "-q", "origin", "main"]);
+        for n in ["proj", "other"] {
+            sh(&work, &["clone", "-q", origin.to_str().unwrap(), n]);
+        }
+        commit(&seed, "b");
+        sh(&seed, &["push", "-q", "origin", "main"]);
+        let (proj, other) = (work.join("proj"), work.join("other"));
+        sh(&other, &["fetch", "-q"]);
+        commit(&other, "local");
+        std::env::set_var("PACWIZ_REPO_ROOTS", work.to_str().unwrap());
+        set_main(&home, &proj).unwrap();
+        let p = check(&home, &other, true).unwrap();
+        assert!(
+            p.iter()
+                .any(|x| x.starts_with("this is a copy; the main copy is")),
+            "{p:?}"
+        );
+        assert!(
+            p.iter()
+                .any(|x| x.contains("main is 1 commit(s) behind origin/main")),
+            "{p:?}"
+        );
+        assert!(
+            !check(&home, &other, false)
+                .unwrap()
+                .iter()
+                .any(|x| x.contains("behind")),
+            "only a push asks"
+        );
+        let p = check(&home, &proj, false).unwrap();
+        assert!(
+            p.iter()
+                .any(|x| x.contains("holds 1 commit(s) that are on no remote")),
+            "{p:?}"
+        );
+        assert!(!p.iter().any(|x| x.starts_with("this is a copy")), "{p:?}");
+        assert!(check(&home, &t, false).is_err(), "not a repository");
+        std::env::remove_var("PACWIZ_REPO_ROOTS");
         let _ = std::fs::remove_dir_all(&t);
     }
 }
