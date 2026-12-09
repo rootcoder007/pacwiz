@@ -207,7 +207,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         eprintln!("{line}");
     }
     eprintln!();
-    crate::import::offer_once(home);
+    crate::import::offer(home);
     eprintln!("  Type a question.\n");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();

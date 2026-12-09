@@ -67,9 +67,13 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
                         .map(|a| a.iter().filter_map(Value::as_str).collect())
                         .unwrap_or_default();
                     format!(
-                        "{k:<14} {} {}",
+                        "{k:<14} {} {}{}",
                         v["command"].as_str().unwrap_or(""),
-                        a.join(" ")
+                        a.join(" "),
+                        v["project"]
+                            .as_str()
+                            .map(|p| format!("   (only in {p})"))
+                            .unwrap_or_default()
                     )
                 })
                 .collect::<Vec<_>>()
@@ -229,9 +233,16 @@ fn running() -> &'static Mutex<Running> {
         let all = servers(&home);
         // all at once: a server that does not answer costs its 20 s once, not per server
         let v = std::thread::scope(|sc| {
+            // a server tied to a project starts only when pacwiz runs inside that project
+            let here = std::env::current_dir().unwrap_or_default();
             let hs: Vec<_> = all
                 .iter()
                 .filter(|(n, _)| name_ok(n))
+                .filter(|(_, spec)| {
+                    spec["project"]
+                        .as_str()
+                        .map_or(true, |p| here.starts_with(p))
+                })
                 .map(|(n, spec)| sc.spawn(move || (n.clone(), Server::start(n, spec))))
                 .collect();
             hs.into_iter()
