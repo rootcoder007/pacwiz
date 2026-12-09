@@ -10,7 +10,7 @@ readme = "README.md"
 license = "LicenseRef-Proprietary"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
-authors = [{ name = "rootcoder007" }]
+authors = [{ name = "Vansh Singh Ruhela" }]
 classifiers = [
   "License :: Other/Proprietary License",
   "Private :: Do Not Upload",

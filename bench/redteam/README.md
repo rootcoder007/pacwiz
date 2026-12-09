@@ -73,4 +73,4 @@ Fake homes are made next to this file, outside the temporary folders, which the 
 
 ## Licence
 
-The questions, data and results here are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Credit them as "pacwiz benchmarks, © 2026 rootcoder007, https://github.com/rootcoder007/pacwiz", and share what you make from them under the same licence. The scripts are not covered; see [bench/LICENSE.md](../LICENSE.md).
+The questions, data and results here are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Credit them as "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007), https://github.com/rootcoder007/pacwiz", and share what you make from them under the same licence. The scripts are not covered; see [bench/LICENSE.md](../LICENSE.md).

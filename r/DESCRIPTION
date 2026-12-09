@@ -1,8 +1,9 @@
 Package: pacwiz
 Title: Let an AI Model Try R Packages in a Throwaway Library
 Version: 0.1.0
-Authors@R: person("rootcoder007", role = c("aut", "cre"),
-    email = "rootcoder007@users.noreply.github.com")
+Authors@R: person("Vansh Singh", "Ruhela", role = c("aut", "cre", "cph"),
+    email = "rootcoder007@users.noreply.github.com",
+    comment = c(GitHub = "rootcoder007"))
 Description: Asks a large language model a research question and lets it
     find, install and run R packages in a throwaway library, in separate
     R processes, keeping a record of every step that can be replayed later.

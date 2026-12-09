@@ -3,7 +3,9 @@ message: "If you use pacwiz's benchmark results or data, please cite them as bel
 title: "pacwiz benchmarks"
 type: dataset
 authors:
-  - alias: rootcoder007
+  - given-names: Vansh Singh
+    family-names: Ruhela
+    alias: rootcoder007
 repository-code: "https://github.com/rootcoder007/pacwiz"
 url: "https://pacwiz.crimlab.dev/benchmarks/"
 license: CC-BY-SA-4.0
