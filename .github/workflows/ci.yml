@@ -106,11 +106,11 @@ jobs:
           go vet ./...
           go test -count=1 -v ./...
           # known vulnerabilities in the Go standard library and modules this client reaches
-          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: typescript
         working-directory: clients/ts
         shell: bash
-        run: npm install --no-audit --no-fund && npm run check && npm test
+        run: npm ci --no-audit --no-fund && npm run check && npm test
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
