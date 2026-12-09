@@ -221,6 +221,17 @@ pacwiz                     # the interactive screen: one question after another
 pacwiz is also an MCP server, so other agents can use its tools (search packages, read documentation, run code in a sandboxed lab, find updates, compare repositories):
 
 ```sh
+pacwiz connect              # the agents found here, and which have pacwiz
+pacwiz connect all          # add pacwiz to every one of them
+pacwiz connect cursor zed   # or name them
+pacwiz connect remove cursor
+```
+
+`pacwiz connect` knows 38 agents and where each keeps its MCP settings, on Linux, macOS and Windows: Claude Code and Claude Desktop, Codex, Cursor, VS Code (and Copilot in it), the Copilot CLI, Gemini CLI, Antigravity, OpenCode, Hermes, Windsurf and Devin, Cline, Zed, Goose, Kiro, Qwen Code, Trae, Junie, Factory Droid, Amp, Kilo Code, Grok Build, Mistral Vibe, LM Studio and more (the list follows [REA](https://github.com/morluto/rea)'s catalogue). Where an agent has its own command for this (`claude mcp add`, `codex mcp add`, `code --add-mcp`), it is used; otherwise the agent's settings file gets the one entry for pacwiz in that file's own form, with every other setting kept and a copy of the old file saved beside it (`FILE.pacwiz-backup`). A settings file with comments in it is left alone, and pacwiz prints the entry to add by hand. `--dry-run` shows what would change.
+
+The command written is pacwiz's absolute path, because an app started from a dock or menu does not see your shell's `PATH`; `--use-path` writes plain `pacwiz` instead, for a pacwiz that moves (a version manager, say). By hand it is the same thing:
+
+```sh
 claude mcp add pacwiz -- pacwiz serve      # Claude Code
 codex mcp add pacwiz -- pacwiz serve       # Codex
 ```
