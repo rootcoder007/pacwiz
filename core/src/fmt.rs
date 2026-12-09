@@ -60,6 +60,8 @@ fn inline(c: bool, l: &str) -> String {
 
 /// An answer for the terminal: headings, bullets, bold, inline code, code blocks in a frame.
 pub fn answer(text: &str, c: bool) -> String {
+    // no control characters from a model or a page reach the terminal
+    let text = &crate::guard::term(text);
     let mut out = vec![];
     let mut fence: Option<String> = None;
     for l in text.trim().lines() {

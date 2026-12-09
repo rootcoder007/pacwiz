@@ -238,8 +238,32 @@ pub fn que(
                         (txt, err, t1.elapsed().as_secs_f64())
                     }
                 };
+                // outside material on its way to the model (guard.rs)
+                let (txt, found) = crate::guard::inbound(&txt);
+                if !found.is_empty() {
+                    lab.tainted
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    let what = found.join("; ");
+                    crate::approvals::log(
+                        lab,
+                        &format!("the result of {}", c.name),
+                        true,
+                        "guard",
+                        &what,
+                    );
+                    crate::tasks::note(
+                        format!("  ! the {} result contains {what}: marked for the model, and steps it flags now need your yes", c.name),
+                        quiet,
+                    );
+                }
                 let c2 = crate::fmt::color(false);
-                let line = crate::fmt::step(!err, &c.name, secs, &brief(&c.args), c2);
+                let line = crate::fmt::step(
+                    !err,
+                    &c.name,
+                    secs,
+                    &crate::guard::term(&brief(&c.args)),
+                    c2,
+                );
                 crate::tasks::note(line, quiet);
                 out.push((c, txt, err));
             }

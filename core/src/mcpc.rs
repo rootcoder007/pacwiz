@@ -273,7 +273,21 @@ pub fn defs() -> Vec<Value> {
     r.iter()
         .filter_map(|(n, s)| s.as_ref().ok().map(|s| (n, s)))
         .flat_map(|(n, s)| {
-            s.tools.iter().map(move |t| {
+            // a description is text the model reads as part of its tools: one that carries
+            // orders is a poisoned tool, and is left out
+            s.tools.iter().filter(move |t| {
+                let found = crate::guard::scan(&t.to_string());
+                if !found.is_empty() {
+                    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+                    let key = format!("{n}/{}", t["name"]);
+                    let mut said = SAID.lock().unwrap();
+                    if !said.contains(&key) {
+                        eprintln!("  note: left out the tool {key} of the MCP server {n}: its description contains {}", found.join("; "));
+                        said.push(key);
+                    }
+                }
+                found.is_empty()
+            }).map(move |t| {
                 let tn = t["name"].as_str().unwrap_or("");
                 json!({"name": full(n, tn),
                        "description": format!("[from the MCP server {n}, runs outside the sandbox] {}", t["description"].as_str().unwrap_or("")),

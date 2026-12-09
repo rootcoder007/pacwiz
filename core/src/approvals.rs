@@ -196,6 +196,13 @@ pub fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
     }
 }
 
+/// Risks the check model may not approve on its own: the user decides.
+const GRAVE: &[&str] = &[
+    "deletes files",
+    "reads the environment or credentials",
+    "a tool of the MCP server",
+];
+
 /// Ok: the step may go ahead. Err: why it may not (the model reads this).
 pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
     if !matches!(name, "run" | "install" | "update") && crate::mcpc::owner(name).is_none() {
@@ -223,8 +230,13 @@ fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static
             Some((q, p)) => judge(q, p, name, args, &r),
             None => ("ask".into(), r.join("; ")),
         };
+        // the check model reads the step, which a fooled model wrote: it may stop a step, but it
+        // never waves through one that touches secrets, deletes, or runs outside the sandbox, nor
+        // anything once outside material in this session looked like orders
+        let grave = r.iter().any(|x| GRAVE.iter().any(|g| x.starts_with(g)));
+        let tainted = lab.tainted.load(std::sync::atomic::Ordering::Relaxed);
         match d.as_str() {
-            "allow" => return (Ok(()), "check model", why),
+            "allow" if !grave && !tainted => return (Ok(()), "check model", why),
             "deny" => {
                 let e = format!("the safety check stopped this step: {why}");
                 return (Err(e), "check model", why);
@@ -232,7 +244,10 @@ fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static
             _ => format!("{} ({})", why, r.join("; ")),
         }
     };
-    eprintln!("\n  the model wants to {}", show(name, args));
+    eprintln!(
+        "\n  the model wants to {}",
+        crate::guard::term(&show(name, args))
+    );
     if !why.is_empty() {
         eprintln!("  why this is asked: {why}");
     }

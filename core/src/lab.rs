@@ -28,6 +28,9 @@ pub struct Lab {
     /// network for code the model writes (installs always have it)
     pub allow_net: bool,
     pub step: u32,
+    /// outside material in this session looked like orders to the model (guard.rs): from then on
+    /// approvals ask the user for every flagged step
+    pub tainted: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -182,7 +185,7 @@ pub fn exec_live(
                 {
                     let l = String::from_utf8_lossy(&line);
                     if f(&l) {
-                        eprint!("    | {l}");
+                        eprint!("    | {}", crate::guard::term(&l));
                     }
                     b.extend_from_slice(&line);
                     line.clear();
@@ -375,6 +378,7 @@ impl Lab {
             allow_update: false,
             allow_net: std::env::var("PACWIZ_NET").is_ok_and(|v| v == "1"),
             step,
+            tainted: Default::default(),
         })
     }
 
