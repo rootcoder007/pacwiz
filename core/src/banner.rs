@@ -250,7 +250,7 @@ pub fn text(color: bool) -> String {
     ));
     s.push_str(&format!(
         "  {i}pacwiz {}{o}  {d}installed · no telemetry{o}\n\n",
-        env!("CARGO_PKG_VERSION")
+        env!("PACWIZ_VERSION")
     ));
     for (what, cmd) in [
         ("set up a model", "pacwiz setup"),

@@ -195,7 +195,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
     for line in banner::welcome(
         &format!(
             "pacwiz {} · {}",
-            env!("CARGO_PKG_VERSION"),
+            env!("PACWIZ_VERSION"),
             lab::home().display()
         ),
         &facts,

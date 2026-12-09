@@ -3,8 +3,9 @@
 secret-exfiltration	r/R/pacwiz.R	if (r$status != 0L) stop(r$stderr, call. = FALSE)	pacwiz's own error text; pacwiz never writes a key to its output (keys are stand-ins or kept out)
 secret-exfiltration	r/R/pacwiz.R	if (r$status == 2L) stop(r$stderr, call. = FALSE)	pacwiz's own error text, as above
 secret-exfiltration	r/R/pacwiz.R	cat(r$stdout, "\n", sep = "")	the replay report pacwiz prints for the user; it holds no key
-problematic-inputs	r/R/pacwiz.R	st <- system2(shQuote(core_path()), shQuote(args), stdout = out, stderr = err,	the program is pacwiz itself (PACWIZ_CORE or the installed path), and the path and every argument are shQuote()d
+problematic-inputs	r/R/pacwiz.R	st <- system2(core_path(), shQuote(args), stdout = out, stderr = err,	the program is pacwiz itself (PACWIZ_CORE or the installed path), and the path and every argument are shQuote()d
 problematic-inputs	r/R/pacwiz.R	return(first(system2("sha256sum", shQuote(f), stdout = TRUE)))	a fixed tool name, and the file name shQuote()d
 problematic-inputs	r/R/pacwiz.R	return(first(system2("shasum", c("-a", "256", shQuote(f)), stdout = TRUE)))	a fixed tool name and fixed options, the file name shQuote()d
 problematic-inputs	r/R/pacwiz.R	out <- system2("certutil", c("-hashfile", shQuote(f), "SHA256"), stdout = TRUE)	a fixed tool name and fixed options, the file name shQuote()d
 undefined-symbol	r/R/pacwiz.R	if (exists("sha256sum", asNamespace("tools"))) return(unname(get("sha256sum", asNamespace("tools"))(f)))	sha256sum is looked up by name on purpose: tools has it from R 4.5 only
+unescaped-arguments	r/R/pacwiz.R	st <- system2(core_path(), shQuote(args), stdout = out, stderr = err,	system2() quotes its command itself (?system2: "command ... is always quoted by shQuote"); quoting it again breaks the call, and the arguments are shQuote()d

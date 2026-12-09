@@ -39,8 +39,8 @@ call_core <- function(args, input = NULL) {
     on.exit(unlink(inf), add = TRUE)
     writeLines(input, inf, useBytes = TRUE)
   }
-  # quoted like the arguments: a path with a space (C:/Program Files/...) is one word
-  st <- system2(shQuote(core_path()), shQuote(args), stdout = out, stderr = err,
+  # system2() quotes the program itself (see ?system2); the arguments are quoted here
+  st <- system2(core_path(), shQuote(args), stdout = out, stderr = err,
                 stdin = if (is.null(inf)) "" else inf)
   list(status = st,
        stdout = paste(readLines(out, warn = FALSE, encoding = "UTF-8"), collapse = "\n"),

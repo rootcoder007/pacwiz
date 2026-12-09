@@ -143,6 +143,10 @@ jobs:
         working-directory: clients/python
         shell: bash
         run: PYTHONPATH=src python -m unittest discover -s tests -v
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: false # a test step installs from Gemfile.lock, checked
       - name: ruby
         working-directory: clients/ruby
         shell: bash

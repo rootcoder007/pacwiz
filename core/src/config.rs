@@ -330,7 +330,7 @@ pub fn doctor(home: &Path) -> String {
     };
     let mut out = format!(
         "pacwiz {}  (labs, skills and settings in {})\n{}\n\n",
-        env!("CARGO_PKG_VERSION"),
+        env!("PACWIZ_VERSION"),
         home.display(),
         crate::sandbox::describe()
     );

@@ -334,7 +334,7 @@ fn ask(agent: &ureq::Agent, r: &Reg, n: &str) -> Answer {
                 "User-Agent",
                 concat!(
                     "pacwiz/",
-                    env!("CARGO_PKG_VERSION"),
+                    env!("PACWIZ_VERSION"),
                     " (https://pacwiz.crimlab.dev)"
                 ),
             )
