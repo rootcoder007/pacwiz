@@ -1,0 +1,43 @@
+name: install
+
+# install.sh and install.ps1, as a user runs them, on Linux, macOS and Windows, from the dev
+# pre-release (no release yet), then the installed pacwiz. By hand until it has passed once.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sh:
+    name: install.sh ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install
+        env:
+          PACWIZ_VERSION: dev
+          PACWIZ_BIN_DIR: ${{ runner.temp }}/bin
+        run: sh install.sh < /dev/null
+      - run: ${{ runner.temp }}/bin/pacwiz version
+  ps1:
+    name: install.ps1 windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install
+        shell: pwsh
+        env:
+          PACWIZ_VERSION: dev
+        run: ./install.ps1
+      - name: run it
+        shell: pwsh
+        run: '& "$env:LOCALAPPDATA\pacwiz\bin\pacwiz.exe" version'

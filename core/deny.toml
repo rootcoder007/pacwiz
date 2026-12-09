@@ -1,0 +1,21 @@
+# cargo deny check (sast.yml): known advisories, licences, crates from unknown places.
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# every licence a dependency of the core uses today; a new one is a decision, not a surprise
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "ISC", "BSD-3-Clause", "Zlib",
+         "Unicode-3.0", "CDLA-Permissive-2.0", "Unlicense", "0BSD"]
+confidence-threshold = 0.9
+# pacwiz itself (publish = false) has its own licence file
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
