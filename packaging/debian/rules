@@ -13,5 +13,9 @@ override_dh_auto_test:
 override_dh_auto_install:
 	install -Dm755 core/target/release/pacwiz debian/pacwiz/usr/bin/pacwiz
 
+# dh_clean deletes *.orig, and every vendored crate has a Cargo.toml.orig cargo checksums
+override_dh_clean:
+	dh_clean -XCargo.toml.orig
+
 override_dh_auto_clean:
 	rm -rf core/target debian/cargo-home
