@@ -30,6 +30,8 @@ usage:
   pacwiz run [FILE|-]                              run R code in a new lab
   pacwiz replay LAB                                re-run a lab, report what changed
   pacwiz labs                                      list labs
+  pacwiz export LAB [DIR]                          the lab as an environment to rebuild without pacwiz: renv.lock,
+                                                   requirements.txt, package.json, its steps, run.sh, a Dockerfile
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz add PKG...                                install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
@@ -493,6 +495,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 ExitCode::from(1)
             })
+        }
+        "export" => {
+            println!("{}", pacwiz::export::cli(&h, &o.rest)?);
+            Ok(ExitCode::SUCCESS)
         }
         "name" => {
             let mut a = o.rest.clone();
