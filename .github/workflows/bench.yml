@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: bench
@@ -73,13 +73,3 @@ jobs:
           path: |
             BENCH.md
             bench/out/
-      - name: commit BENCH.md if it changed
-        if: github.ref == 'refs/heads/main'
-        run: |
-          git diff --quiet BENCH.md && { echo "no change"; exit 0; }
-          git config user.name rootcoder007
-          git config user.email rootcoder007@users.noreply.github.com
-          git add BENCH.md
-          git commit -m "bench: regenerate BENCH.md"
-          git pull --rebase -q origin main
-          git push -q origin HEAD:main

@@ -77,9 +77,9 @@ lines.append("")
 # 2. installing one package
 lines += ["### Installing one package into an empty library", "",
           "| package | tool | time |", "|---|---|---|"]
-def rinstall(label, code=None, pacwiz=False):
+def rinstall(label, code=None, pacwiz=False, env=None):
     lib = tempfile.mkdtemp()
-    e = {"R_LIBS_USER": lib, "R_ENVIRON_USER": "/dev/null", "PACWIZ_HOME": tempfile.mkdtemp()}
+    e = {"R_LIBS_USER": lib, "R_ENVIRON_USER": "/dev/null", "PACWIZ_HOME": tempfile.mkdtemp(), **(env or {})}
     cran = os.environ.get("BENCH_CRAN", "https://cloud.r-project.org")
     cmd = [B, "add", "praise"] if pacwiz else ["Rscript", "-e", code.replace("CRAN", cran).replace("LIB", lib)]
     s, rc, out = run(cmd, e)
@@ -87,9 +87,12 @@ def rinstall(label, code=None, pacwiz=False):
     lines.append(f"| R praise | {label} | {secs(s) if ok else 'failed'} |")
 if shutil.which("Rscript"):
     rinstall("install.packages", 'install.packages("praise", lib = "LIB", repos = "CRAN", quiet = TRUE)')
-    _, rc, _ = run(["Rscript", "-e", 'install.packages("pak", repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s", .Platform$pkgType, R.Version()$os, R.Version()$arch), quiet = TRUE)'], timeout=600)
-    if rc == 0:
-        rinstall("pak", 'pak::pkg_install("praise", lib = "LIB", ask = FALSE)')
+    # pak in a library of its own: each timed install sets R_LIBS_USER to an empty one
+    paklib = tempfile.mkdtemp()
+    _, rc, _ = run(["Rscript", "-e", f'install.packages("pak", lib = "{paklib}", repos = sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s", .Platform$pkgType, R.Version()$os, R.Version()$arch), quiet = TRUE)'], timeout=600)
+    if rc == 0 and Path(paklib, "pak").exists():
+        # R_LIBS, not lib.loc: pak works in a second R process that must find pak too
+        rinstall("pak", 'pak::pkg_install("praise", lib = "LIB", ask = FALSE)', env={"R_LIBS": paklib})
     else:
         lines.append("| R praise | pak | could not be installed here |")
     rinstall("pacwiz add", pacwiz=True)
