@@ -24,7 +24,8 @@ jobs:
         os:
           - { name: freebsd, version: "15.1", setup: "sudo pkg install -y pkg && sudo pkg update -f && sudo pkg install -y rust git" }
           - { name: openbsd, version: "8.0", setup: "sudo pkg_add rust git" }
-          - { name: netbsd, version: "11.0", setup: "sudo pkgin -y install rust git" }
+          # pkgin over https from NetBSD's CDN: its default, ftp.NetBSD.org, refuses connections at times
+          - { name: netbsd, version: "11.0", setup: "sudo sh -c 'echo https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/amd64/11.0/All > /usr/pkg/etc/pkgin/repositories.conf' && sudo pkgin -y update && sudo pkgin -y install rust git" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
