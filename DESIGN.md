@@ -1,6 +1,6 @@
 # pacwiz (working name): design v2, 2026-12-08
 
-Licence: GPL-2.0-or-later (VSR, 2026-12-09; MPL-2.0, MIT, then BSD-3-Clause OR Apache-2.0 earlier that day); the benchmark results and data are CC BY-SA 4.0.
+Licence: MIT OR Apache-2.0 (VSR, 2026-12-09; MPL-2.0, MIT, BSD-3-Clause OR Apache-2.0 and GPL-2.0-or-later earlier that day); the benchmark results and data are CC BY-SA 4.0.
 Earlier drafts: v1 (this file, R-only) and the "peira" artifact. Both critiqued in section 9.
 
 ## 1. Problem (must be real, or we stop)
@@ -46,8 +46,8 @@ crates), which breaks "fast install". So the R package is pure R and works alone
     into tools::R_user_dir), the R client hands work to it for other languages + sandboxing
   - same memory format and record format either way
 CRAN also needs a licence from the R licence list that lets CRAN redistribute forever:
-"all rights reserved" could not go on CRAN, conda-forge, Debian or Homebrew core; GPL-2.0-or-later
-(chosen 2026-12-09, as GPL (>= 2) for R) is on the R licence list and accepted by all of them.
+"all rights reserved" could not go on CRAN, conda-forge, Debian or Homebrew core; MIT OR Apache-2.0
+(chosen 2026-12-09; for R, MIT + file LICENSE | Apache License (== 2.0)) is on the R licence list and accepted by all of them.
 
 ## 5. Lab (the core feature)
   - each run: new temp env per ecosystem (R lib, uv venv, npm prefix, cargo target), shared
@@ -102,7 +102,7 @@ tool-call overhead, crash/hang count, isolation escapes in a hostile-code suite.
 0.4  GEPA tuning, Rust/Go labs, release licence decision, CRAN + registries
 
 ## 11. Licence and distribution (VSR 2026-12-08)
-Decided 2026-12-09: GPL-2.0-or-later for the software (MPL-2.0, MIT and BSD-3-Clause OR Apache-2.0 for a few hours each first; or-later lets the Apache-2.0 dependencies combine through GPL-3.0), CC BY-SA 4.0 for the benchmark results. Before that
+Decided 2026-12-09: MIT OR Apache-2.0 for the software (MPL-2.0, MIT, BSD-3-Clause OR Apache-2.0 and GPL-2.0-or-later for a few hours each first; Apache-2.0 adds a patent grant, MIT keeps GPL-2.0 compatibility, as in Rust), CC BY-SA 4.0 for the benchmark results. Before that
 it was all rights reserved. Still nothing published, until the product is finished,
 tested, fuzzed and documented. Repo public only so CI is free.
 Later, the Esri pattern. Esri ships two kinds of R package:

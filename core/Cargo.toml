@@ -3,7 +3,7 @@ name = "pacwiz"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
-license = "GPL-2.0-or-later"
+license = "MIT OR Apache-2.0"
 description = "AI package manager and research agent: answers questions by running code in a sandbox, and keeps every step to replay"
 repository = "https://github.com/rootcoder007/pacwiz"
 homepage = "https://pacwiz.crimlab.dev"
@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["package-manager", "agent", "llm", "sandbox", "reproducibility"]
 categories = ["command-line-utilities", "development-tools", "science"]
 # the crate is the program: its source, its tests, and the README and licence copied in at publish
-include = ["src/**", "editors/**", "java/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "COPYING"]
+include = ["src/**", "editors/**", "java/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
 # rustls with ring, as the egress proxy uses: ureq's own rustls feature brings aws-lc, a C library

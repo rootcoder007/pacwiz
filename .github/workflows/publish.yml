@@ -90,7 +90,7 @@ jobs:
         run: |
           grep -qx "version = \"${TAG#v}\"" core/Cargo.toml
           grep -qx "version = \"${TAG#v}\"" clients/rust/Cargo.toml
-          cp README.md COPYING core/
+          cp README.md LICENSE-MIT LICENSE-APACHE core/
       - name: a crates.io token for this run
         id: crates
         if: env.DRY != 'true'
@@ -147,7 +147,7 @@ jobs:
         working-directory: clients/ts
         run: |
           grep -q "\"version\": \"${TAG#v}\"" package.json
-          cp ../../COPYING .
+          cp ../../LICENSE-MIT ../../LICENSE-APACHE .
           npm ci --no-audit --no-fund
           npm --version # trusted publishing needs 11.5 or later: Node 24 ships it
           if [ "$DRY" = true ]; then
@@ -174,8 +174,8 @@ jobs:
           v=${TAG#v}; d=m/io/github/rootcoder007/pacwiz/$v
           mkdir -p c jd "$d"
           javac -Xlint:all -Werror --release 11 -d c src/io/github/rootcoder007/pacwiz/*.java
-          jar --create --file "$d/pacwiz-$v.jar" -C c . -C ../.. COPYING
-          jar --create --file "$d/pacwiz-$v-sources.jar" -C src . -C ../.. COPYING
+          jar --create --file "$d/pacwiz-$v.jar" -C c . -C ../.. LICENSE-MIT -C ../.. LICENSE-APACHE
+          jar --create --file "$d/pacwiz-$v-sources.jar" -C src . -C ../.. LICENSE-MIT -C ../.. LICENSE-APACHE
           javadoc -quiet -Xdoclint:all -Werror --release 11 -d jd -sourcepath src -subpackages io.github.rootcoder007.pacwiz
           jar --create --file "$d/pacwiz-$v-javadoc.jar" -C jd .
           sed "s/@VERSION@/$v/" ../../packaging/maven/pom.xml.in > "$d/pacwiz-$v.pom"
@@ -293,7 +293,7 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$v" \
-            --label "org.opencontainers.image.licenses=GPL-2.0-or-later" \
+            --label "org.opencontainers.image.licenses=MIT OR Apache-2.0" \
             -t "$i:$v" -t "$i:latest" packaging/docker
 
   brew:

@@ -9,7 +9,9 @@ authors:
     alias: rootcoder007
 repository-code: "https://github.com/rootcoder007/pacwiz"
 url: "https://pacwiz.crimlab.dev"
-license: GPL-2.0-or-later
+license:
+  - MIT
+  - Apache-2.0
 version: 0.1.0
 keywords:
   - package manager
