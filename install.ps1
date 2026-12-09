@@ -19,6 +19,11 @@ $dir = Join-Path $env:LOCALAPPDATA 'pacwiz\bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("pacwiz-" + [guid]::NewGuid())
 Write-Host "Downloading $asset ..."
+# the dev build's files are replaced on every push, each missing for a few seconds while it is
+# swapped: look again for up to 30 seconds before giving up on it
+for ($n = 0; $n -lt 3; $n++) {
+  try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri $url | Out-Null; break } catch { Start-Sleep -Seconds 10 }
+}
 try {
   Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
   # to a file, then read as text: GitHub serves .sha256 as binary, and .Content would be bytes
