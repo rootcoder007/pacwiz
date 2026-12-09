@@ -1,8 +1,25 @@
-# pacwiz
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pacwiz-dark.webp">
+    <img src=".github/assets/pacwiz-light.webp" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" width="170">
+  </picture>
+</p>
+
+<h1 align="center">pacwiz</h1>
+
+<p align="center">
+  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml/badge.svg?branch=main" alt="Platforms"></a>
+  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/rootcoder007/pacwiz"><img src="https://api.scorecard.dev/projects/github.com/rootcoder007/pacwiz/badge" alt="OpenSSF Scorecard"></a>
+  <a href="core/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.75%2B-b7410e" alt="Rust 1.75 or newer"></a>
+  <a href="https://pacwiz.crimlab.dev"><img src="https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e" alt="Documentation"></a>
+  <a href="bench/LICENSE.md"><img src="https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555" alt="Benchmarks: CC BY-SA 4.0"></a>
+</p>
 
 pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.
 
-The package manager works with no AI at all. The research part is optional.
+The package manager works on its own, with no AI. With a model, you can also ask for it in plain words: install these packages, what is out of date, update these managers.
 
 ## Why you might want it
 
@@ -53,6 +70,20 @@ pacwiz repos guard                                     # refuse pushes from a co
 **`pacwiz up --apply`** runs the package managers' own update commands, one at a time. Managers that need root are printed for you to run, never run by pacwiz.
 
 **`pacwiz repos`** reads each copy's branches, worktrees, stashes and staged, changed and untracked files. It never fetches unless you ask (`pacwiz repos sync --apply`).
+
+### The same, with a model
+
+The model has the package manager's tools too: `find` (search the registries), `install`, `updates` (what is out of date), `update` and `repos`. Ask in plain words:
+
+```sh
+pacwiz que --here --allow-install "install fixest and polars"
+pacwiz que "what is out of date on this machine?"
+pacwiz que --allow-update "update npm and brew"
+pacwiz que "which copy of pacwiz is the current one?"
+```
+
+- **Where installs go.** Without `--here`, the model installs into the question's lab, and your own libraries stay as they are. With `--here`, it installs where packages usually live, as `pacwiz add` does.
+- **What needs your yes.** It applies updates only with `--allow-update`, or after you say yes when it asks. A package that does not exist is refused, and a new or little-used one needs your yes.
 
 ## Research questions (needs a model)
 
