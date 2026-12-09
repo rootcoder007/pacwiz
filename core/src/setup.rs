@@ -59,7 +59,7 @@ fn no(q: &str) -> bool {
 }
 
 /// The choices, in menu order: (label, what it needs).
-pub const CHOICES: [(&str, &str); 11] = [
+pub const CHOICES: [(&str, &str); 12] = [
     (
         "Ollama on this machine",
         "free and private; a few GB of disk",
@@ -78,6 +78,10 @@ pub const CHOICES: [(&str, &str); 11] = [
     ("DeepSeek", "DeepSeek models; an API key"),
     ("xAI Grok", "Grok models; a key from console.x.ai"),
     ("Meta Muse", "Muse Spark; a key from dev.meta.ai"),
+    (
+        "Amazon Bedrock",
+        "Amazon's open-weight Ergo and more; a Bedrock API key",
+    ),
     ("Claude Code", "uses your Claude Code sign-in"),
     (
         "Another server",
@@ -203,7 +207,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
     for (i, (what, needs)) in CHOICES.iter().enumerate() {
         eprintln!("  {}  {what:<24} {needs}", i + 1);
     }
-    let Some(c) = choice(&line("  1-11, or Enter to keep", "")) else {
+    let Some(c) = choice(&line("  1-12, or Enter to keep", "")) else {
         return Ok(());
     };
     match c {
@@ -253,6 +257,14 @@ fn pick_model(home: &Path) -> Result<(), String> {
             save(home, "model", "muse")
         }
         9 => {
+            key(
+                home,
+                "AWS_BEARER_TOKEN_BEDROCK",
+                "https://console.aws.amazon.com/bedrock (API keys); set AWS_REGION for a region other than us-east-1",
+            )?;
+            save(home, "model", "bedrock")
+        }
+        10 => {
             if !on_path("claude") {
                 eprintln!("  Claude Code is not installed: https://docs.claude.com/en/docs/claude-code/setup");
                 return Ok(());
@@ -354,8 +366,8 @@ mod tests {
     #[test]
     fn menu_answers() {
         assert_eq!(choice("1"), Some(0));
-        assert_eq!(choice(" 11 "), Some(10));
-        for a in ["", "0", "12", "x", "-1"] {
+        assert_eq!(choice(" 12 "), Some(11));
+        for a in ["", "0", "13", "x", "-1"] {
             assert_eq!(choice(a), None, "{a:?}");
         }
     }

@@ -45,7 +45,7 @@ pub(crate) fn is_r(prog: &std::ffi::OsStr) -> bool {
 }
 
 /// Environment variables a sandboxed process never gets.
-pub const SECRET_ENV: [&str; 12] = [
+pub const SECRET_ENV: [&str; 13] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY",
@@ -55,6 +55,7 @@ pub const SECRET_ENV: [&str; 12] = [
     "XAI_API_KEY",
     "MODEL_API_KEY",
     "META_API_KEY",
+    "AWS_BEARER_TOKEN_BEDROCK",
     "OLLAMA_API_KEY",
     "PACWIZ_API_KEY",
     "PACWIZ_MOCK",

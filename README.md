@@ -77,7 +77,7 @@ Work done in a copy that is behind can undo, on push, work already on GitHub; wo
 |---|---|
 | **Systems** | Linux (x86_64, aarch64; glibc or musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): ready-built. FreeBSD, OpenBSD and NetBSD: built from source by the installer (CI builds and tests all three). |
 | **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 5.13 and later (Landlock and seccomp). On Linux, bubblewrap as well if model code should reach the sites in your `hosts` setting, or if your kernel is older. On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. |
-| **A model** (only for questions) | Ollama, on your machine or another; or an API key for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse or OpenRouter; or Claude Code. The package manager, `repos`, `name`, `license`, `vulns` and `db` need none. |
+| **A model** (only for questions) | Ollama, on your machine or another; or an API key for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse, Amazon Bedrock (Amazon's open-weight Ergo) or OpenRouter; or Claude Code. The package manager, `repos`, `name`, `license`, `vulns` and `db` need none. |
 | **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv makes installs faster); Node.js 22.6+ (TypeScript runs natively from 22.6); Go; Rust; Java (a JDK, for the proxy agent); Ruby. `git` for `pacwiz repos`, `ssh` for `--on`. |
 | **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, each with the pacwiz program on `PATH`. |
 | **Building from source** | Rust 1.88+ (`cargo`), and `git` or a download tool. |
@@ -190,7 +190,7 @@ Run `pacwiz setup` once. It looks for what you already have and lets you choose:
 - **Ollama on your machine.** Free and private: install [Ollama](https://ollama.com), then `ollama pull qwen3.5:4b`.
 - **Ollama on another machine,** such as a server you reach by SSH or Tailscale: set `OLLAMA_HOST` to it (`OLLAMA_HOST=myserver:11434`), or forward the port with `ssh -N -L 11434:localhost:11434 myserver` and use it as if it were local.
 - **Ollama cloud models** (`ollama-cloud:NAME`).
-- **An API key** for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark) or OpenRouter, or any OpenAI-compatible server. Name a model after the provider, such as `gemini:MODEL` for one of Google's newer models.
+- **An API key** for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark), Amazon Bedrock (`bedrock`, by default Amazon's open-weight Ergo 1.0 as `global.amazon.ergo-1.0`, with `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION`) or OpenRouter, or any OpenAI-compatible server. Ergo's open weights (`Amazon-FMR/Ergo` on Hugging Face) served by vLLM or SGLang work through the OpenAI-compatible route. Name a model after the provider, such as `gemini:MODEL` for one of Google's newer models.
 - **Claude Code**, if it is installed.
 
 If you use Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI or Antigravity, `pacwiz import` brings over:
@@ -226,7 +226,19 @@ pacwiz                     # the interactive screen: one question after another
 
 ## From other agents
 
-pacwiz is also an MCP server, so other agents can use its tools (search packages, read documentation, run code in a sandboxed lab, find updates, compare repositories):
+pacwiz is also an MCP server, so other agents can use its tools (search packages, read documentation, run code in a sandboxed lab, find updates, compare repositories). Each agent's own way of adding it:
+
+| Agent | Add pacwiz |
+|---|---|
+| Claude Code | `claude plugin marketplace add rootcoder007/pacwiz`, then `claude plugin install pacwiz@pacwiz` |
+| Codex | `codex plugin marketplace add rootcoder007/pacwiz`, then `codex plugin add pacwiz@pacwiz` |
+| Gemini CLI | `gemini extensions install https://github.com/rootcoder007/pacwiz` |
+| Cursor | [Add to Cursor](https://cursor.com/install-mcp?name=pacwiz&config=eyJjb21tYW5kIjoicGFjd2l6IiwiYXJncyI6WyJzZXJ2ZSJdfQ==) |
+| VS Code and Copilot | [Add to VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=pacwiz&config=%7B%22command%22%3A%22pacwiz%22%2C%22args%22%3A%5B%22serve%22%5D%7D), or the extension in [integrations/vscode](integrations/vscode) (a `pacwiz.path` setting for a pacwiz not on `PATH`) |
+| Every agent found here | `pacwiz connect all` (below) |
+
+Each of these runs `pacwiz serve`, so the pacwiz program must be installed first.
+
 
 ```sh
 pacwiz connect              # the agents found here, and which have pacwiz
