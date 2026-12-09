@@ -21,8 +21,6 @@
 //! The proxy refuses loopback, link-local (cloud metadata) and unspecified addresses whatever
 //! the name says, so an allowed name cannot be pointed at this machine.
 
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -99,13 +97,12 @@ pub fn parse_routes(spec: &str, keys: &[(String, String)]) -> Vec<Route> {
         .collect()
 }
 
-/// "pacwiz" and random hex, `n` characters long.
+/// "pacwiz" and random hex from the system's cryptographic generator, `n` characters long:
+/// unguessable, and in practice never the same as text that is already in a request.
 fn stand_in(n: usize) -> String {
     let mut s = String::from("pacwiz");
-    while s.len() < n {
-        let mut h = RandomState::new().build_hasher();
-        h.write_usize(s.len());
-        s.push_str(&format!("{:016x}", h.finish()));
+    if n > s.len() {
+        s.push_str(&hex((n - s.len()).div_ceil(2)));
     }
     s.truncate(n);
     s
