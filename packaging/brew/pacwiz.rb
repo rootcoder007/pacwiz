@@ -3,7 +3,7 @@ class Pacwiz < Formula
   homepage "https://pacwiz.crimlab.dev"
   url "https://github.com/rootcoder007/pacwiz/releases/download/v0.1.0/pacwiz-0.1.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
-  license "MIT"
+  license any_of: ["BSD-3-Clause", "Apache-2.0"]
 
   depends_on "rust" => :build
 

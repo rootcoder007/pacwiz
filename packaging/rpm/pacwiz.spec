@@ -4,7 +4,7 @@ Name:           pacwiz
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        AI package manager and research agent
-License:        MIT
+License:        BSD-3-Clause OR Apache-2.0
 URL:            https://pacwiz.crimlab.dev
 Source0:        https://github.com/rootcoder007/pacwiz/releases/download/v%{version}/pacwiz-%{version}-vendored.tar.gz
 BuildRequires:  cargo >= 1.88
@@ -31,7 +31,7 @@ cargo test --release --frozen --offline --lib
 install -Dm755 core/target/release/pacwiz %{buildroot}%{_bindir}/pacwiz
 
 %files
-%license LICENSE
+%license LICENSE-BSD LICENSE-APACHE
 %doc README.md NEWS.md
 %{_bindir}/pacwiz
 

@@ -13,4 +13,4 @@ with Pacwiz() as j:
 print(aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt?").answer)
 ```
 
-Licence: MIT (see LICENSE). Not published yet.
+Licence: BSD-3-Clause OR Apache-2.0 (see LICENSE-BSD, LICENSE-APACHE). Not published yet.

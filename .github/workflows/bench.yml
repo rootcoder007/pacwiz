@@ -10,7 +10,7 @@ on:
       - ".github/assets/**"
       - "bench/accuracy/**"
       - "bench/redteam/**"
-      - "LICENSE"
+      - "LICENSE-*"
       - "LICENSES/**"
       - "REUSE.toml"
       - "CITATION.cff"
