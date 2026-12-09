@@ -82,6 +82,35 @@ pub fn mgrs() -> Vec<Mgr> {
             heavy: false,
         },
         Mgr {
+            // packages installed with pip --user; the system Python belongs to apt, dnf or brew,
+            // and a virtual environment to its project
+            name: "pip",
+            bin: "python3",
+            what: "Python packages installed for this user (pip --user)",
+            check: &[
+                "python3",
+                "-m",
+                "pip",
+                "list",
+                "--outdated",
+                "--user",
+                "--format=json",
+                "--disable-pip-version-check",
+            ],
+            parse: p_pip,
+            apply: &[
+                "python3",
+                "-m",
+                "pip",
+                "install",
+                "--user",
+                "--upgrade",
+                "{items}",
+            ],
+            root: false,
+            heavy: false,
+        },
+        Mgr {
             name: "pipx",
             bin: "pipx",
             what: "pipx apps",
@@ -339,6 +368,21 @@ fn p_npm(s: &str) -> Vec<Item> {
                 k,
                 x["current"].as_str().unwrap_or("?"),
                 x["latest"].as_str().unwrap_or("?"),
+            )
+        })
+        .collect()
+}
+fn p_pip(s: &str) -> Vec<Item> {
+    // [{"name": "requests", "version": "2.31.0", "latest_version": "2.34.2", ...}]
+    let v: Value = serde_json::from_str(s.trim()).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            it(
+                x["name"].as_str().unwrap_or("?"),
+                x["version"].as_str().unwrap_or("?"),
+                x["latest_version"].as_str().unwrap_or("?"),
             )
         })
         .collect()
@@ -813,6 +857,19 @@ pub fn days_since(home: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pip_outdated_json_is_read() {
+        let v = p_pip(
+            r#"[{"name": "requests", "version": "2.31.0", "latest_version": "2.34.2", "latest_filetype": "wheel"}]"#,
+        );
+        assert_eq!(v.len(), 1);
+        assert_eq!(
+            (v[0].name.as_str(), v[0].from.as_str(), v[0].to.as_str()),
+            ("requests", "2.31.0", "2.34.2")
+        );
+        assert!(p_pip("").is_empty() && p_pip("[]").is_empty());
+    }
 
     #[test]
     fn parsers_on_real_output() {
