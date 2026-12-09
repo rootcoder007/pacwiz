@@ -95,7 +95,7 @@ pub fn secretish(name: &str) -> bool {
 }
 
 /// Files and folders under home that hold credentials.
-const HIDE: [&str; 17] = [
+const HIDE: &[&str] = &[
     ".ssh",
     ".aws",
     ".gnupg",
@@ -113,6 +113,32 @@ const HIDE: [&str; 17] = [
     ".hermes/.env",
     "Library/Keychains",
     ".password-store",
+    // other agents' logins, and tokens tools keep in files
+    ".codex/auth.json",
+    ".config/opencode",
+    ".npmrc",
+    ".pgpass",
+    ".my.cnf",
+    ".vault-token",
+    ".terraform.d/credentials.tfrc.json",
+    ".m2/settings.xml",
+    ".gradle/gradle.properties",
+    ".config/rclone",
+    ".config/op",
+    ".local/share/keyrings",
+    ".huggingface",
+    ".cache/huggingface/token",
+    ".wrangler",
+    ".config/.wrangler",
+    // browser profiles hold the cookies that keep you signed in
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/BraveSoftware",
+    "Library/Cookies",
 ];
 
 /// Package caches installs write to.
