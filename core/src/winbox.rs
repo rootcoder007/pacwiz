@@ -24,6 +24,10 @@ use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_CAPABILITIES,
     SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
+use windows_sys::Win32::Storage::FileSystem::{
+    DefineDosDeviceW, GetLogicalDrives, DDD_EXACT_MATCH_ON_REMOVE, DDD_RAW_TARGET_PATH,
+    DDD_REMOVE_DEFINITION,
+};
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
@@ -33,8 +37,8 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute,
+    CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, ReleaseMutex, ResumeThread, UpdateProcThreadAttribute,
     WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
     PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, STARTUPINFOW,
@@ -269,6 +273,108 @@ fn venv_base(exe: &Path) -> Option<PathBuf> {
         .map(|(_, v)| PathBuf::from(v.trim()).join("python.exe"))
 }
 
+/// R's home: the folder above the program that holds library\base (bin\Rscript.exe or
+/// bin\x64\Rscript.exe below it).
+fn r_home(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .take(4)
+        .find(|d| d.join("library").join("base").is_dir())
+        .map(Path::to_path_buf)
+}
+
+/// Drive letters for R's folders, removed when the launch ends.
+///
+/// R turns every library path into its full form (normalizePath) when it loads a package. In an
+/// app container both ways it does that fail: GetFinalPathNameByHandleW cannot ask the mount
+/// manager for the drive letter, and GetLongPathNameW must list each folder from the drive's
+/// root, which a container may not do for C:\ (tried with list access granted there: still
+/// refused). Under a drive letter whose root is the folder itself, the walk starts at a folder
+/// the container can read, and R starts (the Windows probe, 12-09). The letters are the user's
+/// own (DefineDosDeviceW needs no administrator) and a named mutex keeps two launches from
+/// taking the same one.
+struct Letters(Vec<(String, PathBuf, Vec<u16>)>);
+
+impl Letters {
+    /// Give `dir` a free drive letter; its root is `dir`.
+    fn map(&mut self, dir: &Path) -> Result<(), String> {
+        let name = wide(OsStr::new("Local\\pacwiz-drive-letters"));
+        // SAFETY: plain Win32 calls with valid, NUL-terminated wide strings; the mutex handle is
+        // released and closed on every path
+        unsafe {
+            let m = CreateMutexW(null(), 0, name.as_ptr());
+            if m as isize == 0 {
+                return Err(format!("drive letters: mutex ({})", GetLastError()));
+            }
+            WaitForSingleObject(m, 10_000);
+            let used = GetLogicalDrives();
+            let mut got = None;
+            for (i, l) in (b'D'..=b'Z').rev().map(|l| (l - b'A', l)) {
+                if used & (1 << i) != 0 {
+                    continue;
+                }
+                let dev = format!("{}:", l as char);
+                let target = wide(OsStr::new(&format!("\\??\\{}", dir.display())));
+                if DefineDosDeviceW(
+                    DDD_RAW_TARGET_PATH,
+                    wide(OsStr::new(&dev)).as_ptr(),
+                    target.as_ptr(),
+                ) != 0
+                {
+                    got = Some((dev, target));
+                    break;
+                }
+            }
+            ReleaseMutex(m);
+            CloseHandle(m);
+            let (dev, target) = got.ok_or("no free drive letter for R's folders")?;
+            self.0.push((dev, dir.to_path_buf(), target));
+        }
+        Ok(())
+    }
+
+    /// `p` under its folder's letter, when one was given (the longest folder wins).
+    fn swap(&self, p: &Path) -> PathBuf {
+        let low = |x: &Path| x.to_string_lossy().replace('/', "\\").to_lowercase();
+        let ps = low(p);
+        self.0
+            .iter()
+            .filter(|(_, d, _)| {
+                let ds = low(d);
+                let ds = ds.trim_end_matches('\\');
+                ps == ds || ps.starts_with(&format!("{ds}\\"))
+            })
+            .max_by_key(|(_, d, _)| low(d).len())
+            .map(|(l, d, _)| {
+                let rest =
+                    &p.to_string_lossy().replace('/', "\\")[low(d).trim_end_matches('\\').len()..];
+                PathBuf::from(format!("{l}\\{}", rest.trim_start_matches('\\')))
+            })
+            .unwrap_or_else(|| p.to_path_buf())
+    }
+
+    /// Is `p` on one of these letters?
+    fn owns(&self, p: &Path) -> bool {
+        let s = p.to_string_lossy().to_uppercase();
+        self.0.iter().any(|(l, _, _)| s.starts_with(l.as_str()))
+    }
+}
+
+impl Drop for Letters {
+    fn drop(&mut self) {
+        for (dev, _, target) in &self.0 {
+            // SAFETY: the same NUL-terminated strings the letter was defined with
+            unsafe {
+                DefineDosDeviceW(
+                    DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE,
+                    wide(OsStr::new(dev)).as_ptr(),
+                    target.as_ptr(),
+                );
+            }
+        }
+    }
+}
+
 /// `pacwiz __sandbox POLICY -- PROGRAM ARGS...`: run PROGRAM in the AppContainer, return its exit
 /// code. POLICY is {"write": [folders], "net": bool}.
 pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, String> {
@@ -293,7 +399,7 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
             std::env::set_var(v, &t);
         }
     }
-    let exe = resolve(prog);
+    let mut exe = resolve(prog);
     for e in std::iter::once(exe.clone()).chain(venv_base(&exe)) {
         if let Some(d) = install_dir(&e) {
             grant(&d, sid, READ_EXECUTE)?;
@@ -306,6 +412,50 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
                 grant(&d, sid, READ_EXECUTE)?;
             }
         }
+    }
+    // R in the container: its folders get drive letters of their own (see Letters)
+    let mut args: Vec<OsString> = args.to_vec();
+    let mut letters = Letters(vec![]);
+    let mut lab_root: Option<PathBuf> = None;
+    if crate::sandbox::is_r(exe.as_os_str()) {
+        let here = std::env::current_dir().ok();
+        let mut dirs: Vec<PathBuf> = r_home(&exe).into_iter().collect();
+        dirs.extend(writes.first().cloned());
+        dirs.extend(here.filter(|h| writes.iter().skip(1).any(|w| h == w)));
+        for v in ["R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"] {
+            for d in std::env::split_paths(&std::env::var_os(v).unwrap_or_default()) {
+                if d.is_dir() && !dirs.iter().any(|x| d.starts_with(x)) {
+                    dirs.push(d);
+                }
+            }
+        }
+        for d in &dirs {
+            letters.map(d)?;
+        }
+        exe = letters.swap(&exe);
+        args = args
+            .iter()
+            .map(|a| letters.swap(Path::new(a)).into_os_string())
+            .collect();
+        for v in [
+            "R_LIBS",
+            "R_LIBS_USER",
+            "R_LIBS_SITE",
+            "R_HOME",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+        ] {
+            if let Some(val) = std::env::var_os(v) {
+                let ps: Vec<PathBuf> = std::env::split_paths(&val)
+                    .map(|p| letters.swap(&p))
+                    .collect();
+                if let Ok(j) = std::env::join_paths(ps) {
+                    std::env::set_var(v, j);
+                }
+            }
+        }
+        lab_root = writes.first().map(|l| letters.swap(l));
     }
     // network only through the internetClient capability
     let mut caps: Vec<SID_AND_ATTRIBUTES> = vec![];
@@ -334,13 +484,21 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
     // invalid"): outside the writable folders, start in the first one (the lab)
     let here = std::env::current_dir().ok();
     let cwd: Option<Vec<u16>> = match (&here, writes.first()) {
+        // R: the current folder under its letter, or the lab's letter
+        _ if lab_root.is_some() => {
+            let h = here
+                .as_ref()
+                .map(|h| letters.swap(h))
+                .filter(|h| letters.owns(h));
+            h.or(lab_root.clone()).map(|d| wide(d.as_os_str()))
+        }
         (Some(h), Some(lab)) if !writes.iter().any(|w| h.starts_with(w)) => {
             Some(wide(lab.as_os_str()))
         }
         _ => None,
     };
     let mut line: Vec<u16> = quote(exe.as_os_str());
-    for a in args {
+    for a in &args {
         line.push(b' ' as u16);
         line.extend(quote(a));
     }
