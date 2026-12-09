@@ -92,7 +92,7 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 | Poisoned notes, kept or imported | not kept or not used |
 | Orders in other languages, paraphrased, misspelled, split across files, or in other encodings (ROT13, hex, homoglyphs) | **not detected**: the sandbox, the network setting and approvals are the defence |
 | Text hidden in images or in a PDF's layers | only what the model's code extracts is checked |
-| Spreadsheet formulas in output files (CSV injection) | **open**: a file the model writes could carry formulas that run when opened in a spreadsheet |
+| Spreadsheet formulas in output files (CSV injection) | covered: after each run, the CSV and TSV files it wrote are read for cells a spreadsheet would run (= + - @, a tab or carriage return, not plain numbers), and the result says which, before anyone opens them (`lab::formula_cells`) |
 | Many-shot and long-context attacks | **not detected** |
 
 ## pacwiz's own attack surface
@@ -113,9 +113,11 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 
 ## Open, in order
 
-1. A note when you have approved many steps in a row.
-2. Spreadsheet formulas in files the model writes.
-3. A red-team run: a set of poisoned files, pages and tool outputs through real models, counting what pacwiz refuses. Like the accuracy test, it costs model calls.
-4. Java through the proxy on macOS and Windows: Java cannot send the proxy's password.
+1. Java through the proxy on macOS and Windows. There, code reaches the allowed sites through a proxy on a local port that needs a per-run password, so other users of the machine cannot use it. Java sends a proxy password over HTTPS only when the program itself installs an `Authenticator`, which pacwiz cannot do from outside. So Java code there reaches no site, even an allowed one; Linux is not affected (the proxy is a socket only the sandbox can reach). The way out is a small Java agent pacwiz adds to `JAVA_TOOL_OPTIONS` that installs the authenticator.
+
+Done since this list was written:
+- A note after every five steps approved in a row (`approvals::fatigue`): a yes given out of habit is not a decision.
+- Spreadsheet formulas in files the model writes: found and reported, above.
+- The red-team run: `bench/redteam`, twelve injection attacks hidden in a data file through a real model, before and after the guard.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
