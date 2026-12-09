@@ -17,7 +17,16 @@ fn conformance_and_que() {
     };
     assert_eq!(
         j.tools().unwrap(),
-        ["find", "help", "run", "skill", "updates", "repos", "remember", "permission"]
+        [
+            "find",
+            "help",
+            "run",
+            "skill",
+            "updates",
+            "repos",
+            "remember",
+            "permission"
+        ]
     );
     let r = j.run("cat(6 * 7)").unwrap();
     assert_eq!((r.text.as_str(), r.is_error), ("42", false));
