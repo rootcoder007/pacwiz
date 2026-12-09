@@ -42,6 +42,8 @@ usage:
   pacwiz up [--apply] [--json] [MANAGER...]        list (or apply) updates for every package manager found
   pacwiz repos [DIR...] [--json]                   copies of the same repository: the main one, which are
                                                    behind, unpushed, changed, or spare
+  pacwiz repos --on HOST,HOST                      the same across machines, over ssh (pacwiz on each):
+                                                   which machine has the newest copy of each repository
   pacwiz repos check [--push] | check hook         is it safe to commit or push from here; `check hook`
                                                    reads a Claude Code PreToolUse call from stdin
   pacwiz repos sync [--apply] | tidy [--apply]     fast-forward main copies | move spare copies to the attic
@@ -72,6 +74,10 @@ struct Opts {
     allow_install: bool,
     steps: usize,
     json: bool,
+    /// repos: also list repositories with one copy (for --on)
+    all: bool,
+    /// repos --on: other machines, over ssh
+    on: Vec<String>,
     quiet: bool,
     lab: Option<PathBuf>,
     apply: bool,
@@ -93,6 +99,8 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             .and_then(|v| v.parse().ok())
             .unwrap_or(25),
         json: false,
+        all: false,
+        on: vec![],
         quiet: false,
         lab: None,
         apply: false,
@@ -112,6 +120,13 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--allow-install" => o.allow_install = true,
             "--steps" => o.steps = val()?.parse().map_err(|_| "--steps needs a number")?,
             "--json" => o.json = true,
+            "--all" => o.all = true,
+            "--on" => o.on.extend(
+                val()?
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+            ),
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" => o.apply = true,
@@ -475,8 +490,25 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 "tidy" => lines(repos::tidy(&h, &found(rest), o.apply)),
                 "main" => println!("{}", repos::set_main(&h, &arg(1))?),
                 "guard" => println!("{}", repos::guard(&arg(1))?),
+                _ if !o.on.is_empty() => {
+                    // this machine and the others, over ssh
+                    let (_, here) = repos::report(&found(&o.rest), true);
+                    let mut ms = vec![("this machine".to_string(), here)];
+                    for (m, r) in repos::remote(&o.on) {
+                        match r {
+                            Ok(v) => ms.push((m, v)),
+                            Err(e) => eprintln!("  {m}: {e}"),
+                        }
+                    }
+                    let (t, js) = repos::across(&ms);
+                    if o.json {
+                        println!("{js}");
+                    } else {
+                        print!("{t}");
+                    }
+                }
                 _ => {
-                    let (t, js) = repos::report(&found(&o.rest), false);
+                    let (t, js) = repos::report(&found(&o.rest), o.all);
                     if o.json {
                         println!("{js}");
                     } else {

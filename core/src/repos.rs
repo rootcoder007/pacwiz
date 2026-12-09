@@ -769,7 +769,8 @@ pub fn report(groups: &[Group], all: bool) -> (String, Value) {
                 "worktree": c.worktree, "state": format!("{s:?}").to_lowercase(), "dirty": c.dirty,
                 "staged": c.changes.staged, "unstaged": c.changes.unstaged, "untracked": c.changes.untracked,
                 "conflicts": c.changes.conflicts, "stashes": c.stashes,
-                "unpushed": c.unpushed, "behind": c.behind, "ahead": c.ahead, "remote": c.remote}),
+                "unpushed": c.unpushed, "behind": c.behind, "ahead": c.ahead, "remote": c.remote,
+                "root": c.root, "when": c.when}),
             );
         }
         for x in &w {
@@ -780,6 +781,152 @@ pub fn report(groups: &[Group], all: bool) -> (String, Value) {
     }
     if t.is_empty() {
         t.push_str("no repository has more than one copy here\n");
+    }
+    (t, json!(js))
+}
+
+/// A host name for ssh: letters, digits and . - _ @ only, and not starting with -, so it can never
+/// be read as an ssh option.
+pub fn host_ok(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 253
+        && !h.starts_with('-')
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_@".contains(c))
+}
+
+/// The copies on other machines: `pacwiz repos --json --all` there, over the user's own ssh
+/// (keys and config as they are; no password prompt). A machine that cannot be reached, or has
+/// no pacwiz, is reported, not skipped silently.
+pub fn remote(hosts: &[String]) -> Vec<(String, Result<Value, String>)> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = hosts
+            .iter()
+            .map(|h| {
+                s.spawn(move || {
+                    if !host_ok(h) {
+                        return (h.clone(), Err("not a host name".to_string()));
+                    }
+                    let o = std::process::Command::new("ssh")
+                        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", h])
+                        .args(["pacwiz", "repos", "--json", "--all"])
+                        .output();
+                    let r = match o {
+                        Err(e) => Err(format!("ssh: {e}")),
+                        Ok(o) if !o.status.success() => Err(String::from_utf8_lossy(&o.stderr)
+                            .lines()
+                            .last()
+                            .unwrap_or("ssh failed")
+                            .to_string()),
+                        Ok(o) => serde_json::from_slice(&o.stdout)
+                            .map_err(|e| format!("not pacwiz output: {e}")),
+                    };
+                    (h.clone(), r)
+                })
+            })
+            .collect();
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or(("?".into(), Err("failed".into()))))
+            .collect()
+    })
+}
+
+/// Copies of the same repositories on several machines, matched by first commit (else by remote,
+/// else by name): which machine holds the newest checkout, which are behind it, and what each holds
+/// that is not pushed. `machines` is (machine, its `repos --json` report).
+pub fn across(machines: &[(String, Value)]) -> (String, Value) {
+    let mut by: std::collections::BTreeMap<String, (String, Vec<(String, Value)>)> =
+        Default::default();
+    for (m, rep) in machines {
+        for g in rep.as_array().into_iter().flatten() {
+            for c in g["copies"].as_array().into_iter().flatten() {
+                let key = c["root"]
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .map(String::from)
+                    .or_else(|| c["remote"].as_str().map(String::from))
+                    .unwrap_or_else(|| g["name"].as_str().unwrap_or("?").to_string());
+                let e = by
+                    .entry(key)
+                    .or_insert_with(|| (g["name"].as_str().unwrap_or("?").to_string(), vec![]));
+                e.1.push((m.clone(), c.clone()));
+            }
+        }
+    }
+    let mut t = String::new();
+    let mut js = vec![];
+    for (name, copies) in by.values() {
+        let on: std::collections::BTreeSet<&String> = copies.iter().map(|(m, _)| m).collect();
+        if on.len() < 2 {
+            continue; // on one machine only: `pacwiz repos` there says all there is
+        }
+        let newest = copies
+            .iter()
+            .map(|(_, c)| c["when"].as_i64().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        let new_head = copies
+            .iter()
+            .find(|(_, c)| c["when"].as_i64() == Some(newest))
+            .map(|(_, c)| c["head"].clone());
+        t.push_str(&format!(
+            "{name}  (on {} machines)
+",
+            on.len()
+        ));
+        let mut cj = vec![];
+        for (m, c) in copies {
+            let w = c["when"].as_i64().unwrap_or(0);
+            let state = if Some(&c["head"]) == new_head.as_ref() {
+                "newest".to_string()
+            } else {
+                let h = (newest - w) / 3600;
+                if h >= 48 {
+                    format!("older by {} days", h / 24)
+                } else {
+                    format!("older by {h} h")
+                }
+            };
+            let mut notes = vec![];
+            for (k, what) in [
+                ("unpushed", "unpushed commits"),
+                ("dirty", "changed files"),
+                ("stashes", "stashes"),
+            ] {
+                if let Some(n) = c[k].as_u64().filter(|n| *n > 0) {
+                    notes.push(format!("{n} {what}"));
+                }
+            }
+            t.push_str(&format!(
+                "  {:<12} {}  [{}] {}  {}{}
+",
+                m,
+                c["path"].as_str().unwrap_or("?"),
+                c["branch"].as_str().unwrap_or("?"),
+                c["head"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(7)
+                    .collect::<String>(),
+                state,
+                if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("; {}", notes.join(", "))
+                }
+            ));
+            cj.push(json!({"machine": m, "path": c["path"], "branch": c["branch"], "head": c["head"], "state": state,
+                           "unpushed": c["unpushed"], "dirty": c["dirty"], "stashes": c["stashes"]}));
+        }
+        t.push('\n');
+        js.push(json!({"name": name, "copies": cj}));
+    }
+    if t.is_empty() {
+        t.push_str(
+            "no repository has copies on more than one of these machines
+",
+        );
     }
     (t, json!(js))
 }
@@ -999,6 +1146,39 @@ pub fn guard(dir: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn hosts_cannot_be_ssh_options() {
+        for ok in ["l14", "zeus.lan", "me@box-1", "a_b"] {
+            assert!(host_ok(ok), "{ok}");
+        }
+        for bad in ["", "-oProxyCommand=x", "a b", "a;rm", "h:22", "$(x)"] {
+            assert!(!host_ok(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn copies_across_machines_are_matched_and_ranked() {
+        let here = json!([{"name": "pacwiz", "copies": [{"path": "/a/pacwiz", "branch": "main", "head": "aaaaaaa1",
+            "root": "r1", "when": 2_000_000, "unpushed": 0, "dirty": 2, "stashes": 0}]},
+            {"name": "solo", "copies": [{"path": "/a/solo", "head": "s", "root": "r9", "when": 1}]}]);
+        let there = json!([{"name": "pacwiz", "copies": [{"path": "/b/pacwiz", "branch": "main", "head": "bbbbbbb2",
+            "root": "r1", "when": 2_000_000 - 3 * 86_400, "unpushed": 1, "dirty": 0, "stashes": 0}]}]);
+        let (t, js) = across(&[("this machine".into(), here), ("zeus".into(), there)]);
+        assert!(t.contains("pacwiz  (on 2 machines)"), "{t}");
+        assert!(
+            !t.contains("solo"),
+            "a repository on one machine is not listed: {t}"
+        );
+        let c = &js[0]["copies"];
+        assert_eq!(c[0]["state"], "newest");
+        assert_eq!(c[1]["state"], "older by 3 days");
+        assert!(
+            t.contains("1 unpushed commits") && t.contains("2 changed files"),
+            "{t}"
+        );
+    }
+
     use super::*;
 
     fn sh(dir: &Path, args: &[&str]) {
