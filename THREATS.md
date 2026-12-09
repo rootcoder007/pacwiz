@@ -67,7 +67,7 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 | T7 | Misaligned or deceptive behaviour | Every step, its code, output and the decision on it is kept in the lab. | partial |
 | T8 | Repudiation, untraceability | `decisions.jsonl`, `messages.json` and the run records in each lab. | covered |
 | T9 | Identity spoofing | Fake system, assistant and tool markers in material are detected. The proxy accepts only the sandbox. | covered |
-| T10 | Overwhelming the human in the loop | Only flagged steps reach you, unless a session is marked. **Gap:** nothing yet tells you when you have approved many steps in a row. | partial |
+| T10 | Overwhelming the human in the loop | Only flagged steps reach you, unless a session is marked, and after every fifth step approved in a row a note says so (`approvals::fatigue`). | covered |
 | T11 | Unexpected code execution | All model code runs in the sandbox, R on Windows included: R cannot start in an app container from its real paths, so its folders get drive letters of their own for the run (`winbox.rs`), tested on Windows. | covered |
 | T12 | Agent communication poisoning | Subtask answers and MCP tool descriptions go through the check; a poisoned MCP tool is left out. | covered |
 | T13 | Rogue agents | Subagents run in the same sandbox with the same limits, one level deep. | covered |
