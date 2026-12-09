@@ -267,7 +267,7 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           working-directory: r
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck${{ matrix.os == 'ubuntu-latest' && matrix.r == 'release' && ' any::goodpractice any::spelling' || '' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pacwiz-${{ matrix.os }}
@@ -283,3 +283,16 @@ jobs:
       - name: check without core
         shell: bash
         run: PACWIZ_CORE= R CMD check --no-manual pacwiz_*.tar.gz
+      - name: goodpractice
+        # every check must pass (covr: every line tested), without the core
+        if: matrix.os == 'ubuntu-latest' && matrix.r == 'release'
+        shell: Rscript {0}
+        env:
+          PACWIZ_CORE: ""
+          _R_CHECK_FORCE_SUGGESTS_: "false"
+        run: |
+          g <- goodpractice::gp("r")
+          r <- goodpractice::results(g)
+          bad <- r$check[!(r$passed %in% TRUE)]
+          print(g)
+          if (length(bad)) stop("goodpractice: ", paste(bad, collapse = ", "))

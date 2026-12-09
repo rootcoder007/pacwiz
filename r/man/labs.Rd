@@ -7,16 +7,17 @@
 labs()
 }
 \value{
-A data frame with one row per lab: \code{lab} (its id, which \code{\link[=replay]{replay()}} takes) and
-\code{question} (\code{NA} for a lab made by \code{\link[=run]{run()}}).
+A data frame with one row per lab: \code{lab} (its id, which \code{\link[=replay]{replay()}}
+takes) and \code{question} (\code{NA} for a lab made by \code{\link[=run]{run()}}).
 }
 \description{
-Each question asked and each \code{\link[=run]{run()}} gets a lab folder: the code of every step, its output,
-the package versions it loaded and the model's decisions.
+Each question asked and each \code{\link[=run]{run()}} gets a lab folder: the code of every
+step, its output, the package versions it loaded and the model's
+decisions.
 }
 \details{
-Labs are kept in \code{tools::R_user_dir("pacwiz", "data")}, or in the folder the
-environment variable \code{PACWIZ_HOME} names.
+Labs are kept in \code{tools::R_user_dir("pacwiz", "data")}, or in the
+folder the environment variable \code{PACWIZ_HOME} names.
 }
 \examples{
 labs()

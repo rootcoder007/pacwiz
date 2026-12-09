@@ -14,6 +14,7 @@ Description: An interface to 'pacwiz', an AI package manager and research
     downloads after asking.
 License: Apache License (== 2.0) | BSD_3_clause + file LICENSE | MIT + file LICENSE
 Encoding: UTF-8
+Language: en-US
 Depends: R (>= 4.1)
 Imports: jsonlite, tools
 Suggests: knitr, rmarkdown

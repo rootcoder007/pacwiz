@@ -7,23 +7,30 @@
 install_core(version = "latest", ask = interactive())
 }
 \arguments{
-\item{version}{\code{"latest"} (the newest release; while there is none, the newest build of
-the main branch), \code{"dev"} (that build), or a version such as \code{"0.1.0"}.}
+\item{version}{\code{"latest"} (the newest release; while there is none, the
+newest build of the main branch), \code{"dev"} (that build), or a version such
+as \code{"0.1.0"}.}
 
-\item{ask}{Ask before downloading. Without asking, a download happens only when
-\code{options(pacwiz.allow_download = TRUE)} is set.}
+\item{ask}{Ask before downloading. Without asking, a download happens only
+when \code{options(pacwiz.allow_download = TRUE)} is set.}
 }
 \value{
-Invisibly, the path of the installed program, or \code{FALSE} when declined.
+Invisibly, the path of the installed program, or \code{FALSE} when
+declined.
 }
 \description{
-The R package is a thin client: the work is done by the pacwiz program. This downloads the
-build for this system from the project's GitHub releases, checks it against its published
-SHA-256 checksum, and puts it in the \code{bin} folder of \code{tools::R_user_dir("pacwiz", "data")}.
+The R package is a thin client: the work is done by the pacwiz program.
+This downloads the build for this system from the project's GitHub
+releases, checks it against its published SHA-256 checksum, and puts it in
+the \code{bin} folder of \code{tools::R_user_dir("pacwiz", "data")}.
 }
 \details{
-The program is looked for, in order, in \code{getOption("pacwiz.core")}, the environment
-variable \code{PACWIZ_CORE}, the \code{PATH}, and that \code{bin} folder.
+\code{options(pacwiz.releases)} names a mirror of those releases, laid out the
+same way (\code{.../download/vVERSION/FILE}), for a machine that cannot reach
+GitHub.
+
+The program is looked for, in order, in \code{getOption("pacwiz.core")}, the
+environment variable \code{PACWIZ_CORE}, the \code{PATH}, and that \code{bin} folder.
 }
 \examples{
 \dontrun{
