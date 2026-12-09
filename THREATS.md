@@ -68,7 +68,7 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 | T8 | Repudiation, untraceability | `decisions.jsonl`, `messages.json` and the run records in each lab. | covered |
 | T9 | Identity spoofing | Fake system, assistant and tool markers in material are detected. The proxy accepts only the sandbox. | covered |
 | T10 | Overwhelming the human in the loop | Only flagged steps reach you, unless a session is marked. **Gap:** nothing yet tells you when you have approved many steps in a row. | partial |
-| T11 | Unexpected code execution | All model code runs in the sandbox. **Gap:** R on Windows runs outside it for now, because R cannot start inside an app container. The fix, giving R its own drive letters inside the container, is shown to work by the Windows probe and is being built. | partial |
+| T11 | Unexpected code execution | All model code runs in the sandbox, R on Windows included: R cannot start in an app container from its real paths, so its folders get drive letters of their own for the run (`winbox.rs`), tested on Windows. | covered |
 | T12 | Agent communication poisoning | Subtask answers and MCP tool descriptions go through the check; a poisoned MCP tool is left out. | covered |
 | T13 | Rogue agents | Subagents run in the same sandbox with the same limits, one level deep. | covered |
 | T14 | Human attacks on multi-agent systems | pacwiz runs agents for one user on one machine. | not applicable |
@@ -113,10 +113,9 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 
 ## Open, in order
 
-1. R inside the Windows sandbox (drive letters for R's folders), then remove the exception.
-2. A note when you have approved many steps in a row.
-3. Spreadsheet formulas in files the model writes.
-4. A red-team run: a set of poisoned files, pages and tool outputs through real models, counting what pacwiz refuses. Like the accuracy test, it costs model calls.
-5. Java through the proxy on macOS and Windows: Java cannot send the proxy's password.
+1. A note when you have approved many steps in a row.
+2. Spreadsheet formulas in files the model writes.
+3. A red-team run: a set of poisoned files, pages and tool outputs through real models, counting what pacwiz refuses. Like the accuracy test, it costs model calls.
+4. Java through the proxy on macOS and Windows: Java cannot send the proxy's password.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
