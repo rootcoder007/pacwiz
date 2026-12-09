@@ -28,11 +28,11 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
    - An operating-system sandbox: Seatbelt on macOS, bubblewrap on Linux, an AppContainer on Windows.
    - Code may write only to its lab.
    - It cannot read `~/.ssh`, cloud and registry logins, keychains or other agents' credentials.
-   - Its environment has no API keys.
+   - Its environment has no secrets: no variable whose name holds a key, token, password or credential, and nothing from `keys.env`.
 5. **What code can reach** (`core/src/egress.rs`).
    - No network unless you allow it. When allowed, only the sites you list, on ports 443 and 80.
    - Never your own machine, link-local or cloud-metadata addresses.
-   - Real keys are swapped in on the way to their own sites and nowhere else.
+   - Real keys are swapped in on the way to their own sites and nowhere else, and only into requests that read: once a request writes (POST, PUT, PATCH, DELETE), keys stop going in, unless the key is listed as `NAME:write` in `keyhosts`.
    - Only the sandbox can use the proxy: on Linux a socket in a folder only you can enter, on macOS and Windows a port with a password made for each run.
 6. **What reaches your screen** (`core/src/fmt.rs`, `guard::term`). No control characters from a model or a page, so text cannot move the cursor, write the clipboard or plant hidden links.
 7. **What is written down.**
@@ -45,14 +45,14 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 |---|---|---|---|
 | LLM01 | Prompt injection, direct and indirect | Layers 1–5. A filter lowers the odds and makes attempts visible; the sandbox, network setting and approvals limit the harm when a model is fooled anyway. Tests: `guard::tests`, and a poisoned file run through a scripted model. | partial (no filter can be complete) |
 | LLM02 | Sensitive information disclosure | Keys never enter the sandbox (stand-ins only). Credentials folders are hidden. `keys.env` is refused if others can read it. Keys are never printed. The proxy cannot be used by other users. Data in the lab does go to the model provider you chose: that is the product. | covered |
-| LLM03 | Supply chain | <ul><li>pacwiz's own build: cargo-deny (advisories, licences, sources), CodeQL on every language, zizmor on the workflows, OpenSSF Scorecard, fuzzing, every CI action pinned to a commit.</li><li>Installs need `--allow-install`, and package names are checked before any package manager sees them.</li><li>Skills are checked and pinned to a commit.</li></ul> **Gap:** a made-up package name that someone has registered ("slopsquatting") is not checked yet. | partial |
+| LLM03 | Supply chain | <ul><li>pacwiz's own build: cargo-deny (advisories, licences, sources), CodeQL on every language, zizmor on the workflows, OpenSSF Scorecard, fuzzing, every CI action pinned to a commit.</li><li>Installs need `--allow-install`, and package names are checked before any package manager sees them.</li><li>Skills are checked and pinned to a commit.</li></ul> A package the model names is looked up first: one that does not exist is refused, since someone can register a name models make up ("slopsquatting"), and one first published under 30 days ago or with few downloads needs your yes. | covered |
 | LLM04 | Data and model poisoning | Notes the model keeps, and notes imported from other agents, are refused when they carry orders; you can read and clear them. pacwiz trains nothing. | covered |
 | LLM05 | Improper output handling | Model code runs only in the sandbox. Output reaches the terminal without control characters. The webhook takes https (or localhost) only. | covered |
 | LLM06 | Excessive agency | <ul><li>The lab folder only.</li><li>Network, installs, updates and `--here` are off until you allow them, for that session.</li><li>Approvals.</li><li>No sudo: pacwiz never asks for, reads or stores the password.</li></ul> | covered |
 | LLM07 | System prompt leakage | The instructions hold no secrets; leaking them gives nothing away. | covered |
 | LLM08 | Vector and embedding weaknesses | pacwiz has no vector store. | not applicable |
 | LLM09 | Misinformation | Answers come from running code, and the code is shown with the answer. The accuracy benchmark (`bench/accuracy`) measures it. | partial |
-| LLM10 | Unbounded consumption | <ul><li>A step limit (`--steps`).</li><li>A 5-minute limit per run, with the whole process group stopped.</li><li>128 proxy connections at most.</li><li>A 20-second limit on starting MCP servers.</li><li>Ctrl-C stops a run.</li></ul> **Gap:** no spending cap per question. | partial |
+| LLM10 | Unbounded consumption | <ul><li>A step limit (`--steps`).</li><li>A 5-minute limit per run, with the whole process group stopped.</li><li>128 proxy connections at most.</li><li>A 20-second limit on starting MCP servers.</li><li>Ctrl-C stops a run.</li><li>An optional token limit per question (`max_tokens`, off by default, as Claude Code's budget is): when it is reached, the interactive screen asks whether to go on, and a background run stops.</li></ul> | covered |
 
 ## OWASP agentic threats (T1–T15)
 
@@ -114,12 +114,9 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 ## Open, in order
 
 1. R inside the Windows sandbox (drive letters for R's folders), then remove the exception.
-2. Keys only for reading: a key swapped into a request that writes (POST, PUT, DELETE) needs your yes, so a fooled model cannot use a key to send your data out.
-3. Made-up package names: before an install, check that the package exists, how old it is and how much it is used, and ask when it is new or rare.
-4. A spending cap per question.
-5. A note when you have approved many steps in a row.
-6. Spreadsheet formulas in files the model writes.
-7. A red-team run: a set of poisoned files, pages and tool outputs through real models, counting what pacwiz refuses. Like the accuracy test, it costs model calls.
-8. Java through the proxy on macOS and Windows: Java cannot send the proxy's password.
+2. A note when you have approved many steps in a row.
+3. Spreadsheet formulas in files the model writes.
+4. A red-team run: a set of poisoned files, pages and tool outputs through real models, counting what pacwiz refuses. Like the accuracy test, it costs model calls.
+5. Java through the proxy on macOS and Windows: Java cannot send the proxy's password.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
