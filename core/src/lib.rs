@@ -16,6 +16,7 @@ pub mod banner;
 pub mod bridge;
 pub mod chat;
 pub mod config;
+pub mod connect;
 pub mod ctx;
 pub mod db;
 pub mod editor;

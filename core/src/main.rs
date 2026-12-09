@@ -35,6 +35,8 @@ usage:
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz license [DIR] [--as EXPR] [--json]         the licences of a project's dependencies, whether each goes
                                                    with the project's, and which licences it could take
+  pacwiz connect [AGENT... | all] [--use-path]      register pacwiz with other agents (Claude Code, Codex, Cursor, VS Code,
+                                                   Copilot, Gemini CLI, OpenCode, Hermes, Zed, Goose...); remove AGENT
   pacwiz vulns [DIR] [--fix] [--json]              known vulnerabilities in the dependencies (OSV.dev): CVE,
                                                    severity, CWE, RCE, the fixed version; --fix installs it
   pacwiz db TARGET [ACTION [ARG]]                  read a database: SQLite, DuckDB, PostgreSQL, MySQL, Parquet/CSV, ArcticDB
@@ -139,6 +141,8 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" | "--fix" => o.apply = true,
+            // pacwiz connect's own switches
+            "--use-path" | "--dry-run" => o.rest.push(a.clone()),
             "--here" => o.here = true,
             "--net" => o.net = true,
             "-c" | "--continue" => o.cont = true,
@@ -539,6 +543,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         "export" => {
             println!("{}", pacwiz::export::cli(&h, &o.rest)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        "connect" => {
+            println!("{}", pacwiz::connect::cli(&o.rest)?.trim_end());
             Ok(ExitCode::SUCCESS)
         }
         "vulns" | "cve" | "cves" => {
