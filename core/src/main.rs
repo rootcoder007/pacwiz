@@ -705,7 +705,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 ExitCode::SUCCESS
             })
         }
-        // the laptop side of a Claude Managed Agents session: its custom tools run here
+        // this machine's side of a Claude Managed Agents session: its custom tools run here
         "bridge" => {
             let mut lab = match o.lab {
                 Some(d) => lab::Lab::open(d, o.allow_install),

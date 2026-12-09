@@ -35,7 +35,7 @@ The package manager works on its own, with no AI. With a model, you can also ask
 
 ## Repository sprawl, and what pacwiz does about it
 
-Coding agents clone, copy and add worktrees freely, and the same project ends up in many folders and on several machines. On the laptop pacwiz is developed on, `pacwiz repos` found, on 2026-12-09:
+Coding agents clone, copy and add worktrees freely, and the same project ends up in many folders and on several machines. On the machine pacwiz is developed on, `pacwiz repos` found, on 2026-12-09:
 
 | | |
 |---|---|
@@ -52,14 +52,14 @@ Work done in a copy that is behind can undo, on push, work already on GitHub; wo
 - `pacwiz repos` groups every copy by its first commit, names the main one, and says for each whether it is current, behind, holds unpushed commits or changed files, or is spare.
 - `pacwiz repos check --push` exits 1 in a copy it is risky to push from, and `pacwiz repos guard` installs that check as a pre-push hook; `pacwiz repos check hook` is the same for a Claude Code hook, so an agent is stopped before it pushes from a stale copy.
 - `pacwiz repos sync --apply` fast-forwards main copies; `pacwiz repos tidy --apply` moves spare copies to an attic and never deletes.
-- `pacwiz repos --on laptop,server` does the same across machines, over ssh.
+- `pacwiz repos --on machine1,machine2` does the same across machines, over ssh.
 - The model has it as the `repos` tool, and calls it before committing or pushing when unsure which folder is the real repository.
 
 ## Usages
 
 - **Set up a project in several languages at once.** `pacwiz add fixest pypi:polars npm:typescript` installs each package where its own language expects it, with its dependencies. A package already there but older than its newest release (CRAN, r-universe, GitHub, PyPI, npm, crates.io, Go, RubyGems) is brought up to it, and pacwiz says so, instead of the old copy being kept because something is installed. Their dependencies that have a newer release (R and Python) are listed and offered too; `pacwiz add --deps` updates them without asking.
 - **Keep a whole machine up to date.** `pacwiz up` asks the 24 package managers it knows what is out of date (Homebrew, apt, apk, npm, uv, cargo, R, winget and Scoop among them), and checks the git clones and GitHub installs that no manager tracks. `pacwiz up --apply` updates them.
-- **Stop working in the wrong copy of a repository.** With the same project cloned in several places, `pacwiz repos` says which copy is current and which are behind or hold unpushed work. `pacwiz repos guard` adds a check that stops a push from a stale copy. `pacwiz repos --on laptop,server` compares the copies on several machines over ssh and says which machine has the newest.
+- **Stop working in the wrong copy of a repository.** With the same project cloned in several places, `pacwiz repos` says which copy is current and which are behind or hold unpushed work. `pacwiz repos guard` adds a check that stops a push from a stale copy. `pacwiz repos --on machine1,machine2` compares the copies on several machines over ssh and says which machine has the newest.
 - **Check a statistical claim with real code.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` has a model run both and answer with the numbers and the code that produced them. Every step is kept, and `pacwiz replay` runs it again after a package update to show what changed.
 - **Hand a reviewer the environment, not just the answer.** `pacwiz export LAB` writes what every step of a question loaded, at the exact versions (`renv.lock`, `requirements.txt`, `package.json`), the steps themselves, `run.sh` and a Dockerfile, so the result can be rebuilt and rerun without pacwiz.
 - **Analyse a data file without handing your machine to a model.** `pacwiz aye --data survey.csv "..."` runs the model's code in a sandbox: it writes only to its lab, cannot read your credentials, and reaches no website you have not allowed.
