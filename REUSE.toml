@@ -17,5 +17,5 @@ path = [
   "bench/redteam/results*.jsonl",
 ]
 precedence = "override"
-SPDX-FileCopyrightText = "2026 rootcoder007"
+SPDX-FileCopyrightText = "2026 Vansh Singh Ruhela (rootcoder007)"
 SPDX-License-Identifier = "CC-BY-SA-4.0"
