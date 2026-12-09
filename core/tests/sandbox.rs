@@ -80,3 +80,45 @@ fn acl(p: &std::path::Path) -> String {
         .map(|o| format!("\nicacls: {}", String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default()
 }
+
+/// R inside the app container (winbox.rs gives its folders drive letters of their own).
+#[test]
+fn r_runs_inside_with_its_libraries() {
+    if Command::new("Rscript").arg("--version").output().is_err() {
+        eprintln!("skip: no Rscript");
+        return;
+    }
+    let lab = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("sbx-win-r-{}", std::process::id()));
+    std::fs::create_dir_all(lab.join("lib")).unwrap();
+    std::fs::write(
+        lab.join("t.R"),
+        "cat('script ok', median(mtcars$mpg), '\\n')\n",
+    )
+    .unwrap();
+    let pol = serde_json::json!({"write": [lab], "net": false}).to_string();
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacwiz"))
+            .args(["__sandbox", &pol, "--", "Rscript"])
+            .args(args)
+            .env("PACWIZ_HOME", lab.join("home"))
+            .env("R_LIBS", lab.join("lib"))
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let a = run(&["-e", "library(stats); cat('R ok')"]);
+    assert!(
+        a.contains("R ok") && !a.contains("Error"),
+        "R in the sandbox: {a}"
+    );
+    let b = run(&[lab.join("t.R").to_str().unwrap()]);
+    assert!(b.contains("script ok 19.2"), "a script in the lab: {b}");
+    let _ = std::fs::remove_dir_all(&lab);
+}

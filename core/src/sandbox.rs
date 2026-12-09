@@ -31,9 +31,9 @@ thread_local! {
     static POLICY: RefCell<Option<Policy>> = const { RefCell::new(None) };
 }
 static WARNED: std::sync::Once = std::sync::Once::new();
-static R_WARNED: std::sync::Once = std::sync::Once::new();
 
 /// R, Rscript or Rterm, by file name.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows launcher gives R drive letters
 pub(crate) fn is_r(prog: &std::ffi::OsStr) -> bool {
     Path::new(prog)
         .file_stem()
@@ -143,7 +143,7 @@ const LIBS: [&str; 7] = [
 pub fn describe() -> String {
     match (mode().as_str(), kind()) {
         ("off", _) => "sandbox off (PACWIZ_SANDBOX=off): model code runs with your permissions".into(),
-        (_, Some("appcontainer")) => "sandbox: appcontainer; model code writes only to its lab, cannot read your credentials and gets no API keys (R runs outside it: R cannot start in an app container)".into(),
+        (_, Some("appcontainer")) => "sandbox: appcontainer; model code writes only to its lab, cannot read your credentials and gets no API keys".into(),
         (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab, cannot read your credentials and gets no API keys"),
         ("require", None) => "no working sandbox here, and PACWIZ_SANDBOX=require: model code will not run".into(),
         _ => "no sandbox here (Linux: install bubblewrap): model code runs with your permissions".into(),
@@ -331,10 +331,6 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     };
     let m = mode();
     let k = if m == "off" { None } else { kind() };
-    // R cannot run in a Windows app container: loading a package resolves its folder through the
-    // mount manager, which containers may not use, so even R's own library is "Access is denied"
-    let r_win = k == Some("appcontainer") && is_r(cmd.get_program());
-    let k = if r_win { None } else { k };
     // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
     let proxy = if pol.proxy && (k != Some("appcontainer") || crate::egress::win_loopback()) {
         crate::egress::start()
@@ -376,17 +372,6 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
             }
             c.arg(cmd.get_program()).args(cmd.get_args());
             c
-        }
-        None if r_win => {
-            if m == "require" {
-                return Err(
-                    "PACWIZ_SANDBOX=require, and R cannot run inside the Windows sandbox".into(),
-                );
-            }
-            R_WARNED.call_once(|| {
-                eprintln!("  note: R cannot run inside the Windows sandbox, so R code runs with your permissions (API keys are still removed)");
-            });
-            Command::new(cmd.get_program())
         }
         None => {
             if m == "require" {
