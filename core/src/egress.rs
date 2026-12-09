@@ -53,9 +53,15 @@ fn norm(h: &str) -> String {
 
 /// A list entry's host and port: `host` or `host:port`.
 fn entry(pat: &str) -> (&str, Option<u16>) {
+    // a port only after a name, an IPv4 address or a bracketed IPv6 one: ::1 is an address
+    fn bare(h: &str) -> &str {
+        h.trim_start_matches('[').trim_end_matches(']')
+    }
     match pat.rsplit_once(':') {
-        Some((h, p)) if p.parse::<u16>().is_ok() => (h, p.parse().ok()),
-        _ => (pat, None),
+        Some((h, p)) if p.parse::<u16>().is_ok() && (!h.contains(':') || h.ends_with(']')) => {
+            (bare(h), p.parse().ok())
+        }
+        _ => (bare(pat), None),
     }
 }
 
@@ -511,18 +517,45 @@ fn refuse(c: &mut dyn Conn, code: &str, why: &str) {
     );
 }
 
+/// An address that is this machine, its link, or a cloud's metadata service, in any spelling:
+/// IPv4, IPv6, and IPv4 inside IPv6 (mapped ::ffff:a.b.c.d, the old compatible ::a.b.c.d, and
+/// NAT64's 64:ff9b::/96), so ::ffff:127.0.0.1 is refused as 127.0.0.1 is.
+pub fn local_ip(ip: IpAddr) -> bool {
+    let v4 = |v: std::net::Ipv4Addr| {
+        v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast()
+    };
+    match ip {
+        IpAddr::V4(v) => v4(v),
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            let embedded = v.to_ipv4_mapped().or_else(|| {
+                // ::a.b.c.d (but not :: and ::1, which are themselves) and 64:ff9b::a.b.c.d
+                let low = std::net::Ipv4Addr::new(
+                    (s[6] >> 8) as u8,
+                    s[6] as u8,
+                    (s[7] >> 8) as u8,
+                    s[7] as u8,
+                );
+                let compat = s[..6].iter().all(|x| *x == 0) && s[6] != 0;
+                let nat64 = s[0] == 0x64 && s[1] == 0xff9b && s[2..6].iter().all(|x| *x == 0);
+                (compat || nat64).then_some(low)
+            });
+            embedded.is_some_and(v4)
+                || v.is_loopback()
+                || v.is_unspecified()
+                || (s[0] & 0xffc0) == 0xfe80
+                // AWS's instance metadata over IPv6
+                || v == std::net::Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+        }
+    }
+}
+
 /// Connect to an allowed host, never to this machine or a link-local address.
 fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     let addrs: Vec<_> = (host, port).to_socket_addrs()?.collect();
-    let bad = |ip: IpAddr| match ip {
-        IpAddr::V4(v) => v.is_loopback() || v.is_link_local() || v.is_unspecified(),
-        IpAddr::V6(v) => {
-            v.is_loopback() || v.is_unspecified() || (v.segments()[0] & 0xffc0) == 0xfe80
-        }
-    };
     let a = addrs
         .into_iter()
-        .find(|a| !bad(a.ip()))
+        .find(|a| !local_ip(a.ip()))
         .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "a local address"))?;
     TcpStream::connect_timeout(&a, Duration::from_secs(20))
 }
@@ -1019,6 +1052,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn this_machine_is_refused_in_every_spelling() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for bad in [
+            "127.0.0.1",
+            "127.8.9.10",
+            "169.254.169.254",
+            "0.0.0.0",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "fd00:ec2::254",
+        ] {
+            assert!(local_ip(ip(bad)), "{bad} must be refused");
+        }
+        for ok in [
+            "93.184.215.14",
+            "10.0.0.5",
+            "2606:4700::6810:84e5",
+            "::ffff:93.184.215.14",
+            "64:ff9b::5db8:d70e",
+            "fd12::1",
+        ] {
+            assert!(!local_ip(ip(ok)), "{ok} is not this machine");
+        }
+        assert_eq!(
+            host_port("[::ffff:127.0.0.1]:443", 80),
+            ("::ffff:127.0.0.1".into(), 443)
+        );
+    }
+
+    #[test]
     fn the_java_agent_builds_where_a_jdk_is() {
         if !crate::prov::on_path("javac") || !crate::prov::on_path("jar") {
             eprintln!("no JDK here: skipped");
@@ -1057,6 +1127,14 @@ mod tests {
         assert!(port_ok("never-allowed.pacwiz-test.invalid", 443));
         assert_eq!(entry("h:8443"), ("h", Some(8443)));
         assert_eq!(entry("h:notaport"), ("h:notaport", None));
+        // IPv6 addresses in the list: bare is an address, a port only after brackets
+        assert_eq!(entry("::1"), ("::1", None));
+        assert_eq!(
+            entry("2606:4700::6810:84e5"),
+            ("2606:4700::6810:84e5", None)
+        );
+        assert_eq!(entry("[2606:4700::1]:8443"), ("2606:4700::1", Some(8443)));
+        assert!(matches("2606:4700::1", "[2606:4700::1]:8443") && matches("::1", "::1"));
         let s = stand_in(40);
         assert!(s.len() == 40 && s.starts_with("pacwiz"), "{s}");
         assert_eq!(stand_in(6), "pacwiz");
