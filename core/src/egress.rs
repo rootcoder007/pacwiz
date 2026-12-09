@@ -986,7 +986,10 @@ mod tests {
             .unwrap();
         let mut got = String::new();
         let _ = c.read_to_string(&mut got);
-        assert!(got.starts_with("HTTP/1.1 407"), "{got:?}");
+        assert!(
+            got.starts_with("HTTP/1.1 407"),
+            "the proxy did not answer 407"
+        );
     }
 
     #[test]
