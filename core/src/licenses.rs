@@ -370,6 +370,26 @@ pub struct Dep {
     pub name: String,
     pub version: String,
     pub license: String,
+    /// the package's own licence file, where the package manager keeps it
+    pub file: Option<std::path::PathBuf>,
+}
+
+/// LICENSE, LICENCE, COPYING (any case, any extension) in a package's folder.
+pub fn licence_file(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            p.is_file() && (n.starts_with("licen") || n.starts_with("copying"))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().next()
 }
 
 fn out(cmd: &mut Command) -> Option<String> {
@@ -477,6 +497,9 @@ pub fn deps(dir: &Path) -> (Vec<Dep>, Vec<String>) {
                         name: p["name"].as_str().unwrap_or("?").into(),
                         version: p["version"].as_str().unwrap_or("").into(),
                         license: p["license"].as_str().unwrap_or("").into(),
+                        file: p["manifest_path"]
+                            .as_str()
+                            .and_then(|m| Path::new(m).parent().and_then(licence_file)),
                     });
                 }
             }
@@ -515,6 +538,7 @@ pub fn deps(dir: &Path) -> (Vec<Dep>, Vec<String>) {
                             name: j["name"].as_str().unwrap_or(&n).into(),
                             version: j["version"].as_str().unwrap_or("").into(),
                             license: l,
+                            file: licence_file(&p),
                         });
                         if p.join("node_modules").is_dir() {
                             stack.push(p.join("node_modules"));
@@ -532,7 +556,7 @@ want <- unique(trimws(sub("\\(.*", "", unlist(strsplit(d[1, f], ",")))))
 ip <- installed.packages(); want <- setdiff(want, c("R", rownames(ip)[!is.na(ip[, "Priority"]) & ip[, "Priority"] == "base"]))
 all <- unique(c(want, unlist(tools::package_dependencies(want, db = ip, recursive = TRUE))))
 all <- setdiff(all, rownames(ip)[!is.na(ip[, "Priority"]) & ip[, "Priority"] == "base"])
-for (p in all) { x <- if (p %in% rownames(ip)) ip[p, c("Version","License")] else c("", "not installed"); cat(p, x[1], x[2], sep = "\t"); cat("\n") }"#;
+for (p in all) { x <- if (p %in% rownames(ip)) ip[p, c("Version","License")] else c("", "not installed"); cat(p, x[1], x[2], find.package(p, quiet = TRUE)[1], sep = "\t"); cat("\n") }"#;
         match out(Command::new("Rscript")
             .args(["--vanilla", "-e", r])
             .current_dir(dir))
@@ -540,9 +564,13 @@ for (p in all) { x <- if (p %in% rownames(ip)) ip[p, c("Version","License")] els
             Some(s) => {
                 for l in s.lines() {
                     let f: Vec<&str> = l.split('\t').collect();
-                    if f.len() == 3 {
+                    if f.len() >= 3 {
                         v.push(Dep {
                             eco: "R",
+                            file: f
+                                .get(3)
+                                .filter(|d| !d.is_empty())
+                                .and_then(|d| licence_file(Path::new(d))),
                             name: f[0].into(),
                             version: f[1].into(),
                             license: if f[2] == "not installed" {
@@ -574,17 +602,23 @@ for d in m.distributions():
     cs = [c.split("::")[-1].strip() for c in md.get_all("Classifier") or [] if c.startswith("License ::")]
     free = (md.get("License") or "").strip().splitlines()
     lic = md.get("License-Expression") or " OR ".join(cs) or (free[0][:80] if free else "")
-    print(md["Name"], d.version, lic, sep="\t")"#;
+    lf = next((str(d.locate_file(f)) for f in (d.files or []) if f.name.lower().startswith(("licen", "copying"))), "")
+    print(md["Name"], d.version, lic, lf, sep="\t")"#;
         match out(Command::new(&py).args(["-I", "-c", code]).current_dir(dir)) {
             Some(s) => {
                 for l in s.lines() {
-                    let f: Vec<&str> = l.splitn(3, '\t').collect();
-                    if f.len() == 3 && !matches!(f[0], "pip" | "setuptools" | "wheel") {
+                    let f: Vec<&str> = l.splitn(4, '\t').collect();
+                    if f.len() >= 3 && !matches!(f[0], "pip" | "setuptools" | "wheel") {
                         v.push(Dep {
                             eco: "PyPI",
                             name: f[0].into(),
                             version: f[1].into(),
                             license: f[2].into(),
+                            file: f
+                                .get(3)
+                                .map(|p| p.trim())
+                                .filter(|p| !p.is_empty())
+                                .map(std::path::PathBuf::from),
                         });
                     }
                 }
@@ -618,6 +652,195 @@ pub fn could_use(deps: &[Dep]) -> Vec<&'static str> {
         .collect()
 }
 
+/// A licence that changes on a date (BUSL-1.1 and the like): its terms, from the package's own
+/// licence file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Dated {
+    /// a fixed date (y, m, d), or years after the version's release
+    pub when: When,
+    pub to: String,
+    pub grant: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum When {
+    On((i32, u32, u32)),
+    YearsAfterRelease(i32),
+}
+
+/// A field of a BUSL header: "Name:" and the lines under it, up to the next field.
+fn field(text: &str, name: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut on = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(rest) = t.strip_prefix(name) {
+            on = true;
+            out.push_str(rest.trim_start_matches(':').trim());
+            continue;
+        }
+        if on {
+            let is_field = t.split_once(':').is_some_and(|(k, _)| {
+                !k.is_empty() && k.len() < 30 && k.chars().all(|c| c.is_alphabetic() || c == ' ')
+            });
+            if t.is_empty() || is_field || t.starts_with("**") || t.starts_with("Notice") {
+                break;
+            }
+            out.push(' ');
+            out.push_str(t);
+        }
+    }
+    on.then(|| out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn ymd(s: &str) -> Option<(i32, u32, u32)> {
+    // on bytes: licence text is not always ASCII, and a str cut mid-character panics
+    let b = s.as_bytes();
+    let num = |w: &[u8]| std::str::from_utf8(w).ok()?.parse::<u32>().ok();
+    for w in b.windows(10) {
+        if w[4] == b'-'
+            && w[7] == b'-'
+            && w.iter()
+                .enumerate()
+                .all(|(j, c)| j == 4 || j == 7 || c.is_ascii_digit())
+        {
+            let (y, m, d) = (num(&w[..4])?, num(&w[5..7])?, num(&w[8..])?);
+            if (1..=12).contains(&m) && (1..=31).contains(&d) {
+                return Some((y as i32, m, d));
+            }
+        }
+    }
+    None
+}
+
+/// The dated terms in a licence text, if it has them.
+pub fn dated(text: &str) -> Option<Dated> {
+    let date = field(text, "Change Date")?;
+    let to = field(text, "Change License").unwrap_or_default();
+    let grant = field(text, "Additional Use Grant").unwrap_or_default();
+    let when = if let Some(d) = ymd(&date) {
+        When::On(d)
+    } else {
+        let l = date.to_lowercase();
+        let words = [
+            ("one", 1),
+            ("two", 2),
+            ("three", 3),
+            ("four", 4),
+            ("five", 5),
+            ("six", 6),
+        ];
+        // the number right before "year(s)": "version 1.0 ... two years" is two years
+        let w: Vec<&str> = l
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let n = w
+            .iter()
+            .position(|x| x.starts_with("year"))
+            .filter(|i| *i > 0)
+            .and_then(|i| {
+                let x = w[i - 1];
+                x.parse::<i32>()
+                    .ok()
+                    .or_else(|| words.iter().find(|y| y.0 == x).map(|y| y.1))
+            })?;
+        if !l.contains("year") || !l.contains("release") {
+            return None;
+        }
+        When::YearsAfterRelease(n)
+    };
+    Some(Dated {
+        when,
+        to: one(&to),
+        grant,
+    })
+}
+
+/// Today (UTC) as (y, m, d).
+pub fn today() -> (i32, u32, u32) {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // civil from days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400) as i32 + i32::from(m <= 2);
+    (y, m, d)
+}
+
+/// When this version of a package was released, from its registry.
+pub fn released(eco: &str, name: &str, version: &str) -> Option<(i32, u32, u32)> {
+    crate::tls();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .user_agent("pacwiz (https://github.com/rootcoder007/pacwiz)")
+        .build()
+        .into();
+    let get =
+        |u: String| -> Option<Value> { agent.get(&u).call().ok()?.body_mut().read_json().ok() };
+    let s = match eco {
+        "PyPI" => {
+            let v = get(format!("https://pypi.org/pypi/{name}/{version}/json"))?;
+            v["urls"][0]["upload_time_iso_8601"].as_str()?.to_string()
+        }
+        "npm" => get(format!("https://registry.npmjs.org/{name}"))?["time"][version]
+            .as_str()?
+            .to_string(),
+        "crates" => get(format!("https://crates.io/api/v1/crates/{name}/{version}"))?["version"]
+            ["created_at"]
+            .as_str()?
+            .to_string(),
+        "R" => get(format!("https://crandb.r-pkg.org/{name}/{version}"))?["Date/Publication"]
+            .as_str()?
+            .to_string(),
+        _ => return None,
+    };
+    ymd(&s)
+}
+
+/// A dated licence, worked out for this version on `now`: which licence holds, and why.
+pub fn resolve(
+    d: &Dated,
+    release: Option<(i32, u32, u32)>,
+    now: (i32, u32, u32),
+) -> (Option<String>, String) {
+    let change = match d.when {
+        When::On(x) => Some(x),
+        When::YearsAfterRelease(n) => {
+            release.map(|(y, m, dd)| (y + n, m, if m == 2 && dd == 29 { 28 } else { dd }))
+        }
+    };
+    let to = if d.to.is_empty() {
+        "its Change License".to_string()
+    } else {
+        d.to.clone()
+    };
+    match change {
+        Some(c) if c <= now => (
+            Some(d.to.clone()),
+            format!("BUSL-1.1 until {}-{:02}-{:02}; this version is past that, so it is under {to} now", c.0, c.1, c.2),
+        ),
+        Some(c) => (
+            None,
+            format!(
+                "BUSL-1.1 until {}-{:02}-{:02}, then {to}; until then its Additional Use Grant: {}",
+                c.0,
+                c.1,
+                c.2,
+                if d.grant.is_empty() { "none written".into() } else { d.grant.chars().take(200).collect::<String>() }
+            ),
+        ),
+        None => (None, format!("BUSL-1.1, becoming {to} some years after each release; this version's release date could not be found")),
+    }
+}
+
 pub struct Report {
     pub own: String,
     pub rows: Vec<(Dep, Verdict)>,
@@ -633,7 +856,46 @@ pub fn run(dir: &Path, as_: Option<&str>) -> Report {
     let (ds, why) = deps(dir);
     let rows = ds
         .iter()
-        .map(|d| (d.clone(), check(&d.license, &own)))
+        .map(|d| {
+            let v = check(&d.license, &own);
+            // a licence that changes on a date: work out which one holds for this version today
+            if parse(&d.license).iter().flatten().any(|l| l == "BUSL-1.1") {
+                if let Some(t) = d
+                    .file
+                    .as_ref()
+                    .and_then(|f| std::fs::read_to_string(f).ok())
+                    .and_then(|t| dated(&t))
+                {
+                    let rel = matches!(t.when, When::YearsAfterRelease(_))
+                        .then(|| released(d.eco, &d.name, &d.version))
+                        .flatten();
+                    let (now_under, why) = resolve(&t, rel, today());
+                    return match now_under {
+                        Some(l) if !l.is_empty() => {
+                            let v2 = check(&l, &own);
+                            let detail = match &v2 {
+                                Verdict::Fine => String::new(),
+                                Verdict::Note(w)
+                                | Verdict::Copyleft(w)
+                                | Verdict::Conflict(w)
+                                | Verdict::Unknown(w) => format!("; {w}"),
+                            };
+                            (
+                                d.clone(),
+                                match v2 {
+                                    Verdict::Fine | Verdict::Note(_) => {
+                                        Verdict::Note(format!("{why}{detail}"))
+                                    }
+                                    other => other,
+                                },
+                            )
+                        }
+                        _ => (d.clone(), Verdict::Note(why)),
+                    };
+                }
+            }
+            (d.clone(), v)
+        })
         .collect();
     Report {
         could: could_use(&ds),
@@ -772,6 +1034,47 @@ pub fn cli(args: &[String]) -> Result<(String, bool), String> {
 mod tests {
     use super::*;
 
+    const ARCTIC: &str = "Licensor:             Man Group Operations Limited\n\nLicensed Work:        ArcticDB\n\nAdditional Use Grant: You may make use of the Licensed Work under the\n                      terms of this License, provided that you may not\n                      use the Licensed Work for a Database Service.\n\nChange Date:          For ArcticDB version 1.0 and all later version\n                      releases the change date is two years as of the\n                      release date of the respective version.\n\nChange License:       Apache License, version 2.0\n\nFor information about alternative licensing arrangements\n";
+
+    #[test]
+    fn a_dated_licence_is_read_and_worked_out() {
+        let d = dated(ARCTIC).unwrap();
+        assert_eq!(d.when, When::YearsAfterRelease(2));
+        assert_eq!(d.to, "Apache-2.0");
+        assert!(
+            d.grant.starts_with("You may make use") && d.grant.ends_with("Database Service."),
+            "{}",
+            d.grant
+        );
+        // released 2023-03-01: Apache-2.0 since 2025-03-01
+        let (l, why) = resolve(&d, Some((2023, 3, 1)), (2026, 12, 9));
+        assert_eq!(l.as_deref(), Some("Apache-2.0"));
+        assert!(why.contains("2025-03-01") && why.contains("past"), "{why}");
+        // released 2026-11-20: BUSL until 2028-11-20, with its grant
+        let (l, why) = resolve(&d, Some((2026, 11, 20)), (2026, 12, 9));
+        assert_eq!(l, None);
+        assert!(
+            why.contains("2028-11-20") && why.contains("Database Service"),
+            "{why}"
+        );
+        // a fixed date
+        let fixed = dated("Change Date: 2024-01-01\nChange License: GPL-2.0-or-later\n").unwrap();
+        assert_eq!(fixed.when, When::On((2024, 1, 1)));
+        assert_eq!(
+            resolve(&fixed, None, (2026, 12, 9)).0.as_deref(),
+            Some("GPL-2.0-or-later")
+        );
+        // no release date found: said, not guessed
+        assert!(resolve(&d, None, (2026, 12, 9))
+            .1
+            .contains("could not be found"));
+        assert!(dated("MIT License").is_none());
+        assert_eq!(ymd("é 2024-02-29T10:00"), Some((2024, 2, 29)));
+        assert_eq!(ymd("9999-99-99"), None);
+        let t = today();
+        assert!(t.0 >= 2026 && (1..=12).contains(&t.1) && (1..=31).contains(&t.2));
+    }
+
     #[test]
     fn r_and_python_names_become_spdx() {
         assert_eq!(
@@ -850,6 +1153,7 @@ mod tests {
             name: "x".into(),
             version: "1".into(),
             license: l.into(),
+            file: None,
         };
         // a GPL-3.0 dependency leaves the GPL family, which can be relicensed to version 3
         let c = could_use(&[d("GPL-3.0-only")]);
