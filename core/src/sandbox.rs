@@ -31,6 +31,15 @@ thread_local! {
     static POLICY: RefCell<Option<Policy>> = const { RefCell::new(None) };
 }
 static WARNED: std::sync::Once = std::sync::Once::new();
+static R_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// R, Rscript or Rterm, by file name.
+fn is_r(prog: &std::ffi::OsStr) -> bool {
+    Path::new(prog)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .is_some_and(|s| matches!(s.as_str(), "r" | "rscript" | "rterm"))
+}
 
 /// Environment variables a sandboxed process never gets.
 pub const SECRET_ENV: [&str; 7] = [
@@ -92,6 +101,7 @@ const LIBS: [&str; 7] = [
 pub fn describe() -> String {
     match (mode().as_str(), kind()) {
         ("off", _) => "sandbox off (PACWIZ_SANDBOX=off): model code runs with your permissions".into(),
+        (_, Some("appcontainer")) => "sandbox: appcontainer; model code writes only to its lab, cannot read your credentials and gets no API keys (R runs outside it: R cannot start in an app container)".into(),
         (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab, cannot read your credentials and gets no API keys"),
         ("require", None) => "no working sandbox here, and PACWIZ_SANDBOX=require: model code will not run".into(),
         _ => "no sandbox here (Linux: install bubblewrap): model code runs with your permissions".into(),
@@ -279,6 +289,10 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     };
     let m = mode();
     let k = if m == "off" { None } else { kind() };
+    // R cannot run in a Windows app container: loading a package resolves its folder through the
+    // mount manager, which containers may not use, so even R's own library is "Access is denied"
+    let r_win = k == Some("appcontainer") && is_r(cmd.get_program());
+    let k = if r_win { None } else { k };
     // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
     let proxy = if pol.proxy && (k != Some("appcontainer") || crate::egress::win_loopback()) {
         crate::egress::start()
@@ -320,6 +334,17 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
             }
             c.arg(cmd.get_program()).args(cmd.get_args());
             c
+        }
+        None if r_win => {
+            if m == "require" {
+                return Err(
+                    "PACWIZ_SANDBOX=require, and R cannot run inside the Windows sandbox".into(),
+                );
+            }
+            R_WARNED.call_once(|| {
+                eprintln!("  note: R cannot run inside the Windows sandbox, so R code runs with your permissions (API keys are still removed)");
+            });
+            Command::new(cmd.get_program())
         }
         None => {
             if m == "require" {
@@ -412,6 +437,20 @@ mod tests {
                 && !bwrap_args(&here, None).contains(&"--unshare-net".into())
         );
         assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");
+    }
+
+    #[test]
+    fn r_is_known_by_its_file_name() {
+        for p in ["Rscript", "R", "/usr/bin/R", "Rterm.exe"] {
+            assert!(is_r(std::ffi::OsStr::new(p)), "{p}");
+        }
+        // backslashes separate folders only on Windows
+        if cfg!(windows) {
+            assert!(is_r(std::ffi::OsStr::new("C:\\R\\bin\\Rscript.exe")));
+        }
+        for p in ["python3", "Rust", "cmd.exe", "rg"] {
+            assert!(!is_r(std::ffi::OsStr::new(p)), "{p}");
+        }
     }
 
     /// End to end with the real sandbox of this system (skipped when there is none).
