@@ -30,17 +30,15 @@ const PART: usize = 1_000;
 /// Messages at the end never summarised.
 const PROTECT: usize = 8;
 
-/// The model's context window in tokens: the `ctx` setting, else what the provider says or its
-/// usual size.
+/// The model's context window in tokens: the `ctx` setting, else the provider's usual size.
 pub fn window(p: &Prov) -> u64 {
-    if let Some(n) = std::env::var("PACWIZ_CTX")
+    // the ctx setting; for Ollama it is also the context pacwiz asks for, so num_ctx holds it
+    let set = std::env::var("PACWIZ_NUM_CTX")
         .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        return n;
-    }
+        .and_then(|v| v.parse().ok());
     match p.kind {
         Kind::Ollama if p.num_ctx > 0 => p.num_ctx,
+        _ if set.is_some() => set.unwrap_or_default(),
         Kind::Ollama => 32_768,
         Kind::Anthropic => 200_000,
         _ => 128_000,

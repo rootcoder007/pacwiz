@@ -95,7 +95,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
         "ctx",
         "PACWIZ_NUM_CTX",
-        "context length asked of local Ollama models",
+        "the model's context window in tokens: asked of local Ollama models; for every model, pacwiz condenses the conversation at 75% of it (default 32768 for Ollama, 200000 for Anthropic, 128000 otherwise)",
         "32768",
     ),
     (
