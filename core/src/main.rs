@@ -33,6 +33,9 @@ usage:
   pacwiz export LAB [DIR]                          the lab as an environment to rebuild without pacwiz: renv.lock,
                                                    requirements.txt, package.json, its steps, run.sh, a Dockerfile
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
+  pacwiz license [DIR] [--as EXPR] [--json]         the licences of a project's dependencies, whether each goes
+                                                   with the project's, and which licences it could take
+  pacwiz license DEP in PROJECT                     can code under DEP go into a PROJECT-licensed program?
   pacwiz add PKG...                                install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
                                                    go:, gem:, maven:group:artifact:version
@@ -531,6 +534,20 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         "export" => {
             println!("{}", pacwiz::export::cli(&h, &o.rest)?);
             Ok(ExitCode::SUCCESS)
+        }
+        "license" | "licence" | "licenses" | "licences" => {
+            let mut a = o.rest.clone();
+            if o.json {
+                a.push("--json".into());
+            }
+            let (t, bad) = pacwiz::licenses::cli(&a)?;
+            println!("{t}");
+            // a conflict fails, so a CI step can gate on it
+            Ok(if bad {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
         }
         "name" => {
             let mut a = o.rest.clone();

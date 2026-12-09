@@ -16,7 +16,7 @@ public class ConformanceTest {
 
     public static void main(String[] a) throws Exception {
         try (Pacwiz j = new Pacwiz(false)) {
-            check(j.tools().equals(List.of("find", "help", "run", "names", "skill", "updates", "repos", "remember", "permission")), "tools " + j.tools());
+            check(j.tools().equals(List.of("find", "help", "run", "names", "licenses", "skill", "updates", "repos", "remember", "permission")), "tools " + j.tools());
             Pacwiz.Result r = j.run("cat(6 * 7)");
             check(!r.isError && r.text.equals("42"), "run -> 42: " + r);
             r = j.run("stop('boom')");

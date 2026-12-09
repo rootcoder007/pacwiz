@@ -24,6 +24,7 @@ pub mod gh;
 pub mod guard;
 pub mod import;
 pub mod lab;
+pub mod licenses;
 #[cfg(target_os = "linux")]
 pub mod llock;
 pub mod mcp;
