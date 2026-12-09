@@ -865,6 +865,144 @@ pub fn help(lab: &mut Lab, lang: &str, pkg: &str, topic: &str) -> Out {
     }
 }
 
+/// What the registries say about packages the model wants to install: (missing, unusual).
+/// A name a model makes up can be registered by someone else (slopsquatting), so a package that
+/// does not exist is refused, and one that is new or little used needs the user's yes. CRAN is
+/// reviewed by people; Go and Maven install from the paths given; those are not looked up. A
+/// registry that cannot be reached says nothing (the install itself will fail or not).
+pub fn vet(pkgs: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut missing, mut odd) = (vec![], vec![]);
+    for p in pkgs {
+        match look(p) {
+            Look::Missing => missing.push(p.clone()),
+            Look::Odd(why) => odd.push(format!("{p} ({why})")),
+            Look::Fine => {}
+        }
+    }
+    (missing, odd)
+}
+
+enum Look {
+    Fine,
+    Odd(String),
+    Missing,
+}
+
+/// The registry name, and the URL that describes the package.
+fn registry_url(p: &str) -> Option<(&'static str, String)> {
+    let enc = |n: &str| n.replace('/', "%2F");
+    if let Some(x) = p.strip_prefix("pypi:") {
+        let n = x.split(['=', '<', '>', '~', '!', '[']).next()?.trim();
+        return Some(("pypi", format!("https://pypi.org/pypi/{n}/json")));
+    }
+    if let Some(x) = p.strip_prefix("npm:") {
+        let n = match x.rfind('@') {
+            Some(i) if i > 0 => &x[..i],
+            _ => x,
+        };
+        return Some((
+            "npm",
+            format!("https://api.npmjs.org/downloads/point/last-week/{n}"),
+        ));
+    }
+    if let Some(x) = p.strip_prefix("crates:") {
+        let n = x.split('@').next()?;
+        return Some((
+            "crates",
+            format!("https://crates.io/api/v1/crates/{}", enc(n)),
+        ));
+    }
+    if let Some(x) = p.strip_prefix("gem:") {
+        let n = x.split(':').next()?;
+        return Some((
+            "gem",
+            format!("https://rubygems.org/api/v1/gems/{}.json", enc(n)),
+        ));
+    }
+    None
+}
+
+fn look(p: &str) -> Look {
+    let Some((reg, url)) = registry_url(p) else {
+        return Look::Fine;
+    };
+    let r = ureq::get(&url)
+        .set(
+            "User-Agent",
+            concat!(
+                "pacwiz/",
+                env!("CARGO_PKG_VERSION"),
+                " (https://pacwiz.crimlab.dev)"
+            ),
+        )
+        .timeout(Duration::from_secs(15))
+        .call();
+    let v: Value = match r {
+        Ok(r) => match r.into_json() {
+            Ok(v) => v,
+            Err(_) => return Look::Fine,
+        },
+        Err(ureq::Error::Status(404, _)) => return Look::Missing,
+        Err(_) => return Look::Fine,
+    };
+    match judge(reg, &v, now_days()) {
+        Some(why) => Look::Odd(why),
+        None => Look::Fine,
+    }
+}
+
+/// Days since 1970 for a date that starts YYYY-MM-DD.
+fn days(iso: &str) -> Option<i64> {
+    let y: i64 = iso.get(0..4)?.parse().ok()?;
+    let m: i64 = iso.get(5..7)?.parse().ok()?;
+    let d: i64 = iso.get(8..10)?.parse().ok()?;
+    // civil to days (Howard Hinnant's algorithm)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+fn now_days() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64 / 86400)
+        .unwrap_or(0)
+}
+
+/// Why a package is unusual (new or little used), from its registry record; None when it is not.
+fn judge(reg: &str, v: &Value, today: i64) -> Option<String> {
+    const NEW_DAYS: i64 = 30;
+    let young = |first: Option<i64>| {
+        first
+            .filter(|f| today - f < NEW_DAYS)
+            .map(|f| format!("first published {} days ago", today - f))
+    };
+    let few = |n: Option<u64>, low: u64, per: &str| {
+        n.filter(|&n| n < low)
+            .map(|n| format!("{n} downloads{per}"))
+    };
+    match reg {
+        "pypi" => {
+            // the oldest file of any release
+            let first = v["releases"]
+                .as_object()?
+                .values()
+                .flat_map(|fs| fs.as_array().into_iter().flatten())
+                .filter_map(|f| f["upload_time_iso_8601"].as_str().and_then(days))
+                .min();
+            young(first)
+        }
+        "npm" => few(v["downloads"].as_u64(), 500, " last week"),
+        "crates" => young(v["crate"]["created_at"].as_str().and_then(days))
+            .or_else(|| few(v["crate"]["downloads"].as_u64(), 1000, " in all")),
+        "gem" => few(v["downloads"].as_u64(), 1000, " in all"),
+        _ => None,
+    }
+}
+
 /// npm registry search; PyPI has no search API, so a name is looked up exactly.
 pub fn find(eco: &str, q: &str) -> Result<String, String> {
     let get = |url: &str| -> Result<Value, String> {
@@ -1020,6 +1158,38 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unusual_packages_are_named() {
+        let today = days("2026-12-09").unwrap();
+        assert_eq!(days("1970-01-01"), Some(0));
+        assert_eq!(days("2000-03-01T12:00:00Z"), Some(11017));
+        let pypi = |d: &str| json!({"releases": {"1.0": [{"upload_time_iso_8601": d}], "0.1": []}});
+        assert!(judge("pypi", &pypi("2026-12-01T00:00:00Z"), today)
+            .unwrap()
+            .contains("8 days"));
+        assert!(judge("pypi", &pypi("2019-05-01T00:00:00Z"), today).is_none());
+        assert!(judge("npm", &json!({"downloads": 12}), today)
+            .unwrap()
+            .contains("12 downloads"));
+        assert!(judge("npm", &json!({"downloads": 90000}), today).is_none());
+        let cr = |d: &str, n: u64| json!({"crate": {"created_at": d, "downloads": n}});
+        assert!(judge("crates", &cr("2026-11-30T00:00:00Z", 5_000_000), today).is_some());
+        assert!(judge("crates", &cr("2018-01-01T00:00:00Z", 40), today)
+            .unwrap()
+            .contains("40 downloads"));
+        assert!(judge("crates", &cr("2018-01-01T00:00:00Z", 900_000), today).is_none());
+        assert!(judge("gem", &json!({"downloads": 3}), today).is_some());
+        assert_eq!(
+            registry_url("npm:@scope/pkg@1.2").unwrap().1,
+            "https://api.npmjs.org/downloads/point/last-week/@scope/pkg"
+        );
+        assert_eq!(
+            registry_url("pypi:requests==2.0").unwrap().1,
+            "https://pypi.org/pypi/requests/json"
+        );
+        assert!(registry_url("fixest").is_none() && registry_url("go:github.com/a/b").is_none());
+    }
 
     #[test]
     fn more_package_names() {
