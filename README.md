@@ -19,6 +19,7 @@
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-b7410e)](core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
 [![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](#licence)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](bench/LICENSE.md)
 
 pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.

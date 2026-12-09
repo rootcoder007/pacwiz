@@ -195,7 +195,7 @@ impl Server {
         s.rpc(
             "initialize",
             json!({"protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "pacwiz", "version": env!("CARGO_PKG_VERSION")}}),
+            "clientInfo": {"name": "pacwiz", "version": env!("PACWIZ_VERSION")}}),
         )?;
         s.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         let t = s.rpc("tools/list", json!({}))?;

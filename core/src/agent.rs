@@ -93,7 +93,7 @@ fn webhook(rec: &Value) {
         .config()
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
-        .header("User-Agent", concat!("pacwiz/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", concat!("pacwiz/", env!("PACWIZ_VERSION")))
         .send_json(json!({"event": "question.done", "record": rec}));
     if let Err(e) = r {
         eprintln!("  note: webhook {url}: {e}");

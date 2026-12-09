@@ -250,7 +250,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                     pacwiz::fmt::head(
                         &format!(
                             "pacwiz {} · {} · lab {}{}",
-                            env!("CARGO_PKG_VERSION"),
+                            env!("PACWIZ_VERSION"),
                             p.label(),
                             lab.id(),
                             match (o.allow_install, o.here) {
@@ -728,7 +728,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
-            println!("pacwiz {}", env!("CARGO_PKG_VERSION"));
+            println!("pacwiz {}", env!("PACWIZ_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
         "help" | "--help" | "-h" => {

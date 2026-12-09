@@ -69,7 +69,7 @@ pub fn handle(st: &mut State, line: &str) -> Option<Value> {
             ok(json!({
                 "protocolVersion": v,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "pacwiz", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "pacwiz", "version": env!("PACWIZ_VERSION")},
                 "instructions": crate::agent::system(),
             }))
         }
