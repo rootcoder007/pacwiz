@@ -628,6 +628,12 @@ mod tests {
             .unwrap()
             .join("target")
             .join(format!("sbx-{}", crate::lab::now_id()));
+        // the temporary folders are writable by design, so a home inside one proves nothing (as
+        // when cargo-mutants copies the tree to /tmp)
+        if t.starts_with(std::env::temp_dir()) || t.starts_with("/tmp") {
+            eprintln!("the build folder is in a temporary folder: skipped");
+            return;
+        }
         let (lab, home) = (t.join("lab"), t.join("home"));
         std::fs::create_dir_all(&lab).unwrap();
         std::fs::create_dir_all(home.join(".ssh")).unwrap();

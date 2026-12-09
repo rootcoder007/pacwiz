@@ -40,7 +40,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           # missed mutants are the result, not a failure of this job
-          cargo mutants --shard "$SHARD/8" --timeout 300 --no-shuffle -- --lib || true
+          # in place: a copy in /tmp would sit in a folder the sandbox tests rightly treat as writable
+          cargo mutants --in-place --shard "$SHARD/8" --timeout 300 --no-shuffle -- --lib || true
           cat mutants.out/missed.txt 2>/dev/null | head -100
           echo "missed: $(wc -l < mutants.out/missed.txt 2>/dev/null || echo 0), caught: $(wc -l < mutants.out/caught.txt 2>/dev/null || echo 0)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
