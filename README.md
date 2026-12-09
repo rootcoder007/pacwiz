@@ -145,7 +145,7 @@ que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
 run("summary(lm(mpg ~ wt, mtcars))")
 ```
 
-There are clients for Python, Go, TypeScript, Java, C++ and Rust in `clients/`.
+There are clients for Python, Go, TypeScript, Java, C++ and Rust in `clients/`. Each has a manual, with a getting-started guide and a page for every call: [pacwiz.crimlab.dev/manual](https://pacwiz.crimlab.dev/manual/).
 
 ## Safety
 
