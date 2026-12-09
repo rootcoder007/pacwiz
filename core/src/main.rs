@@ -21,8 +21,9 @@ usage:
   pacwiz bridge tools | SESSION_ID [--lab DIR]     Claude Managed Agents: the custom tool definitions, or
                                                    run a session's tool calls here until it ends
   pacwiz memory [clear]                            the notes the model keeps between sessions
-  pacwiz import [--yes]                            bring over memories, MCP servers and keys from Claude Code,
-                                                   Codex and Hermes (asks for each)
+  pacwiz import [--yes]                            bring over memories, MCP servers, keys and the model from
+                                                   Claude Code, Claude Desktop, Codex, Hermes, Cursor and
+                                                   OpenCode (asks for each)
   pacwiz mcp [list | add NAME [-e K=V] -- CMD ARGS | rm NAME]
                                                    other MCP servers whose tools the model may use
   pacwiz serve [--allow-install] [--here] [--allow-update] [--lab DIR]      MCP server on stdio (Claude Code, Codex, ...)

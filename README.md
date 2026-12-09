@@ -1,57 +1,176 @@
 # pacwiz
 
-An AI package manager and research agent. The package manager needs no AI: `pacwiz add`
-installs packages for R, Python, Node, Rust, Go, Ruby and Java where each language keeps them,
-`pacwiz up` finds updates for every package manager on the machine (and the git clones and
-GitHub installs no manager tracks), and `pacwiz repos` says which copy of a repository is the
-real one. Add a model and it answers research questions by running code in a sandbox, with the
-numbers and the code that produced them; every step is recorded and can be replayed.
+pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.
 
-Install (Linux and macOS; Windows: `irm https://pacwiz.crimlab.dev/install.ps1 | iex`):
+The package manager works with no AI at all. The research part is optional.
+
+## Why you might want it
+
+- **One command for every language.** `pacwiz add` installs R, Python, Node, Rust, Go, Ruby and Java packages where each language expects them, with their dependencies.
+- **One command for updates.** `pacwiz up` asks the package managers on your machine what is out of date. It knows 23 of them, among them Homebrew, apt, npm, uv, cargo, R, winget and Scoop. It also checks the git clones and GitHub installs that no manager tracks.
+- **Copies of a repository that drift apart.** If you have the same project cloned in three places, `pacwiz repos` tells you which copy is current. It also shows which copies are behind or have unpushed work, and can stop a push from a stale copy.
+- **Answers you can check.** Ask a question about data or a package, and a model writes and runs the code. You get the numbers and the code that produced them, and every step is kept so you can rerun it.
+
+## Install
+
+macOS and Linux:
 
 ```sh
 curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 ```
 
-Until the first release, the script builds from source (it needs Rust and git).
+Windows (PowerShell):
+
+```powershell
+irm https://pacwiz.crimlab.dev/install.ps1 | iex
+```
+
+**What the installers do.** Each one downloads the build for your system and checks its SHA-256 before installing it:
+- macOS and Linux: into `~/.local/bin`;
+- Windows: into `%LOCALAPPDATA%\pacwiz\bin`, which it adds to your PATH.
+
+There is no release yet, so they take the newest build of the main branch.
+
+**On Linux, also install bubblewrap** (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`). pacwiz uses it to sandbox the code a model writes. macOS and Windows have their sandbox built in.
+
+**To check what pacwiz can use on your machine,** run `pacwiz doctor`.
+
+**To uninstall,** delete the binary, and its folder if you want your labs and settings gone too:
+- macOS: `~/Library/Application Support/pacwiz`
+- Linux: `~/.local/share/pacwiz`
+- Windows: `%APPDATA%\pacwiz`
+
+## The package manager (no model needed)
+
+```sh
+pacwiz add fixest pypi:polars npm:zod crates:serde     # where each language keeps them
+pacwiz up                                              # what is out of date, everywhere
+pacwiz up --apply brew npm                             # update those two
+pacwiz repos ~/work                                    # copies of the same repository, compared
+pacwiz repos guard                                     # refuse pushes from a copy that is behind
+```
+
+**`pacwiz up --apply`** runs the package managers' own update commands, one at a time. Managers that need root are printed for you to run, never run by pacwiz.
+
+**`pacwiz repos`** reads each copy's branches, worktrees, stashes and staged, changed and untracked files. It never fetches unless you ask (`pacwiz repos sync --apply`).
+
+## Research questions (needs a model)
+
+Run `pacwiz setup` once. It looks for what you already have and lets you choose:
+
+- **Ollama on your machine.** Free and private: install [Ollama](https://ollama.com), then `ollama pull qwen3.5:4b`.
+- **Ollama cloud models** (`ollama-cloud:NAME`).
+- **An API key** for Anthropic, OpenAI or OpenRouter, or any OpenAI-compatible server.
+- **Claude Code**, if it is installed.
+
+If you use Claude Code, Claude Desktop, Codex, Hermes, Cursor or OpenCode, `pacwiz import` brings over:
+- their notes about you;
+- their MCP servers, including servers kept for one project, which then start only inside that project;
+- their API keys;
+- their model.
+
+pacwiz offers this the first time you open it, and mentions anything new later.
+
+Then ask:
 
 ```sh
 pacwiz que "Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?"
+pacwiz que --data sales.csv "Which region grew fastest last year?"
 pacwiz que --allow-install "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"
-pacwiz labs                 # every lab, with its question
-pacwiz replay <lab>         # re-run a lab, report which outputs changed
-pacwiz serve                # MCP server: Claude Code, Codex, Gemini CLI use the same tools
+pacwiz                     # the interactive screen: one question after another
 ```
 
-From R:
+**What a question produces.** Each question runs in a lab: a folder with its own package library. It keeps the code, the output, every step and every decision made about it.
+
+**Commands for labs:**
+- `pacwiz labs` lists them.
+- `pacwiz replay LAB` runs a lab again and reports what changed.
+
+**Options:**
+- `--allow-install` lets the model install packages into the lab.
+- `--here` uses your own R or Python, the current folder, and your usual libraries.
+
+**In the interactive screen,** the model can start helpers (subtasks) that run at the same time, and you can send a question to the background with `/bg`. `/agents` lists everything running; arrow keys and Enter open one.
+
+**Long questions.** When a question has many steps, pacwiz keeps the conversation inside the model's context window, as Hermes and Claude Code do. At 75% of the window it trims old tool output, then condenses the middle of the conversation if it has to. Your question and the latest steps are always kept.
+
+## From other agents
+
+pacwiz is also an MCP server, so other agents can use its tools (search packages, read documentation, run code in a sandboxed lab, find updates, compare repositories):
+
+```sh
+claude mcp add pacwiz -- pacwiz serve      # Claude Code
+codex mcp add pacwiz -- pacwiz serve       # Codex
+```
+
+**More connections:**
+- `pacwiz call TOOL JSON` runs one tool and prints the result.
+- `pacwiz bridge` runs the tools of a Claude Managed Agents session on your machine.
+
+## From R
 
 ```r
+remotes::install_github("rootcoder007/pacwiz", subdir = "r")
+pacwiz::install_core()     # the pacwiz program, if it is not on your PATH
 library(pacwiz)
 que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
+run("summary(lm(mpg ~ wt, mtcars))")
 ```
 
-Models: a local Ollama model, Ollama cloud, Anthropic, OpenAI, OpenRouter, any
-OpenAI-compatible server, or Claude Code. `pacwiz setup` finds what you have, and `pacwiz
-import` brings over memories, MCP servers and keys from Claude Code, Codex and Hermes.
+There are clients for Python, Go, TypeScript, Java, C++ and Rust in `clients/`.
 
-Code the model runs or installs is sandboxed (Seatbelt on macOS, bubblewrap on Linux, an
-AppContainer on Windows): it writes only to its lab, cannot read your credentials, gets no API
-keys, and reaches no network except the sites you name. Keys it needs reach their own site
-only, swapped in on the way out. Risky steps wait for you, and every decision is logged.
+## Safety
 
-The interactive screen (`pacwiz`) runs several agents at once: subtasks the model starts,
-questions sent to the background with `/bg`, each one listed by `/agents` and opened with
-`/open N`. Other MCP servers' tools can be added with `pacwiz mcp add`.
+A model can be wrong, and it can be fooled by text it reads. pacwiz limits what its code can do either way.
+
+- **The sandbox.** Code the model writes runs in the operating system's sandbox:
+  - Seatbelt on macOS, bubblewrap on Linux, an AppContainer on Windows;
+  - it can write only to its lab;
+  - it cannot read `~/.ssh`, cloud logins, browser profiles or `keys.env`;
+  - its environment carries no key, token or password.
+- **The network.** Off unless you list sites in the `hosts` setting.
+- **API keys.** A key you allow for a site is swapped in on the way to that site only, and only into requests that read. The code sees a stand-in.
+- **Approvals.** Steps that delete files, read credentials, install a new or little-used package, or use another MCP server's tools wait for your yes. A package that does not exist is refused.
+- **Text from outside.** Files, pages and tool output are cleaned of hidden characters and checked for injected orders. Anything found is shown to you and marked for the model.
+- **The record.** Each lab's `decisions.jsonl` records what was allowed and refused.
+- **Checking your own setup.** `pacwiz audit` lists any setting that leaves an opening, and what the defences have stopped so far.
+
+[THREATS.md](THREATS.md) goes through each known way an AI tool can do harm and what pacwiz does about it. [SECURITY.md](SECURITY.md) says how to report a problem.
+
+## Settings
+
+`pacwiz config` lists every setting with its environment variable and default. `pacwiz config set KEY VALUE` saves one.
+
+| Setting | What it does |
+|---|---|
+| `model` | which model to use |
+| `approvals` | `ask` (every step), `auto` (only risky steps), `off` |
+| `hosts` | sites model code may reach, such as `pypi.org,cran.r-project.org` |
+| `keyhosts` | which key may go to which site (`NAME=host`; `NAME:write=host` lets it write) |
+| `ctx` | the model's context window, in tokens |
+| `steps` | the most turns a question may take (25 by default) |
+| `max_tokens` | a token limit per question; off by default |
+
+Keys live in `keys.env` in pacwiz's folder, readable by you only.
+
+## Benchmarks and tests
+
+- [BENCH.md](BENCH.md): speed, size and install times, measured by the scripts in `bench/` and updated after every push to main.
+- [bench/accuracy](bench/accuracy): pacwiz, Claude Code, Codex and Hermes answering the same questions on the same model.
+- [bench/redteam](bench/redteam): twelve injection attacks hidden in a data file, run through a real model.
+- `core/tests/breach.sh` runs on every push, on Linux, macOS and Windows. It checks what code can reach if a model is fooled: files, credentials, keys, the network.
+
+## Repository
+
+| Folder | Contents |
+|---|---|
+| `core/` | the pacwiz program (Rust) |
+| `r/`, `clients/` | the R client and the clients for other languages |
+| `bench/` | benchmarks |
+| `.github/workflows/` | CI: Linux, macOS and Windows on x86 and ARM, FreeBSD, OpenBSD and NetBSD, eight Linux distributions, fuzzing, CodeQL, sanitizers |
 
 Documentation: https://pacwiz.crimlab.dev
 
-## Layout
+## Licence
 
-| folder | what | licence |
-|---|---|---|
-| `core/` | the pacwiz program (Rust) | all rights reserved |
-| `r/`, `clients/` | R, C++, Go, TypeScript, Java, Python and Rust clients | all rights reserved for now |
-| `.github/workflows/bench.yml` | reruns every benchmark nightly and commits `BENCH.md` | |
-| `bench/` | benchmarks and acceptance tests; results in `BENCH.md` | |
-
-Measured numbers are in [BENCH.md](BENCH.md), produced by the scripts, never typed.
+Copyright (c) 2026 rootcoder007. All rights reserved: see [LICENSE](LICENSE).
