@@ -140,7 +140,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r["id"], "x");
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 12);
         assert!(r["result"]["tools"][0]["inputSchema"].is_object());
         assert_eq!(handle(&mut s, "{nope").unwrap()["error"]["code"], -32700);
         assert_eq!(

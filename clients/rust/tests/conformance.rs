@@ -24,6 +24,7 @@ fn conformance_and_que() {
             "names",
             "db",
             "licenses",
+            "vulns",
             "skill",
             "updates",
             "repos",
