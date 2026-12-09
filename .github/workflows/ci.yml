@@ -191,6 +191,31 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - run: sudo apt-get install -y musl-tools && cd core && cargo build --release --target x86_64-unknown-linux-musl
 
+  editors:
+    # the Neovim and Obsidian plugins: Obsidian's logic under node, Neovim's :PacwizRun for real
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: node core/editors/obsidian/test.js
+      - name: Neovim
+        run: |
+          sudo apt-get install -y -qq neovim r-base-core
+          nvim --version | head -1
+          cd core && cargo build --release --locked
+          T=$(mktemp -d)
+          target/release/pacwiz editor install nvim "$T/nv"
+          printf 'cat(1 + 1)\n' > "$T/a.R"
+          cat > "$T/t.lua" <<LUA
+          vim.opt.rtp:prepend("$T/nv"); vim.cmd("runtime plugin/pacwiz.lua")
+          vim.cmd("edit $T/a.R"); vim.cmd("PacwizRun")
+          local ok = vim.wait(120000, function() local b = vim.fn.bufnr("pacwiz"); return b > 0 and table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"):find("lab ") ~= nil end, 200)
+          local out = ok and table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("pacwiz"), 0, -1, false), "\n") or "timed out"
+          print(out); vim.cmd(out:find("\n2\n") and "qa!" or "cq")
+          LUA
+          PATH="$PWD/target/release:$PATH" PACWIZ_HOME=$(mktemp -d) nvim --headless --clean -l "$T/t.lua"
   r-client:
     name: R client ${{ matrix.os }} R ${{ matrix.r }}
     needs: core

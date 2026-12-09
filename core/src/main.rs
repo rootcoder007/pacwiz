@@ -35,6 +35,8 @@ usage:
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz license [DIR] [--as EXPR] [--json]         the licences of a project's dependencies, whether each goes
                                                    with the project's, and which licences it could take
+  pacwiz editor install nvim [DIR]                 the Neovim plugin (:Pacwiz, :PacwizRun, ...)
+  pacwiz editor install obsidian VAULT              the Obsidian plugin (ask about a note, run its code blocks)
   pacwiz license DEP in PROJECT                     can code under DEP go into a PROJECT-licensed program?
   pacwiz add PKG...                                install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
@@ -533,6 +535,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         "export" => {
             println!("{}", pacwiz::export::cli(&h, &o.rest)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        "editor" | "editors" => {
+            println!("{}", pacwiz::editor::cli(&o.rest)?);
             Ok(ExitCode::SUCCESS)
         }
         "license" | "licence" | "licenses" | "licences" => {
