@@ -453,6 +453,10 @@ mod tests {
     /// A clone behind its remote is found and fast-forwarded; one with local changes is not.
     #[test]
     fn clones_behind_are_found_and_fast_forwarded() {
+        if !crate::prov::on_path("git") {
+            eprintln!("skip: no git");
+            return;
+        }
         let t = std::env::temp_dir().join(format!("pacwiz-gh-{}", crate::lab::now_id()));
         let sh = |d: &Path, a: &[&str]| {
             assert!(Command::new("git")

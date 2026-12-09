@@ -1085,6 +1085,10 @@ mod tests {
 
     #[test]
     fn worktrees_elsewhere_are_found_and_records_are_cached() {
+        if !crate::prov::on_path("git") {
+            eprintln!("skip: no git");
+            return;
+        }
         let t = std::env::temp_dir().join(format!("pacwiz-wt-{}", crate::lab::now_id()));
         let (work, away, home) = (t.join("work"), t.join("away"), t.join("home"));
         std::fs::create_dir_all(&work).unwrap();
@@ -1122,6 +1126,10 @@ mod tests {
 
     #[test]
     fn copies_are_grouped_and_judged() {
+        if !crate::prov::on_path("git") {
+            eprintln!("skip: no git");
+            return;
+        }
         let t = std::env::temp_dir().join(format!("pacwiz-repos-{}", crate::lab::now_id()));
         let (origin, work, home) = (t.join("origin.git"), t.join("work"), t.join("home"));
         std::fs::create_dir_all(&work).unwrap();
