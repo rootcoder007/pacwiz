@@ -220,24 +220,41 @@ pub struct Proxy {
 pub fn start() -> Result<&'static Proxy, String> {
     static P: OnceLock<Result<Proxy, String>> = OnceLock::new();
     P.get_or_init(|| {
-        let tcp = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
-        std::thread::spawn(move || {
-            for c in tcp.incoming().flatten() {
-                std::thread::spawn(move || serve(Box::new(c)));
-            }
-        });
-        let sock = std::env::temp_dir().join(format!("pacwiz-proxy-{}.sock", std::process::id()));
+        // Linux with bubblewrap reaches the proxy only through the socket below (its relay), so no
+        // TCP port is opened there: any user of the machine could connect to one
+        let socket_only = cfg!(target_os = "linux")
+            && crate::sandbox::mode() != "off"
+            && crate::sandbox::kind() == Some("bubblewrap");
+        let port = if socket_only {
+            0
+        } else {
+            let tcp = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
+            std::thread::spawn(move || {
+                for c in tcp.incoming().flatten() {
+                    std::thread::spawn(move || serve(Box::new(c), true));
+                }
+            });
+            port
+        };
+        // the socket lives in a folder only you can enter, made new for this run (create_dir fails
+        // when the name exists, so nobody can prepare it): no other user can reach the socket,
+        // not even in the moment between making it and setting its mode
+        let tmp = std::env::temp_dir();
+        let dir = tmp.join(format!("pacwiz-proxy-{}-{}", std::process::id(), hex(4)));
+        let sock = dir.join("s");
         #[cfg(unix)]
         {
-            let _ = std::fs::remove_file(&sock);
+            use std::os::unix::fs::DirBuilderExt;
+            tidy(&tmp);
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
             let l = std::os::unix::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
-            // yours only: other users on this machine cannot use the proxy
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
             std::thread::spawn(move || {
                 for c in l.incoming().flatten() {
-                    std::thread::spawn(move || serve(Box::new(c)));
+                    std::thread::spawn(move || serve(Box::new(c), false));
                 }
             });
         }
@@ -255,7 +272,7 @@ pub fn start() -> Result<&'static Proxy, String> {
 /// The variables that send a program's traffic to the proxy on `port`: the usual four, Node's
 /// switch to honour them, and Java's system properties (Java reads none of the others).
 pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
-    let url = format!("http://127.0.0.1:{port}");
+    let url = format!("http://pacwiz:{}@127.0.0.1:{port}", secret());
     let mut v: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
         .iter()
         .map(|k| (k.to_string(), url.clone()))
@@ -269,6 +286,87 @@ pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
         format!("-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}"),
     ));
     v
+}
+
+/// Remove the proxy folders (and the bare sockets of older versions) of pacwiz runs that have
+/// ended: on Linux a run has ended when its process is gone from /proc. Elsewhere the system's
+/// per-user temporary folder is cleaned by the system.
+#[cfg(unix)]
+fn tidy(tmp: &std::path::Path) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let Some(rest) = n.strip_prefix("pacwiz-proxy-") else {
+            continue;
+        };
+        let pid: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if pid.is_empty() || std::path::Path::new("/proc").join(&pid).exists() {
+            continue;
+        }
+        // a name another user made is theirs: remove_* fails on it, and that is fine
+        let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
+    }
+}
+
+/// This run's secret. A connection on the TCP port must present it (Proxy-Authorization), so other
+/// users of the machine cannot send requests through the proxy, with your keys added. The socket
+/// needs none: it sits in a folder only you can enter.
+fn secret() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    S.get_or_init(|| hex(18))
+}
+
+/// `n` random bytes from the system, as hex.
+// rustls' ring provider: deprecated in name only, as where the CA is made
+#[allow(deprecated)]
+fn hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    rustls::crypto::ring::default_provider()
+        .secure_random
+        .fill(&mut b)
+        .expect("the system's random numbers");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Standard base64, with padding.
+fn b64(d: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in d.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            o.push(if i <= c.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    o
+}
+
+/// Does the request head carry this run's secret? Compared in constant time.
+fn authorized(head: &str) -> bool {
+    let want = format!("Basic {}", b64(format!("pacwiz:{}", secret()).as_bytes()));
+    head.lines().skip(1).any(|l| {
+        l.split_once(':').is_some_and(|(k, v)| {
+            let v = v.trim().as_bytes();
+            k.trim().eq_ignore_ascii_case("proxy-authorization")
+                && v.len() == want.len()
+                && v.iter()
+                    .zip(want.as_bytes())
+                    .fold(0u8, |d, (a, b)| d | (a ^ b))
+                    == 0
+        })
+    })
 }
 
 /// Environment for sandboxed code: the proxy on `port`, the CA bundle, the stand-ins.
@@ -353,7 +451,7 @@ fn host_port(s: &str, default: u16) -> (String, u16) {
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_CONN: usize = 128;
 
-fn serve(mut c: Box<dyn Conn>) {
+fn serve(mut c: Box<dyn Conn>, tcp: bool) {
     use std::sync::atomic::Ordering;
     struct Slot;
     impl Drop for Slot {
@@ -373,6 +471,14 @@ fn serve(mut c: Box<dyn Conn>) {
     }
     let _ = c.wait(Some(Duration::from_secs(30)));
     let Ok((h, rest)) = head(&mut *c) else { return };
+    if tcp && !authorized(&h) {
+        refuse(
+            &mut *c,
+            "407 Proxy Authentication Required",
+            "pacwiz: this proxy serves pacwiz's sandbox only\n",
+        );
+        return;
+    }
     let line = h.lines().next().unwrap_or("");
     let mut it = line.split_whitespace();
     let (method, target, ver) = (
@@ -449,7 +555,13 @@ fn serve(mut c: Box<dyn Conn>) {
         }
     } else {
         // plain http: the request line in origin form, the rest as it came
-        let body = h.split_once("\r\n").map_or("", |x| x.1);
+        // the proxy's own header stays here: the site never sees the secret
+        let body: String = h
+            .split_once("\r\n")
+            .map_or("", |x| x.1)
+            .split_inclusive("\r\n")
+            .filter(|l| !l.to_ascii_lowercase().starts_with("proxy-authorization:"))
+            .collect();
         let mut first = format!("{method} {path} {ver}\r\n{body}").into_bytes();
         first.extend_from_slice(&rest);
         let mut s = Swap::new(pairs.clone());
@@ -751,6 +863,46 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tcp_port_wants_this_runs_secret() {
+        assert_eq!(b64(b""), "");
+        assert_eq!(b64(b"f"), "Zg==");
+        assert_eq!(b64(b"fo"), "Zm8=");
+        assert_eq!(b64(b"foo"), "Zm9v");
+        assert_eq!(b64(b"pacwiz:x"), "cGFjd2l6Ong=");
+        let good = format!("Basic {}", b64(format!("pacwiz:{}", secret()).as_bytes()));
+        assert!(authorized(&format!(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: {good}\r\n"
+        )));
+        assert!(authorized(&format!(
+            "GET http://a/ HTTP/1.1\r\nproxy-authorization:{good}\r\n"
+        )));
+        assert!(!authorized("CONNECT a:443 HTTP/1.1\r\nHost: a\r\n"));
+        assert!(!authorized(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: Basic cGFjd2l6Ong=\r\n"
+        ));
+        // the secret on the request line or in another header does not count
+        assert!(!authorized(&format!(
+            "{good} HTTP/1.1\r\nX-Other: {good}\r\n"
+        )));
+        assert!(proxy_vars(9)
+            .iter()
+            .any(|(k, v)| k == "HTTPS_PROXY" && v.contains(secret())));
+        // a connection without it is turned away before anything else happens
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            serve(Box::new(c), true);
+        });
+        let mut c = std::net::TcpStream::connect(a).unwrap();
+        c.write_all(b"CONNECT pypi.org:443 HTTP/1.1\r\nHost: pypi.org\r\n\r\n")
+            .unwrap();
+        let mut got = String::new();
+        let _ = c.read_to_string(&mut got);
+        assert!(got.starts_with("HTTP/1.1 407"), "{got}");
+    }
 
     #[test]
     fn names_cover_their_subdomains_only() {
