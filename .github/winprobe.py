@@ -34,10 +34,12 @@ print("replay exit", rp.returncode, "|", rp.stdout[-400:], rp.stderr[-300:])
 ok &= rp.returncode == 0 and "DIFFERENT" not in rp.stdout
 
 # the R client's test file, as R CMD check runs it (without the check itself)
-inst = subprocess.run(["R", "CMD", "INSTALL", "r"], capture_output=True, text=True)
+rlib = tmp / "rlib"
+rlib.mkdir()
+inst = subprocess.run(["R", "CMD", "INSTALL", "-l", str(rlib), "r"], capture_output=True, text=True)
 print("R client install:", "ok" if inst.returncode == 0 else inst.stderr[-300:])
 t = subprocess.run(["Rscript", "r/tests/test-pacwiz.R"], capture_output=True, text=True,
-                   env=dict(os.environ, PACWIZ_CORE=B, PACWIZ_REQUIRE_CORE="1"))
+                   env=dict(os.environ, PACWIZ_CORE=B, PACWIZ_REQUIRE_CORE="1", R_LIBS=str(rlib)))
 print("R client tests exit", t.returncode, "|", (t.stdout + t.stderr)[-700:])
 ok &= t.returncode == 0
 sys.exit(0 if ok else 1)
