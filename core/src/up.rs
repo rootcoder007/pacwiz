@@ -419,7 +419,11 @@ fn p_apk(s: &str) -> Vec<Item> {
     s.lines()
         .filter_map(|l| {
             let new = l.split_whitespace().next()?;
-            let old = l.split("[upgradable from: ").nth(1)?.trim_end_matches(']').trim();
+            let old = l
+                .split("[upgradable from: ")
+                .nth(1)?
+                .trim_end_matches(']')
+                .trim();
             let (name, to) = apk_split(new);
             Some(it(name, apk_split(old).1, to))
         })
