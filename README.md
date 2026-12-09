@@ -10,6 +10,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.75+](https://img.shields.io/badge/rust-1.75%2B-b7410e)](core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
+[![Licence: MPL-2.0](https://img.shields.io/badge/licence-MPL--2.0-brightgreen)](LICENSE)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](bench/LICENSE.md)
 
 pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.
