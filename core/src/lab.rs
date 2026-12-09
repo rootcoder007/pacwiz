@@ -319,7 +319,7 @@ pub fn install_code(lib: &str, pkgs: &[String]) -> Result<String, String> {
             gh.join(", ")
         ));
     }
-    code.push_str("ok <- vapply(want, requireNamespace, NA, quietly = TRUE)\nprint(data.frame(package = want, installed = ok, version = vapply(want, function(p) if (requireNamespace(p, quietly = TRUE)) format(utils::packageVersion(p)) else NA_character_, \"\"), row.names = NULL))\nif (!all(ok)) quit(status = 1)\n");
+    code.push_str("ok <- vapply(want, requireNamespace, NA, quietly = TRUE)\nprint(data.frame(package = want, installed = ok, version = vapply(want, function(p) if (requireNamespace(p, quietly = TRUE)) utils::packageDescription(p, fields = \"Version\") else NA_character_, \"\"), row.names = NULL))\nif (!all(ok)) quit(status = 1)\n");
     Ok(code)
 }
 
@@ -397,7 +397,7 @@ impl Lab {
         let wrap_f = self.dir.join(format!("{n:03}-{kind}.run.R"));
         let pkgs_f = self.dir.join(format!("{n:03}-{kind}.pkgs"));
         let wrap = format!(
-            "tryCatch(source({}, echo = FALSE, print.eval = TRUE, encoding = \"UTF-8\"),\n  finally = {{\n    p <- sort(loadedNamespaces())\n    v <- vapply(p, function(x) tryCatch(format(utils::packageVersion(x)), error = function(e) \"?\"), \"\")\n    writeLines(c(paste(\"R\", format(getRversion()), sep = \"\\t\"), paste(p, v, sep = \"\\t\")), {})\n  }})\n",
+            "tryCatch(source({}, echo = FALSE, print.eval = TRUE, encoding = \"UTF-8\"),\n  finally = {{\n    p <- sort(loadedNamespaces())\n    v <- vapply(p, function(x) tryCatch(utils::packageDescription(x, fields = \"Version\"), error = function(e) \"?\"), \"\")\n    writeLines(c(paste(\"R\", format(getRversion()), sep = \"\\t\"), paste(p, v, sep = \"\\t\")), {})\n  }})\n",
             rpath(&code_f),
             rpath(&pkgs_f)
         );
