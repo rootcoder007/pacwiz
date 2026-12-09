@@ -23,4 +23,4 @@ The benchmark results and data in this repository are licensed under the
 
 > pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007), https://github.com/rootcoder007/pacwiz, licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
 
-For academic citation, see [CITATION.cff](../CITATION.cff) (GitHub shows it as "Cite this repository").
+For academic citation, see [CITATION.cff](../CITATION.cff) (GitHub shows it as "Cite this repository"): it cites pacwiz, and lists these benchmarks under its references.

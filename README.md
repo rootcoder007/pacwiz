@@ -197,6 +197,10 @@ Keys live in `keys.env` in pacwiz's folder, readable by you only.
 
 Documentation: https://pacwiz.crimlab.dev
 
+## Citing pacwiz
+
+Use GitHub's "Cite this repository" button, which reads [CITATION.cff](CITATION.cff). It gives the citation for pacwiz, and lists the benchmarks under its references if you use their results.
+
 ## Licence
 
 - **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/) (MPL-2.0): see [LICENSE](LICENSE). You may use it in any project, open or closed, commercial or not; changes to pacwiz's own files are shared under MPL-2.0.

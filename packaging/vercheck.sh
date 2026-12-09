@@ -11,7 +11,8 @@ for pair in \
   "clients/rust/Cargo.toml|s/^version = \"\(.*\)\"/\1/p" \
   "clients/ts/package.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
   "clients/python/pyproject.toml|s/^version = \"\(.*\)\"/\1/p" \
-  "r/DESCRIPTION|s/^Version: *//p"
+  "r/DESCRIPTION|s/^Version: *//p" \
+  "CITATION.cff|s/^version: *//p"
 do
   f=${pair%%|*}
   v=$(get "$f" "${pair#*|}")
