@@ -38,6 +38,8 @@ Windows (PowerShell):
 irm https://pacwiz.crimlab.dev/install.ps1 | iex
 ```
 
+Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/community/aur). CI builds it, installs it and runs it on every change, and it goes to the AUR with the first release (`yay -S pacwiz` then).
+
 **What the installers do.** Each one downloads the build for your system and checks its SHA-256 before installing it:
 - macOS and Linux: into `~/.local/bin`;
 - Windows: into `%LOCALAPPDATA%\pacwiz\bin`, which it adds to your PATH.
