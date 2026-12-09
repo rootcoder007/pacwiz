@@ -12,6 +12,8 @@ for pair in \
   "clients/ts/package.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
   "clients/python/pyproject.toml|s/^version = \"\(.*\)\"/\1/p" \
   "r/DESCRIPTION|s/^Version: *//p" \
+  "clients/ruby/lib/pacwiz.rb|s/^  VERSION = \"\(.*\)\"/\1/p" \
+  "clients/dotnet/Pacwiz/Pacwiz.csproj|s/^ *<Version>\(.*\)<\/Version>/\1/p" \
   "CITATION.cff|s/^version: *//p"
 do
   f=${pair%%|*}

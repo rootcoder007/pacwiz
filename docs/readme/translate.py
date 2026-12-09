@@ -95,6 +95,7 @@ def ask(model, lang, text):
                 raise
             import time
             time.sleep(10 * (attempt + 1))
+    raise RuntimeError("unreachable: the last attempt returns or raises")
 
 
 def sections(t):
