@@ -46,9 +46,10 @@ usage:
   pacwiz editor install nvim [DIR]                 the Neovim plugin (:Pacwiz, :PacwizRun, ...)
   pacwiz editor install obsidian VAULT              the Obsidian plugin (ask about a note, run its code blocks)
   pacwiz license DEP in PROJECT                     can code under DEP go into a PROJECT-licensed program?
-  pacwiz add PKG...                                install where packages usually live, with dependencies:
+  pacwiz add [--deps] PKG...                       install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
                                                    go:, gem:, maven:group:artifact:version
+                                                   --deps: theirs too, where newer (else offered)
   pacwiz skill add SOURCE | list | show NAME | rm NAME
                                                    skills (SKILL.md folders) from github:owner/repo[/path][@ref]
                                                    or a git URL; Claude Code and Hermes skills are read too
@@ -144,7 +145,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" | "--fix" => o.apply = true,
             // pacwiz connect's own switches
-            "--use-path" | "--dry-run" => o.rest.push(a.clone()),
+            "--use-path" | "--dry-run" | "--deps" => o.rest.push(a.clone()),
             "--here" => o.here = true,
             "--net" => o.net = true,
             "-c" | "--continue" => o.cont = true,
@@ -417,7 +418,9 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             if o.rest.is_empty() {
                 return Err("add needs package names".into());
             }
-            Ok(if add(&h, &o.rest)? {
+            let deps = o.rest.iter().any(|a| a == "--deps");
+            let names: Vec<String> = o.rest.iter().filter(|a| *a != "--deps").cloned().collect();
+            Ok(if add(&h, &names, deps)? {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -848,7 +851,7 @@ fn models() -> String {
 }
 
 /// Install where packages usually live (pkgs::add), offering missing system libraries.
-fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
+fn add(home: &std::path::Path, pkgs: &[String], deps: bool) -> Result<bool, String> {
     // `pacwiz add git`: the tool, from the system's package manager (CRAN has no package "git")
     if pkgs == ["git"] {
         eprintln!("{}", sys::install_git()?);
@@ -867,6 +870,27 @@ fn add(home: &std::path::Path, pkgs: &[String]) -> Result<bool, String> {
     print!("{table}");
     if out.ok() {
         eprintln!("installed: {}", pkgs.join(" "));
+        // their dependencies too: what is older than its newest release, offered (or with --deps, done)
+        let stale = pacwiz::pkgs::stale_deps(pkgs);
+        if !stale.is_empty() {
+            let n = stale.len();
+            let verb = if n == 1 { "has" } else { "have" };
+            eprintln!("\n{n} of their dependencies {verb} a newer release:");
+            for s in &stale {
+                eprintln!("  {:<28} {} -> {}", s.spec, s.have, s.newest);
+            }
+            let specs: Vec<String> = stale.iter().map(|s| s.spec.clone()).collect();
+            if deps || (sys::interactive() && sys::ask("\nUpdate them too?")) {
+                let o = pacwiz::pkgs::add(&specs, true);
+                if o.ok() {
+                    eprintln!("updated: {}", specs.join(" "));
+                } else {
+                    eprintln!("{}", lab::clip(o.stderr.trim(), 3000));
+                }
+            } else {
+                eprintln!("`pacwiz add --deps {}` updates them too.", pkgs.join(" "));
+            }
+        }
     } else {
         eprintln!("{}", lab::clip(out.stderr.trim(), 3000));
     }
