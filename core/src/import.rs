@@ -9,6 +9,9 @@
 //! - the model, when pacwiz has none set: OpenCode's, Codex's or Hermes's.
 //!
 //! Cursor: its MCP servers (~/.cursor/mcp.json). OpenCode: also AGENTS.md and its local servers.
+//! Claude Desktop: its MCP servers (claude_desktop_config.json). Servers that belong to one project
+//! (Claude Code's per-project list, a project's .mcp.json or .cursor/mcp.json) are tied to that
+//! folder and start only when pacwiz runs inside it.
 //!
 //! Skills need no copy: pacwiz reads Claude Code's, Hermes's and Codex's skill folders where they
 //! are. Nothing is copied without a yes; key values are never printed.
@@ -56,8 +59,12 @@ impl Item {
                 format!("memory   {name} ({} lines)", text.lines().count())
             }
             Item::Mcp { name, spec, .. } => format!(
-                "MCP      {name}: {}",
-                spec["command"].as_str().unwrap_or("")
+                "MCP      {name}: {}{}",
+                spec["command"].as_str().unwrap_or(""),
+                spec["project"]
+                    .as_str()
+                    .map(|p| format!("  (only in {p})"))
+                    .unwrap_or_default()
             ),
             Item::Key { name, .. } => format!("key      {name}"),
             Item::Model { model, .. } => format!("model    {model}"),
@@ -278,21 +285,107 @@ pub fn found(home: &Path) -> Vec<Item> {
     let have = crate::mcpc::servers(home);
     let mut mcp = |from: &'static str, m: Map<String, Value>| {
         for (n, spec) in m {
-            let n = mcp_name(&n);
-            if !have.contains_key(&n) && spec["command"].is_string() {
-                v.push(Item::Mcp {
-                    from,
-                    name: n,
-                    spec,
-                });
+            let mut n = mcp_name(&n);
+            // only servers pacwiz can start (a command; remote ones it cannot use yet)
+            if !spec["command"].is_string() {
+                continue;
             }
+            // the same server from two agents is offered once; a different one under a name
+            // already taken is named after its project
+            let same = |s: &Value| {
+                s["command"] == spec["command"]
+                    && s["args"] == spec["args"]
+                    && s["project"] == spec["project"]
+            };
+            if have.get(&n).is_some_and(same)
+                || v.iter()
+                    .any(|i| matches!(i, Item::Mcp { name, spec: s, .. } if *name == n && same(s)))
+            {
+                continue;
+            }
+            let taken = |n: &str| {
+                have.contains_key(n)
+                    || v.iter()
+                        .any(|i| matches!(i, Item::Mcp { name, .. } if name == n))
+            };
+            if taken(&n) {
+                let tail = spec["project"]
+                    .as_str()
+                    .and_then(|p| Path::new(p).file_name())
+                    .map(|f| mcp_name(&f.to_string_lossy()))
+                    .unwrap_or_else(|| mcp_name(from));
+                n = format!("{n}_{tail}");
+                if taken(&n) {
+                    continue;
+                }
+            }
+            v.push(Item::Mcp {
+                from,
+                name: n,
+                spec,
+            });
         }
     };
-    if let Some(m) = read(h.join(".claude.json"))
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    let claude = read(h.join(".claude.json")).and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    if let Some(m) = claude
+        .as_ref()
         .and_then(|j| j["mcpServers"].as_object().cloned())
     {
         mcp("Claude Code", m);
+    }
+    // servers that belong to one project: Claude Code's own per-project list, and the project's
+    // .mcp.json and .cursor/mcp.json, for every project Claude Code knows and the current folder.
+    // They are tied to that folder and start only when pacwiz runs inside it.
+    let mut projects: Vec<String> = claude
+        .as_ref()
+        .and_then(|j| j["projects"].as_object())
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    if let Ok(here) = std::env::current_dir() {
+        projects.push(here.display().to_string());
+    }
+    projects.sort();
+    projects.dedup();
+    for p in &projects {
+        let tie = |m: Map<String, Value>| -> Map<String, Value> {
+            m.into_iter()
+                .map(|(n, mut s)| {
+                    s["project"] = json!(p);
+                    (n, s)
+                })
+                .collect()
+        };
+        if let Some(m) = claude
+            .as_ref()
+            .and_then(|j| j["projects"][p.as_str()]["mcpServers"].as_object().cloned())
+        {
+            mcp("Claude Code", tie(m));
+        }
+        for (from, f) in [("Claude Code", ".mcp.json"), ("Cursor", ".cursor/mcp.json")] {
+            if let Some(m) = read(Path::new(p).join(f))
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .and_then(|j| j["mcpServers"].as_object().cloned())
+            {
+                mcp(from, tie(m));
+            }
+        }
+    }
+    // Claude Desktop
+    let desktop = if cfg!(target_os = "macos") {
+        h.join("Library/Application Support/Claude/claude_desktop_config.json")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| h.join("AppData/Roaming"))
+            .join("Claude/claude_desktop_config.json")
+    } else {
+        h.join(".config/Claude/claude_desktop_config.json")
+    };
+    if let Some(m) = read(desktop)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|j| j["mcpServers"].as_object().cloned())
+    {
+        mcp("Claude Desktop", m);
     }
     if let Some(m) = read(h.join(".cursor/mcp.json"))
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -445,9 +538,13 @@ pub fn apply(home: &Path, it: &Item) -> Result<(), String> {
 /// in a terminal, everything with --yes).
 pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
     let items = found(home);
+    // what was shown here counts as offered: the interactive screen then names only what is new
+    let (_, all) = offered(home, &items);
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(home.join(".import-offered"), all.join("\n") + "\n");
     if items.is_empty() {
         return Ok(
-            "nothing new to bring over from Claude Code, Codex, Hermes, Cursor or OpenCode".into(),
+            "nothing new to bring over from Claude Code, Claude Desktop, Codex, Hermes, Cursor or OpenCode".into(),
         );
     }
     let ask = !yes && crate::sys::interactive();
@@ -462,7 +559,14 @@ pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
         ));
     }
     let mut done = vec![];
-    for from in ["Claude Code", "Codex", "Hermes", "Cursor", "OpenCode"] {
+    // every source found, in the order found
+    let mut sources: Vec<&str> = vec![];
+    for i in &items {
+        if !sources.contains(&i.from()) {
+            sources.push(i.from());
+        }
+    }
+    for from in sources {
         let mine: Vec<&Item> = items.iter().filter(|i| i.from() == from).collect();
         if mine.is_empty() {
             continue;
@@ -487,23 +591,61 @@ pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
     ))
 }
 
-/// Once, on the first interactive screen: offer what other agents have.
-pub fn offer_once(home: &Path) {
+/// Of `items`, those not offered before, and the record with them added.
+fn offered<'a>(home: &Path, items: &'a [Item]) -> (Vec<&'a Item>, Vec<String>) {
+    let mut all: Vec<String> = std::fs::read_to_string(home.join(".import-offered"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    let key = |i: &Item| format!("{}|{}", i.from(), i.label());
+    let new: Vec<&Item> = items.iter().filter(|i| !all.contains(&key(i))).collect();
+    all.extend(new.iter().map(|i| key(i)));
+    (new, all)
+}
+
+/// The first time, offer what the other agents have; after that, say in one line when something
+/// new has appeared there (pacwiz import brings it over), without asking again.
+pub fn offer(home: &Path) {
+    if !crate::sys::interactive() {
+        return;
+    }
     let mark = home.join(".import-offered");
-    if mark.exists() || !crate::sys::interactive() {
-        return;
-    }
-    let _ = std::fs::create_dir_all(home);
-    let _ = std::fs::write(&mark, "");
+    let first = !mark.exists();
     let items = found(home);
-    if items.is_empty() {
+    let (new, all) = offered(home, &items);
+    let _ = std::fs::create_dir_all(home);
+    let _ = std::fs::write(&mark, all.join("\n") + "\n");
+    if new.is_empty() {
         return;
     }
-    let mut from: Vec<&str> = items.iter().map(Item::from).collect();
+    let mut from: Vec<&str> = new.iter().map(|i| i.from()).collect();
+    from.sort();
     from.dedup();
+    if !first {
+        let names: Vec<String> = new
+            .iter()
+            .map(|i| {
+                i.label()
+                    .split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .trim_end_matches(':')
+                    .to_string()
+            })
+            .collect();
+        eprintln!(
+            "\n  new in {}: {} (pacwiz import brings them over)",
+            from.join(", "),
+            names.join(", ")
+        );
+        return;
+    }
     eprintln!(
         "\n  found {} thing(s) pacwiz could use in {}: memories, MCP servers, keys.",
-        items.len(),
+        new.len(),
         from.join(", ")
     );
     if crate::sys::ask("  look through them now? (later: pacwiz import)") {
