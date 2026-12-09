@@ -24,6 +24,7 @@ The package manager works on its own, with no AI. With a model, you can also ask
 - **Stop working in the wrong copy of a repository.** With the same project cloned in several places, `pacwiz repos` says which copy is current and which are behind or hold unpushed work. `pacwiz repos guard` adds a check that stops a push from a stale copy.
 - **Check a statistical claim with real code.** `pacwiz que "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` has a model run both and answer with the numbers and the code that produced them. Every step is kept, and `pacwiz replay` runs it again after a package update to show what changed.
 - **Analyse a data file without handing your machine to a model.** `pacwiz que --data survey.csv "..."` runs the model's code in a sandbox: it writes only to its lab, cannot read your credentials, and reaches no website you have not allowed.
+- **Check a name before you publish.** `pacwiz name mylib` asks 33 registries and distributions at once (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, the AUR, Nixpkgs, Docker Hub, GitHub and more) and says where the name is taken and where it is free. A registry that does not answer is reported as such, never as free.
 - **Give other agents the same tools, safely.** `pacwiz serve` offers pacwiz's tools to Claude Code, Codex, Cursor and any MCP client, with the same sandbox and the same checks on text from outside.
 
 ## Install

@@ -30,6 +30,7 @@ usage:
   pacwiz run [FILE|-]                              run R code in a new lab
   pacwiz replay LAB                                re-run a lab, report what changed
   pacwiz labs                                      list labs
+  pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz add PKG...                                install where packages usually live, with dependencies:
                                                    R pkg, user/pkg, github:owner/repo; pypi:, npm:, crates:,
                                                    go:, gem:, maven:group:artifact:version
@@ -492,6 +493,14 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 ExitCode::from(1)
             })
+        }
+        "name" => {
+            let mut a = o.rest.clone();
+            if o.json {
+                a.push("--json".into());
+            }
+            println!("{}", pacwiz::names::cli(&a)?);
+            Ok(ExitCode::SUCCESS)
         }
         "labs" => {
             let mut v: Vec<_> = std::fs::read_dir(h.join("labs"))

@@ -27,6 +27,7 @@ pub mod lab;
 pub mod llock;
 pub mod mcp;
 pub mod mcpc;
+pub mod names;
 pub mod ollama;
 pub mod pkgs;
 pub mod poly;
