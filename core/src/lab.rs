@@ -560,6 +560,68 @@ pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
     Ok((rep, same))
 }
 
+/// Cells a spreadsheet would run as a formula (CSV injection), in the CSV and TSV files under `dir`
+/// changed since `since`: text starting with = + - @ (not a plain number), a tab or a carriage
+/// return. Opened in Excel or LibreOffice, `=HYPERLINK(...)` or `=cmd|...` acts. Each finding is
+/// "file: cell"; at most a few per file, and large files are read only in part.
+pub fn formula_cells(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
+    fn risky(c: &str) -> bool {
+        let c = c.trim_matches('"');
+        let Some(f) = c.chars().next() else {
+            return false;
+        };
+        match f {
+            '=' | '@' | '\t' | '\r' => c.len() > 1,
+            '+' | '-' => c.len() > 1 && c.trim().parse::<f64>().is_err(),
+            _ => false,
+        }
+    }
+    let mut out = vec![];
+    let mut stack = vec![(dir.to_path_buf(), 0)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                if depth < 3 && !p.ends_with("node_modules") && !p.ends_with("lib") {
+                    stack.push((p, depth + 1));
+                }
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "csv" | "tsv") || m.modified().map_or(true, |t| t < since) {
+                continue;
+            }
+            let Ok(f) = fs::File::open(&p) else { continue };
+            let sep = if ext == "tsv" { '\t' } else { ',' };
+            let mut found = vec![];
+            for line in std::io::BufRead::lines(std::io::BufReader::new(f.take(20 << 20)))
+                .map_while(Result::ok)
+                .take(100_000)
+            {
+                for cell in line.split(sep) {
+                    if risky(cell) && found.len() < 3 {
+                        found.push(cell.chars().take(60).collect::<String>());
+                    }
+                }
+                if found.len() >= 3 {
+                    break;
+                }
+            }
+            if !found.is_empty() {
+                let name = p.strip_prefix(dir).unwrap_or(&p).display().to_string();
+                out.push(format!("{name}: {}", found.join(" | ")));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

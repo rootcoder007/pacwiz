@@ -178,8 +178,18 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             if code.trim().is_empty() {
                 return ("no code given".into(), true);
             }
+            let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
             let o = crate::poly::run(lab, &s("lang"), &code);
-            (o.text(), !o.ok())
+            let mut text = o.text();
+            // a spreadsheet runs some cells as formulas: say so before anyone opens the file
+            let f = crate::lab::formula_cells(&lab.dir, since);
+            if !f.is_empty() {
+                text.push_str(&format!(
+                    "\n[pacwiz: files this step wrote have cells a spreadsheet would run as formulas; open them as text, or prefix those cells with a quote: {}]",
+                    f.join("; ")
+                ));
+            }
+            (text, !o.ok())
         }
         "skill" => match crate::skills::read(&crate::lab::home(), &s("name")) {
             Ok(t) => (t, false),
@@ -321,6 +331,37 @@ fn find(q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formulas_in_written_csv_files_are_found() {
+        let d = std::env::temp_dir().join(format!("pacwiz-csv-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        std::fs::write(d.join("out/ok.csv"), "a,b\n-3.5,+2\n1e3,text\n").unwrap();
+        std::fs::write(
+            d.join("out/bad.csv"),
+            "name,v\nx,=HYPERLINK(\"http://e.x\")\ny,@SUM(A1)\nz,-cmd|' /C calc'!A0\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.tsv"), "a\t=1+1\n").unwrap();
+        let f = crate::lab::formula_cells(&d, t0);
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(
+            f.iter().any(|x| x.starts_with("out/bad.csv")
+                && x.contains("HYPERLINK")
+                && x.contains("@SUM")
+                && x.contains("cmd|")),
+            "{f:?}"
+        );
+        assert!(f.iter().any(|x| x.starts_with("t.tsv")), "{f:?}");
+        // files from before the step are not this step's
+        assert!(crate::lab::formula_cells(
+            &d,
+            std::time::SystemTime::now() + std::time::Duration::from_secs(60)
+        )
+        .is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     #[test]
     fn install_offered_only_when_allowed() {

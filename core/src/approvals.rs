@@ -284,12 +284,36 @@ fn verdict(
         eprintln!("  why this is asked: {why}");
     }
     if crate::sys::ask("  allow it?") {
+        fatigue(true);
         (Ok(()), "you", why)
     } else {
+        fatigue(false);
         let e =
             "the user declined this step; say what you wanted to do and why, or try another way";
         (Err(e.into()), "you", why)
     }
+}
+
+/// Yes after yes stops being a decision: after every FATIGUE approvals in a row, a note says so
+/// and how to read what was allowed. A no starts the count again.
+pub const FATIGUE: u32 = 5;
+static IN_A_ROW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Count an answer; true when this yes is the one the note follows.
+pub fn fatigue(yes: bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !yes {
+        IN_A_ROW.store(0, Relaxed);
+        return false;
+    }
+    let n = IN_A_ROW.fetch_add(1, Relaxed) + 1;
+    let note = n.is_multiple_of(FATIGUE);
+    if note {
+        eprintln!(
+            "  note: that is {n} steps allowed in a row. Read each one before saying yes: a fooled model asks too. Every step and its code are in the lab (decisions.jsonl), and pacwiz audit shows what was allowed."
+        );
+    }
+    note
 }
 
 /// permission: the model asks for network, installs, --here or updates. A yes turns it on
@@ -432,6 +456,16 @@ mod tests {
             "the sandbox handles network"
         );
         assert!(risks("install", &json!({"pkgs": ["x"]}), false).is_empty());
+    }
+
+    #[test]
+    fn a_note_after_every_five_yes_in_a_row() {
+        fatigue(false);
+        let notes: Vec<bool> = (0..11).map(|_| fatigue(true)).collect();
+        assert_eq!(notes.iter().filter(|n| **n).count(), 2, "{notes:?}");
+        assert!(notes[4] && notes[9]);
+        assert!(!fatigue(false));
+        assert!(!fatigue(true), "a no starts the count again");
     }
 
     #[test]
