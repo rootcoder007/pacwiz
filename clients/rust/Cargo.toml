@@ -4,14 +4,14 @@ name = "pacwiz-client"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
-license = "BSD-3-Clause OR Apache-2.0"
+license = "GPL-2.0-or-later"
 description = "Rust client for the pacwiz program: an AI package manager and research agent"
 repository = "https://github.com/rootcoder007/pacwiz"
 documentation = "https://pacwiz.crimlab.dev/manual/rust/"
 readme = "README.md"
 keywords = ["llm", "mcp", "r", "agent", "reproducibility"]
 categories = ["science", "development-tools"]
-include = ["src/**", "tests/**", "README.md", "LICENSE-BSD", "LICENSE-APACHE"]
+include = ["src/**", "tests/**", "README.md", "COPYING"]
 
 [lib]
 name = "pacwiz"
