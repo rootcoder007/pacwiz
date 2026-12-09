@@ -157,7 +157,7 @@ pub fn files(e: &Env, lab: &str) -> Vec<(String, String)> {
             "r" => format!("Rscript {f}"),
             other => format!("echo \"step {n} ({other}): run {f} with its own toolchain\""),
         };
-        run.push_str(&format!("echo \"== step {n}\"\n{cmd} || echo \"(step {n} failed when it ran too, or fails here)\"\n"));
+        run.push_str(&format!("echo \"== step {n}\"\n{cmd} || echo \"(step {n} failed when it ran too, or fails here)\"\necho\n"));
     }
     out.push(("run.sh".into(), run));
     for (n, lang, code) in &e.steps {
