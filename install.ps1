@@ -4,7 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $repo = 'rootcoder007/pacwiz'
 $version = if ($env:PACWIZ_VERSION) { $env:PACWIZ_VERSION } else { 'latest' }
-$arch = if ([Environment]::Is64BitOperatingSystem) { 'x86_64' } else { throw 'pacwiz needs 64-bit Windows' }
+if (-not [Environment]::Is64BitOperatingSystem) { throw 'pacwiz needs 64-bit Windows' }
+# ARM64 Windows: the native build (an x64 PowerShell there may report AMD64, so the CPU name counts)
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_IDENTIFIER -match 'ARM') { 'aarch64' } else { 'x86_64' }
 $asset = "pacwiz-windows-$arch.exe"
 $url = switch ($version) {
   'latest' { "https://github.com/$repo/releases/latest/download/$asset" }

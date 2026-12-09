@@ -19,6 +19,9 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own environment), node (an ES module with the lab's node_modules), rust (src/main.rs of the lab's cargo project), go (main.go of the lab's module), ruby, or java (a class Main, or statements that become its main method). Nothing persists between calls: load packages and data in every call. Print only what you need. The code has no network, except the sites the user listed (the hosts setting) or allowed: use data from installed packages or local files, and if you need a download, call permission with what=host and the site.",
                "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "typescript", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
+    v.push(json!({"name": "names",
+           "description": "Is a name free for a new library or program? Asks 33 registries and distributions at once (crates.io, PyPI, npm, CRAN, Bioconductor, r-universe, RubyGems, Maven Central, NuGet, Hex, pub.dev, Hackage, conda-forge, Homebrew, Debian, Fedora, Arch, the AUR, Alpine, Nixpkgs, Snap, Scoop, Chocolatey, vcpkg, Docker Hub, GitHub and more) and says where it is taken, where it is free, and which gave no answer.",
+           "schema": obj(json!({"name": {"type": "string", "description": "the name to check: letters, digits, . - _"}}), &["name"])}));
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from pacwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
            "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
@@ -145,6 +148,10 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
                 Err(e) => (format!("search failed: {e}"), true),
             }
         }
+        "names" => match crate::names::check(&s("name")) {
+            Ok(a) => (crate::names::report(&s("name"), &a, 0.0), false),
+            Err(e) => (e, true),
+        },
         "find" => match find(&s("query")) {
             Ok(t) => (t, false),
             Err(e) => (format!("search failed: {e}"), true),
