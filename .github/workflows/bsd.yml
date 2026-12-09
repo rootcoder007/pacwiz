@@ -1,9 +1,10 @@
 name: bsd
 
 # The core on FreeBSD, OpenBSD and NetBSD: build with warnings as errors, then the tests (no
-# sandbox exists there, so labs run unconfined, as on any system without one). By hand until it
-# has passed once.
+# sandbox exists there, so labs run unconfined, as on any system without one).
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

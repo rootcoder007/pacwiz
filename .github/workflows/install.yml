@@ -1,8 +1,11 @@
 name: install
 
 # install.sh and install.ps1, as a user runs them, on Linux, macOS and Windows, from the dev
-# pre-release (no release yet), then the installed pacwiz. By hand until it has passed once.
+# pre-release (no release yet), then the installed pacwiz.
 on:
+  # daily, not on push: a push republishes the dev build these installers download
+  schedule:
+    - cron: "41 6 * * *"
   workflow_dispatch:
 
 permissions:
