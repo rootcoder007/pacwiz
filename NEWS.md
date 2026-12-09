@@ -11,4 +11,4 @@ The first release.
 - **Long questions:** the conversation is kept inside the model's context window by trimming old tool output and condensing, as Hermes and Claude Code do.
 - **Other agents:** `pacwiz import` brings over memories, MCP servers (project servers included), keys and the model from Claude Code, Claude Desktop, Codex, Hermes, Cursor and OpenCode. `pacwiz serve` gives other agents pacwiz's tools over MCP.
 - **Clients:** R, Python, TypeScript, Go, Java, C++ and Rust.
-- **Licence:** MIT OR Apache-2.0 (your choice of either); the benchmark results and data are CC BY-SA 4.0.
+- **Licence:** Apache-2.0 OR BSD-3-Clause OR MIT (your choice of any); the benchmark results and data are CC BY-SA 4.0.

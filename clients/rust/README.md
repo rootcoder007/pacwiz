@@ -14,4 +14,4 @@ let a = pacwiz::aye("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
 println!("{}", a["answer"]);
 ```
 
-Licence: MIT OR Apache-2.0 (see LICENSE-MIT, LICENSE-APACHE). Not published yet.
+Licence: Apache-2.0 OR BSD-3-Clause OR MIT (see LICENSE-APACHE, LICENSE-BSD, LICENSE-MIT). Not published yet.
