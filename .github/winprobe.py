@@ -1,40 +1,47 @@
 r"""Windows sandbox probe (run by .github/workflows/winprobe.yml, by hand only).
 
-Round 3 (12-09): R through pacwiz's own launcher, which now gives R's folders drive letters of
-their own inside the app container (winbox.rs, Letters). Rounds 1-2 showed R cannot start there
-from its real paths, and that it starts under a letter whose root is R's folder.
-Checks: R starts and loads packages; a script file in the lab runs; a package library in the lab
-and the runner's user library (R_LIBS_USER) work; no drive letter is left behind.
+Round 4 (12-09): R through a lab (pacwiz call run), as the R client does. The R client's replay
+found the sandboxed run of cat(median(mtcars$mpg)) printed nothing, though it exited 0, while
+R run straight through the launcher (round 3) prints. A lab run differs in three ways: --vanilla,
+a wrapper that source()s the code file by its C:\ path (not rewritten to a drive letter), and
+output without a final newline. Each is tried on its own here, with everything R returns shown.
 usage: python winprobe.py PACWIZ_EXE
 """
-import ctypes, json, os, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 B = sys.argv[1]
-lab = Path(tempfile.mkdtemp(prefix="probe-"))
-(lab / "lib").mkdir()
-(lab / "t.R").write_text("x <- median(mtcars$mpg); cat('script ok', x, '\\n'); cat('libs', .libPaths(), sep = '\\n')\n")
-env = dict(os.environ, PACWIZ_HOME=str(lab / "home"), R_LIBS=str(lab / "lib"))
-pol = json.dumps({"write": [str(lab)], "net": False})
-drives = lambda: ctypes.windll.kernel32.GetLogicalDrives()
-
-
-def box(*argv):
-    r = subprocess.run([B, "__sandbox", pol, "--", *argv], capture_output=True, text=True, env=env, cwd=lab)
-    return r.returncode, (r.stdout + r.stderr).strip()
-
-
-before = drives()
+home = Path(tempfile.mkdtemp(prefix="probe-"))
+env = dict(os.environ, PACWIZ_HOME=str(home / "pw"), PACWIZ_APPROVALS="off")
 ok = True
-for what, argv in [
-    ("R starts and loads stats", ["Rscript", "-e", "library(stats); library(utils); cat('R ok', R.home(), '\\n')"]),
-    ("a script file in the lab", ["Rscript", str(lab / "t.R")]),
+
+
+def call(code):
+    r = subprocess.run([B, "call", "run", json.dumps({"lang": "r", "code": code})], capture_output=True, text=True, env=env)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"text": r.stdout + r.stderr, "error": True}
+
+
+for what, code, want in [
+    ("cat, no newline (the R client's step)", "cat(median(mtcars$mpg))", "19.2"),
+    ("cat with a newline", "cat(median(mtcars$mpg), '\\n')", "19.2"),
+    ("print", "print(6 * 7)", "42"),
+    ("message (stderr)", "message('to stderr')", "to stderr"),
 ]:
-    code, out = box(*argv)
-    good = code == 0 and "ok" in out and "Error" not in out
+    j = call(code)
+    good = want in j.get("text", "") and not j.get("error")
     ok &= good
-    print(("PASS " if good else "FAIL ") + what + "\n" + "\n".join("    " + l for l in out.splitlines()[-12:]))
-after = drives()
-print("drive letters left behind:", "none" if after == before else bin(after & ~before))
-ok &= after == before
+    print(("PASS " if good else "FAIL ") + what)
+    print("    " + json.dumps(j.get("text", ""))[:600])
+# the same lab files, run straight through the launcher, with and without --vanilla
+lab = next((home / "pw" / "labs").iterdir(), None)
+if lab:
+    wrap = sorted(lab.glob("*-run.run.R"))[0]
+    pol = json.dumps({"write": [str(lab)], "net": False})
+    for args in (["--vanilla", str(wrap)], [str(wrap)]):
+        r = subprocess.run([B, "__sandbox", pol, "--", "Rscript", *args], capture_output=True, text=True, env=env, cwd=lab)
+        print("launcher", args[0], "| exit", r.returncode, "| out", json.dumps(r.stdout)[:300], "| err", json.dumps(r.stderr)[-400:])
+    print("wrapper:", wrap.read_text()[:300])
 sys.exit(0 if ok else 1)
