@@ -1,6 +1,7 @@
 """Python client for the pacwiz program.
 
 Starts ``pacwiz serve`` and talks MCP (JSON-RPC lines on stdin/stdout). Standard library only.
+::
 
     from pacwiz import Pacwiz, que
     with Pacwiz() as j:
@@ -22,13 +23,25 @@ __all__ = ["Pacwiz", "Result", "Answer", "que", "bin_path"]
 
 
 def bin_path() -> str:
-    """The pacwiz program to run: $PACWIZ_CORE, else ``pacwiz`` on PATH."""
+    """The pacwiz program this client starts.
+
+    Returns:
+        The environment variable ``PACWIZ_CORE`` when it is set, else ``"pacwiz"``, found on
+        ``PATH``.
+    """
     return os.environ.get("PACWIZ_CORE") or "pacwiz"
 
 
 @dataclass(frozen=True)
 class Result:
-    """Text a tool returned and whether it reported an error."""
+    """What a tool returned.
+
+    Attributes:
+        text: The tool's output: for :meth:`Pacwiz.run`, what the R code printed, then its
+            messages, warnings and errors.
+        is_error: ``True`` when the tool reported a failure, such as an R error or an install
+            that was not allowed.
+    """
 
     text: str
     is_error: bool = False
@@ -36,7 +49,19 @@ class Result:
 
 @dataclass(frozen=True)
 class Answer:
-    """What ``pacwiz que --json`` returns."""
+    """A model's answer, from :func:`que`.
+
+    Attributes:
+        answer: The answer, in plain words.
+        model: The model that answered, as ``provider:model``.
+        lab: The id of the lab that keeps every step (``pacwiz replay LAB`` runs it again).
+        steps: How many model turns it took.
+        tokens_in: Tokens sent to the model, over all turns.
+        tokens_out: Tokens the model wrote.
+        cost_usd: The cost, when the provider reports it; else ``None``.
+        secs: Seconds from start to answer.
+        extra: Any other field pacwiz returned, kept as is.
+    """
 
     answer: str
     model: str = ""
@@ -50,7 +75,25 @@ class Answer:
 
 
 class Pacwiz:
-    """One running ``pacwiz serve`` with its own lab. Use as a context manager."""
+    """A running ``pacwiz serve``, with a lab of its own.
+
+    Each instance starts one pacwiz process and talks to it over MCP (JSON-RPC lines on
+    stdin and stdout). Every call runs in that process's lab, so packages installed with
+    :meth:`install` are there for later :meth:`run` calls. Use it as a context manager, or
+    call :meth:`close`. Calls from several threads are serialised.
+
+    Args:
+        allow_install: Let :meth:`install` add packages to the lab's own library. Your own
+            libraries are never changed.
+
+    Raises:
+        RuntimeError: The program could not be started; see :func:`bin_path`.
+
+    Example:
+        >>> with Pacwiz() as p:                                  # doctest: +SKIP
+        ...     print(p.run("print(6 * 7)").text)
+        [1] 42
+    """
 
     def __init__(self, allow_install: bool = False) -> None:
         cmd = [bin_path(), "serve"] + (["--allow-install"] if allow_install else [])
@@ -79,28 +122,72 @@ class Pacwiz:
         return r.get("result")
 
     def tools(self) -> list[str]:
+        """The names of the tools this pacwiz offers, such as ``run``, ``find``, ``help``."""
         return [t["name"] for t in self._rpc("tools/list", {})["tools"]]
 
     def call(self, tool: str, args: dict) -> Result:
+        """Call any tool by name.
+
+        Args:
+            tool: A name from :meth:`tools`.
+            args: The tool's arguments, as its schema gives them.
+
+        Returns:
+            The tool's text and whether it reported an error.
+
+        Raises:
+            RuntimeError: The program closed, or refused the call (an unknown tool, for one).
+        """
         r = self._rpc("tools/call", {"name": tool, "arguments": args})
         content = r.get("content") or [{}]
         return Result(content[0].get("text", ""), bool(r.get("isError")))
 
     def run(self, code: str) -> Result:
-        """Run R code in a new R process inside the lab."""
+        """Run R code in a new R process inside the lab.
+
+        The process starts with ``--vanilla`` and the lab's library first on the library
+        path. An R error does not raise: it comes back with ``is_error`` set.
+
+        Args:
+            code: R code, one or more lines.
+
+        Returns:
+            What the code printed, then its messages, warnings and errors.
+        """
         return self.call("run", {"code": code})
 
     def find(self, query: str) -> Result:
+        """Search CRAN, r-universe and GitHub for R packages.
+
+        Args:
+            query: Words to search for, such as ``"negative binomial mixed model"``.
+        """
         return self.call("find", {"query": query})
 
     def help(self, pkg: str, topic: str = "") -> Result:
+        """Read a package's help: its index, or one topic.
+
+        Args:
+            pkg: The package name.
+            topic: A help topic, such as a function name; empty for the package's index.
+        """
         return self.call("help", {"pkg": pkg, "topic": topic})
 
     def install(self, *pkgs: str) -> Result:
-        """Add packages ("pkg", "user/pkg", "github:owner/repo") to the lab; needs allow_install."""
+        """Install packages into the lab's own library.
+
+        Args:
+            *pkgs: Package names: ``"pkg"`` (CRAN), ``"user/pkg"`` (r-universe) or
+                ``"github:owner/repo"``.
+
+        Returns:
+            The install log. Without ``allow_install=True`` the call is refused, with
+            ``is_error`` set.
+        """
         return self.call("install", {"pkgs": list(pkgs)})
 
     def close(self) -> None:
+        """Stop the pacwiz process and wait for it to exit. The lab is kept."""
         if self._p.stdin and not self._p.stdin.closed:
             self._p.stdin.close()
         self._p.wait()
@@ -115,7 +202,29 @@ class Pacwiz:
 
 
 def que(question: str, model: Optional[str] = None, allow_install: bool = False) -> Answer:
-    """Ask a model a question; ``model=None`` lets pacwiz choose."""
+    """Ask a model a research question; it answers by running code.
+
+    Runs ``pacwiz que --json``. The model writes and runs code in a new lab, in the
+    operating system's sandbox, and every step is kept there.
+
+    Args:
+        question: The question, in plain words.
+        model: ``provider:model``, such as ``"ollama:qwen3.5:4b"``, ``"anthropic"``,
+            ``"openai:gpt-5"``, ``"gemini"``, ``"deepseek"``, ``"openrouter"`` or
+            ``"claude"``. ``None`` lets pacwiz choose: the ``model`` setting, else the first
+            API key in the environment, Claude Code, then a local Ollama model.
+        allow_install: Let the model install packages into the lab's own library.
+
+    Returns:
+        The answer, with the model, lab, steps, tokens, cost and time.
+
+    Raises:
+        RuntimeError: pacwiz failed, for example with no model available.
+
+    Example:
+        >>> a = que("Median of mtcars$mpg?")                     # doctest: +SKIP
+        >>> a.answer, a.lab
+    """
     cmd = [bin_path(), "que", "--json", "-q"]
     if model:
         cmd += ["-m", model]
