@@ -1,5 +1,5 @@
-//! Bring over what other agents already know: Claude Code, Codex, Hermes Agent, Cursor and
-//! OpenCode.
+//! Bring over what other agents already know: Claude Code, Codex, Hermes Agent, Cursor, OpenCode,
+//! Gemini CLI and Antigravity.
 //!
 //! - memories: ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.hermes/memories/{MEMORY,USER}.md, copied
 //!   to PACWIZ_HOME/imported/ and shown to the model after its own notes;
@@ -9,6 +9,9 @@
 //! - the model, when pacwiz has none set: OpenCode's, Codex's or Hermes's.
 //!
 //! Cursor: its MCP servers (~/.cursor/mcp.json). OpenCode: also AGENTS.md and its local servers.
+//! Gemini CLI: ~/.gemini/GEMINI.md, the servers in ~/.gemini/settings.json and a project's
+//! .gemini/settings.json, and GEMINI_API_KEY from ~/.gemini/.env. Antigravity: the servers in
+//! ~/.gemini/config/mcp_config.json and a project's .agents/mcp_config.json (it shares GEMINI.md).
 //! Claude Desktop: its MCP servers (claude_desktop_config.json). Servers that belong to one project
 //! (Claude Code's per-project list, a project's .mcp.json or .cursor/mcp.json) are tied to that
 //! folder and start only when pacwiz runs inside it.
@@ -269,6 +272,7 @@ pub fn found(home: &Path) -> Vec<Item> {
             "opencode-AGENTS",
             h.join(".config/opencode/AGENTS.md"),
         ),
+        ("Gemini CLI", "gemini-GEMINI", h.join(".gemini/GEMINI.md")),
     ] {
         if let Some(text) = read(p) {
             let mine = imported_dir(home).join(format!("{name}.md"));
@@ -361,7 +365,12 @@ pub fn found(home: &Path) -> Vec<Item> {
         {
             mcp("Claude Code", tie(m));
         }
-        for (from, f) in [("Claude Code", ".mcp.json"), ("Cursor", ".cursor/mcp.json")] {
+        for (from, f) in [
+            ("Claude Code", ".mcp.json"),
+            ("Cursor", ".cursor/mcp.json"),
+            ("Gemini CLI", ".gemini/settings.json"),
+            ("Antigravity", ".agents/mcp_config.json"),
+        ] {
             if let Some(m) = read(Path::new(p).join(f))
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok())
                 .and_then(|j| j["mcpServers"].as_object().cloned())
@@ -387,11 +396,17 @@ pub fn found(home: &Path) -> Vec<Item> {
     {
         mcp("Claude Desktop", m);
     }
-    if let Some(m) = read(h.join(".cursor/mcp.json"))
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|j| j["mcpServers"].as_object().cloned())
-    {
-        mcp("Cursor", m);
+    for (from, f) in [
+        ("Cursor", ".cursor/mcp.json"),
+        ("Gemini CLI", ".gemini/settings.json"),
+        ("Antigravity", ".gemini/config/mcp_config.json"),
+    ] {
+        if let Some(m) = read(h.join(f))
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|j| j["mcpServers"].as_object().cloned())
+        {
+            mcp(from, m);
+        }
     }
     let opencode = ["opencode.json", "opencode.jsonc"]
         .iter()
@@ -430,9 +445,11 @@ pub fn found(home: &Path) -> Vec<Item> {
             });
         }
     };
-    if let Some(env) = read(h.join(".hermes/.env")) {
-        for (k, val) in env.lines().filter_map(|l| l.split_once('=')) {
-            key("Hermes", k.trim(), val);
+    for (from, f) in [("Hermes", ".hermes/.env"), ("Gemini CLI", ".gemini/.env")] {
+        if let Some(env) = read(h.join(f)) {
+            for (k, val) in env.lines().filter_map(|l| l.split_once('=')) {
+                key(from, k.trim().trim_start_matches("export "), val);
+            }
         }
     }
     if let Some(a) =
@@ -450,6 +467,8 @@ pub fn found(home: &Path) -> Vec<Item> {
             ("anthropic", "ANTHROPIC_API_KEY"),
             ("openai", "OPENAI_API_KEY"),
             ("openrouter", "OPENROUTER_API_KEY"),
+            ("google", "GEMINI_API_KEY"),
+            ("deepseek", "DEEPSEEK_API_KEY"),
         ] {
             if a[prov]["type"] == "api" {
                 if let Some(k) = a[prov]["key"].as_str() {
@@ -465,8 +484,12 @@ pub fn found(home: &Path) -> Vec<Item> {
             .and_then(|j| j["model"].as_str())
             .and_then(|m| {
                 let (p, name) = m.split_once('/')?;
-                matches!(p, "anthropic" | "openai" | "openrouter" | "ollama")
-                    .then(|| format!("{p}:{name}"))
+                let p = if p == "google" { "gemini" } else { p };
+                matches!(
+                    p,
+                    "anthropic" | "openai" | "openrouter" | "ollama" | "gemini" | "deepseek"
+                )
+                .then(|| format!("{p}:{name}"))
             });
         if let Some(m) = oc {
             v.push(Item::Model {
@@ -499,6 +522,10 @@ pub fn found(home: &Path) -> Vec<Item> {
                     "openrouter"
                 } else if p.starts_with("anthropic") {
                     "anthropic"
+                } else if p.starts_with("gemini") || p.starts_with("google") {
+                    "gemini"
+                } else if p.starts_with("deepseek") {
+                    "deepseek"
                 } else {
                     "openai"
                 };
@@ -544,7 +571,7 @@ pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
     let _ = std::fs::write(home.join(".import-offered"), all.join("\n") + "\n");
     if items.is_empty() {
         return Ok(
-            "nothing new to bring over from Claude Code, Claude Desktop, Codex, Hermes, Cursor or OpenCode".into(),
+            "nothing new to bring over from Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI or Antigravity".into(),
         );
     }
     let ask = !yes && crate::sys::interactive();
