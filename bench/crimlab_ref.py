@@ -28,8 +28,10 @@ need.add("testthat")
 base = {"stats", "utils", "methods", "graphics", "grDevices", "tools", "parallel", "splines", "grid", "stats4", "tcltk", "compiler", "datasets"}
 pkgs = sorted(where.get(p, p) for p in need - base)
 
+# a script, not a model, makes these calls, and on CI nobody is there to approve a step
 p = subprocess.Popen([jz, "serve", "--allow-install"], stdin=subprocess.PIPE,
-                     stdout=subprocess.PIPE, text=True, bufsize=1)
+                     stdout=subprocess.PIPE, text=True, bufsize=1,
+                     env={**__import__("os").environ, "PACWIZ_APPROVALS": "off"})
 n = 0
 def call(method, params=None):
     global n

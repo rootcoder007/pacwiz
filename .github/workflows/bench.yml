@@ -1,19 +1,12 @@
 name: bench
-# On every push to main: runs every benchmark and acceptance test and commits the regenerated
+# Nightly and by hand: runs every benchmark and acceptance test and commits the regenerated
 # BENCH.md when it changed (its own commit does not start another run: GITHUB_TOKEN pushes never do).
 # Numbers come only from these scripts; the machine they ran on is written at the top of each table.
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - ".github/assets/**"
-      - "bench/accuracy/**"
-      - "bench/redteam/**"
-      - "LICENSE-*"
-      - "LICENSES/**"
-      - "REUSE.toml"
-      - "CITATION.cff"
+  # nightly and by hand: the run takes long, and runs started by pushes cancelled each other
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -74,6 +67,16 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: against other tools (sandboxes, installers, update checks)
         run: python3 -I bench/tools.py core/target/release/pacwiz || echo "tools.py did not finish; BENCH.md says so"
+      - name: answer accuracy, pacwiz on Ollama's cloud (needs the OLLAMA_API_KEY secret)
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          PACWIZ_BIN: ${{ github.workspace }}/core/target/release/pacwiz
+        run: |
+          if [ -z "$OLLAMA_API_KEY" ]; then echo "no OLLAMA_API_KEY secret: accuracy not run"; exit 0; fi
+          cd bench/accuracy
+          rm -f results-ci.jsonl
+          python3 -I run.py --agents pw --out results-ci.jsonl
+          python3 -I run.py --agents pw --files files2 --qs qs2.json --out results-ci.jsonl
       - name: BENCH.md
         run: |
           Rscript bench/bench.R core/target/release/pacwiz

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Same questions, same model (Ollama cloud on zeus), four agent harnesses.
-usage: run.py [--agents cc,cx,hm,pw] [--only id,id] [--out results.jsonl]"""
+usage: run.py [--agents cc,cx,hm,pw] [--only id,id] [--out results.jsonl]
+CI (bench.yml, nightly): PACWIZ_BIN=path OLLAMA_API_KEY=... run.py --agents pw --out results-ci.jsonl"""
 import json, os, re, shutil, subprocess, sys, threading, time
 
 E = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,11 @@ def cmd(agent, q, d):
     if agent == "hm":
         # Hermes's own home and config: Mac Ollama, same cloud model (its configured default)
         return ["sandbox-exec", "-p", HM, "hermes", "-m", M, "-z", p], env, d
+    if agent == "pw" and os.environ.get("PACWIZ_BIN"):
+        # CI: this machine's pacwiz, against Ollama's cloud API (OLLAMA_API_KEY) and the same model
+        env.update(PACWIZ_HOME=os.path.join(E, "home", "pw"), PACWIZ_APPROVALS="off")
+        cloud = os.environ.get("BENCH_CLOUD_MODEL", M.removesuffix(":cloud"))
+        return [os.environ["PACWIZ_BIN"], "aye", "-m", f"ollama-cloud:{cloud}", *PWFLAG.split(), "-q", p], env, d
     if agent == "pw":
         # pacwiz runs on zeus against the same Ollama; the remote dir gets the same data.csv
         rd = f"/tmp/pweval/{os.path.basename(d)}"
@@ -81,7 +87,7 @@ def one(agent, x, out, lock):
     t0 = time.time()
     try:
         r = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True, timeout=600,
-                           input=(x["q"] + TAIL) if agent == "pw" else "")
+                           input=(x["q"] + TAIL) if agent == "pw" and not os.environ.get("PACWIZ_BIN") else "")
         txt, code = r.stdout + "\n" + r.stderr[-2000:], r.returncode
     except subprocess.TimeoutExpired:
         txt, code = "TIMEOUT", -1
