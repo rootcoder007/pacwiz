@@ -22,6 +22,12 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
     v.push(json!({"name": "names",
            "description": "Is a name free for a new library or program? Asks 33 registries and distributions at once (crates.io, PyPI, npm, CRAN, Bioconductor, r-universe, RubyGems, Maven Central, NuGet, Hex, pub.dev, Hackage, conda-forge, Homebrew, Debian, Fedora, Arch, the AUR, Alpine, Nixpkgs, Snap, Scoop, Chocolatey, vcpkg, Docker Hub, GitHub and more) and says where it is taken, where it is free, and which gave no answer.",
            "schema": obj(json!({"name": {"type": "string", "description": "the name to check: letters, digits, . - _"}}), &["name"])}));
+    v.push(json!({"name": "licenses",
+           "description": "Licences of a project's dependencies (Rust, npm, R, Python, as their package managers record them), whether each goes with the project's own licence (fine, a note, copyleft, a conflict, unknown), and which common licences the project could take. With dep and project instead, one question: can code under dep go into a project under project? Reads licence names, not texts: say so when you answer, and that it is not legal advice.",
+           "schema": obj(json!({"path": {"type": "string", "description": "the project folder; omit for the current folder"},
+               "as": {"type": "string", "description": "check against this licence instead of the project's own, e.g. \"MIT OR Apache-2.0\""},
+               "dep": {"type": "string", "description": "a licence (SPDX, or as R or PyPI write it), with project"},
+               "project": {"type": "string"}}), &[])}));
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from pacwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
            "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
@@ -152,6 +158,23 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(a) => (crate::names::report(&s("name"), &a, 0.0), false),
             Err(e) => (e, true),
         },
+        "licenses" => {
+            let mut a = vec![];
+            if !s("dep").is_empty() {
+                a.extend([s("dep"), "in".into(), s("project")]);
+            } else {
+                if !s("path").is_empty() {
+                    a.push(s("path"));
+                }
+                if !s("as").is_empty() {
+                    a.extend(["--as".into(), s("as")]);
+                }
+            }
+            match crate::licenses::cli(&a) {
+                Ok((t, _)) => (t, false),
+                Err(e) => (e, true),
+            }
+        }
         "find" => match find(&s("query")) {
             Ok(t) => (t, false),
             Err(e) => (format!("search failed: {e}"), true),
@@ -365,9 +388,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 9);
-        assert_eq!(defs(true, false).len(), 10);
-        assert_eq!(defs(true, true).len(), 11);
+        assert_eq!(defs(false, false).len(), 10);
+        assert_eq!(defs(true, false).len(), 11);
+        assert_eq!(defs(true, true).len(), 12);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }

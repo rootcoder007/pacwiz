@@ -22,6 +22,7 @@ fn conformance_and_que() {
             "help",
             "run",
             "names",
+            "licenses",
             "skill",
             "updates",
             "repos",
