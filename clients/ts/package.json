@@ -10,11 +10,14 @@
   },
   "scripts": {
     "test": "node --test --experimental-strip-types pacwiz.test.ts",
-    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node pacwiz.ts pacwiz.test.ts"
+    "check": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext --allowImportingTsExtensions --types node pacwiz.ts pacwiz.test.ts",
+    "docs": "typedoc --treatWarningsAsErrors --readme README.md --out docs pacwiz.ts"
   },
   "devDependencies": {
     "typescript": "^5.9.0",
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.0.0",
+    "typedoc": "^0.28.0"
   },
-  "private": true
+  "private": true,
+  "homepage": "https://pacwiz.crimlab.dev/api/ts/"
 }

@@ -1,17 +1,59 @@
-// TypeScript client for the pacwiz program: starts `pacwiz serve` and talks MCP over stdio.
-// Node 22.6+ runs this .ts file directly; any TypeScript build works too. No dependencies.
+/**
+ * TypeScript client for the pacwiz program: it starts `pacwiz serve` and talks MCP over stdio.
+ * Node 22.6+ runs this .ts file directly; any TypeScript build works too. No dependencies.
+ *
+ * @packageDocumentation
+ */
 import { spawn, execFile, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { createInterface, type Interface } from "node:readline";
 
-export interface Result { text: string; isError: boolean }
-export interface Answer {
-  answer: string; model: string; lab: string; steps: number;
-  tokens_in: number; tokens_out: number; cost_usd: number | null; secs: number;
+/** What a tool returned. */
+export interface Result {
+  /** The tool's output: for {@link Pacwiz.run}, what the R code printed, then its messages, warnings and errors. */
+  text: string;
+  /** True when the tool reported a failure, such as an R error or an install that was not allowed. */
+  isError: boolean;
 }
 
+/** A model's answer, from {@link que}. */
+export interface Answer {
+  /** The answer, in plain words. */
+  answer: string;
+  /** The model that answered, as `provider:model`. */
+  model: string;
+  /** The id of the lab that keeps every step (`pacwiz replay LAB` runs it again). */
+  lab: string;
+  /** How many model turns it took. */
+  steps: number;
+  /** Tokens sent to the model, over all turns. */
+  tokens_in: number;
+  /** Tokens the model wrote. */
+  tokens_out: number;
+  /** The cost in US dollars, when the provider reports it. */
+  cost_usd: number | null;
+  /** Seconds from start to answer. */
+  secs: number;
+}
+
+/** The pacwiz program this client starts: `PACWIZ_CORE`, else `pacwiz` on `PATH`. */
 export const bin = (): string => process.env.PACWIZ_CORE || "pacwiz";
 
+/**
+ * A running `pacwiz serve`, with a lab of its own.
+ *
+ * Every call runs in that lab, so packages added with {@link Pacwiz.install} are there for
+ * later {@link Pacwiz.run} calls. Create one with {@link Pacwiz.start}, and {@link Pacwiz.close}
+ * it when done.
+ *
+ * @example
+ * ```ts
+ * import { Pacwiz } from "pacwiz";
+ * const p = await Pacwiz.start();
+ * console.log((await p.run("print(6 * 7)")).text);   // [1] 42
+ * await p.close();
+ * ```
+ */
 export class Pacwiz {
   private proc: ChildProcessByStdio<Writable, Readable, null>;
   private lines: Interface;
@@ -28,7 +70,13 @@ export class Pacwiz {
     });
   }
 
-  /** Start `pacwiz serve` and complete the MCP handshake. */
+  /**
+   * Start `pacwiz serve` and complete the MCP handshake.
+   *
+   * @param allowInstall - Let {@link Pacwiz.install} add packages to the lab's own library.
+   *   Your own libraries are never changed.
+   * @throws Error when the program cannot be started; see {@link bin}.
+   */
   static async start(allowInstall = false): Promise<Pacwiz> {
     const j = new Pacwiz(allowInstall);
     await new Promise<void>((ok, bad) => {
@@ -47,26 +95,74 @@ export class Pacwiz {
     });
   }
 
+  /** The names of the tools this pacwiz offers, such as `run`, `find` and `help`. */
   async tools(): Promise<string[]> {
     return (await this.rpc("tools/list", {})).tools.map((t: { name: string }) => t.name);
   }
 
+  /**
+   * Call any tool by name.
+   *
+   * @param tool - A name from {@link Pacwiz.tools}.
+   * @param args - The tool's arguments, as its schema gives them.
+   * @throws Error when pacwiz refuses the call, for example an unknown tool.
+   */
   async call(tool: string, args: object): Promise<Result> {
     const r = await this.rpc("tools/call", { name: tool, arguments: args });
     return { text: r.content?.[0]?.text ?? "", isError: !!r.isError };
   }
 
-  run(code: string) { return this.call("run", { code }); }
-  find(query: string) { return this.call("find", { query }); }
-  help(pkg: string, topic = "") { return this.call("help", { pkg, topic }); }
-  install(...pkgs: string[]) { return this.call("install", { pkgs }); }
+  /**
+   * Run R code in a new R process inside the lab (`--vanilla`, the lab's library first).
+   * An R error does not throw: it comes back with `isError` set.
+   *
+   * @param code - R code, one or more lines.
+   */
+  run(code: string): Promise<Result> { return this.call("run", { code }); }
 
+  /**
+   * Search CRAN, r-universe and GitHub for R packages.
+   *
+   * @param query - Words to search for, such as `"negative binomial mixed model"`.
+   */
+  find(query: string): Promise<Result> { return this.call("find", { query }); }
+
+  /**
+   * Read a package's help: its index, or one topic.
+   *
+   * @param pkg - The package name.
+   * @param topic - A help topic, such as a function name; empty for the index.
+   */
+  help(pkg: string, topic = ""): Promise<Result> { return this.call("help", { pkg, topic }); }
+
+  /**
+   * Install packages into the lab's own library. Refused, with `isError` set, unless the
+   * instance was started with `allowInstall`.
+   *
+   * @param pkgs - `"pkg"` (CRAN), `"user/pkg"` (r-universe) or `"github:owner/repo"`.
+   */
+  install(...pkgs: string[]): Promise<Result> { return this.call("install", { pkgs }); }
+
+  /** Stop the pacwiz process and wait for it to exit. The lab is kept. */
   close(): Promise<void> {
     return new Promise((ok) => { this.proc.once("exit", () => ok()); this.proc.stdin.end(); });
   }
 }
 
-/** Ask a model a question; model undefined lets pacwiz choose. */
+/**
+ * Ask a model a research question; it answers by running code.
+ *
+ * Runs `pacwiz que --json`. The model writes and runs code in a new lab, in the operating
+ * system's sandbox, and every step is kept there.
+ *
+ * @param question - The question, in plain words.
+ * @param model - `provider:model`, such as `"ollama:qwen3.5:4b"`, `"anthropic"`,
+ *   `"openai:gpt-5"`, `"gemini"`, `"deepseek"`, `"openrouter"` or `"claude"`. Left out,
+ *   pacwiz uses its `model` setting, else the first API key in the environment, Claude Code,
+ *   then a local Ollama model.
+ * @param allowInstall - Let the model install packages into the lab's own library.
+ * @throws Error when pacwiz fails, for example with no model available.
+ */
 export function que(question: string, model?: string, allowInstall = false): Promise<Answer> {
   const args = ["que", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), question];
   return new Promise((ok, bad) =>
