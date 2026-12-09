@@ -3,10 +3,10 @@
 Starts ``pacwiz serve`` and talks MCP (JSON-RPC lines on stdin/stdout). Standard library only.
 ::
 
-    from pacwiz import Pacwiz, que
+    from pacwiz import Pacwiz, aye
     with Pacwiz() as j:
         print(j.run("summary(lm(mpg ~ wt, mtcars))").text)
-    print(que("Do lm() and glm() agree on mpg ~ wt?").answer)
+    print(aye("Do lm() and glm() agree on mpg ~ wt?").answer)
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 __version__ = "0.1.0"
-__all__ = ["Pacwiz", "Result", "Answer", "que", "bin_path"]
+__all__ = ["Pacwiz", "Result", "Answer", "aye", "bin_path"]
 
 
 def bin_path() -> str:
@@ -49,7 +49,7 @@ class Result:
 
 @dataclass(frozen=True)
 class Answer:
-    """A model's answer, from :func:`que`.
+    """A model's answer, from :func:`aye`.
 
     Attributes:
         answer: The answer, in plain words.
@@ -201,10 +201,10 @@ class Pacwiz:
         self.close()
 
 
-def que(question: str, model: Optional[str] = None, allow_install: bool = False) -> Answer:
+def aye(question: str, model: Optional[str] = None, allow_install: bool = False) -> Answer:
     """Ask a model a research question; it answers by running code.
 
-    Runs ``pacwiz que --json``. The model writes and runs code in a new lab, in the
+    Runs ``pacwiz aye --json``. The model writes and runs code in a new lab, in the
     operating system's sandbox, and every step is kept there.
 
     Args:
@@ -222,17 +222,17 @@ def que(question: str, model: Optional[str] = None, allow_install: bool = False)
         RuntimeError: pacwiz failed, for example with no model available.
 
     Example:
-        >>> a = que("Median of mtcars$mpg?")                     # doctest: +SKIP
+        >>> a = aye("Median of mtcars$mpg?")                     # doctest: +SKIP
         >>> a.answer, a.lab
     """
-    cmd = [bin_path(), "que", "--json", "-q"]
+    cmd = [bin_path(), "aye", "--json", "-q"]
     if model:
         cmd += ["-m", model]
     if allow_install:
         cmd.append("--allow-install")
     out = subprocess.run(cmd + [question], capture_output=True, text=True, encoding="utf-8")
     if out.returncode != 0:
-        raise RuntimeError(f"pacwiz que failed: {out.stderr.strip()}")
+        raise RuntimeError(f"pacwiz aye failed: {out.stderr.strip()}")
     d = json.loads(out.stdout)
     known = {k: d.pop(k) for k in list(d) if k in Answer.__dataclass_fields__ and k != "extra"}
     return Answer(**known, extra=d)

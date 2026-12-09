@@ -17,7 +17,7 @@
 //
 // # Asking a model
 //
-// [Que] asks a research question. The model writes and runs the code in the operating
+// [Aye] asks a research question. The model writes and runs the code in the operating
 // system's sandbox and every step is kept. Models: Ollama on this or another machine
 // (OLLAMA_HOST), Ollama Cloud, Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, any
 // OpenAI-compatible server, or Claude Code. `pacwiz setup` in a terminal sets a model and keys
@@ -27,5 +27,5 @@
 //
 //   - PACWIZ_CORE: the pacwiz program; else pacwiz on PATH.
 //   - PACWIZ_HOME: where labs and settings are kept.
-//   - PACWIZ_MODEL: the model, as in [Que].
+//   - PACWIZ_MODEL: the model, as in [Aye].
 package pacwiz

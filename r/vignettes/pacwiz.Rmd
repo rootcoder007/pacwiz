@@ -25,7 +25,7 @@ It asks first, and checks the download against its published checksum.
 
 ## A model
 
-`que()` needs a model. Any of these works; run `pacwiz setup` in a terminal to choose one, or
+`aye()` needs a model. Any of these works; run `pacwiz setup` in a terminal to choose one, or
 pass `model =`:
 
 - Ollama on your machine (free and private): install Ollama, then `ollama pull qwen3.5:4b`.
@@ -66,7 +66,7 @@ e$messages
 
 
 ``` r
-a <- que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?",
+a <- aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?",
          model = "ollama:deepseek-v4.1-flash:cloud")
 a
 ```
@@ -111,7 +111,7 @@ To let it install packages, into the lab's own library and never yours:
 
 
 ``` r
-b <- que("Use the moments package to compute the skewness and kurtosis of mtcars$mpg.",
+b <- aye("Use the moments package to compute the skewness and kurtosis of mtcars$mpg.",
          model = "ollama:deepseek-v4.1-flash:cloud", install = TRUE)
 b
 ```

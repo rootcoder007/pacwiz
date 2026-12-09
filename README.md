@@ -22,8 +22,8 @@ The package manager works on its own, with no AI. With a model, you can also ask
 - **Set up a project in several languages at once.** `pacwiz add fixest pypi:polars npm:typescript` installs each package where its own language expects it, with its dependencies.
 - **Keep a whole machine up to date.** `pacwiz up` asks the 24 package managers it knows what is out of date (Homebrew, apt, apk, npm, uv, cargo, R, winget and Scoop among them), and checks the git clones and GitHub installs that no manager tracks. `pacwiz up --apply` updates them.
 - **Stop working in the wrong copy of a repository.** With the same project cloned in several places, `pacwiz repos` says which copy is current and which are behind or hold unpushed work. `pacwiz repos guard` adds a check that stops a push from a stale copy.
-- **Check a statistical claim with real code.** `pacwiz que "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` has a model run both and answer with the numbers and the code that produced them. Every step is kept, and `pacwiz replay` runs it again after a package update to show what changed.
-- **Analyse a data file without handing your machine to a model.** `pacwiz que --data survey.csv "..."` runs the model's code in a sandbox: it writes only to its lab, cannot read your credentials, and reaches no website you have not allowed.
+- **Check a statistical claim with real code.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` has a model run both and answer with the numbers and the code that produced them. Every step is kept, and `pacwiz replay` runs it again after a package update to show what changed.
+- **Analyse a data file without handing your machine to a model.** `pacwiz aye --data survey.csv "..."` runs the model's code in a sandbox: it writes only to its lab, cannot read your credentials, and reaches no website you have not allowed.
 - **Check a name before you publish.** `pacwiz name mylib` asks 33 registries and distributions at once (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, the AUR, Nixpkgs, Docker Hub, GitHub and more) and says where the name is taken and where it is free. A registry that does not answer is reported as such, never as free.
 - **Give other agents the same tools, safely.** `pacwiz serve` offers pacwiz's tools to Claude Code, Codex, Cursor and any MCP client, with the same sandbox and the same checks on text from outside.
 
@@ -77,10 +77,10 @@ pacwiz repos guard                                     # refuse pushes from a co
 The model has the package manager's tools too: `find` (search the registries), `install`, `updates` (what is out of date), `update` and `repos`. Ask in plain words:
 
 ```sh
-pacwiz que --here --allow-install "install fixest and polars"
-pacwiz que "what is out of date on this machine?"
-pacwiz que --allow-update "update npm and brew"
-pacwiz que "which copy of pacwiz is the current one?"
+pacwiz aye --here --allow-install "install fixest and polars"
+pacwiz aye "what is out of date on this machine?"
+pacwiz aye --allow-update "update npm and brew"
+pacwiz aye "which copy of pacwiz is the current one?"
 ```
 
 - **Where installs go.** Without `--here`, the model installs into the question's lab, and your own libraries stay as they are. With `--here`, it installs where packages usually live, as `pacwiz add` does.
@@ -107,9 +107,9 @@ pacwiz offers this the first time you open it, and mentions anything new later.
 Then ask:
 
 ```sh
-pacwiz que "Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?"
-pacwiz que --data sales.csv "Which region grew fastest last year?"
-pacwiz que --allow-install "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"
+pacwiz aye "Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?"
+pacwiz aye --data sales.csv "Which region grew fastest last year?"
+pacwiz aye --allow-install "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"
 pacwiz                     # the interactive screen: one question after another
 ```
 
@@ -146,7 +146,7 @@ codex mcp add pacwiz -- pacwiz serve       # Codex
 remotes::install_github("rootcoder007/pacwiz", subdir = "r")
 pacwiz::install_core()     # the pacwiz program, if it is not on your PATH
 library(pacwiz)
-que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
+aye("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
 run("summary(lm(mpg ~ wt, mtcars))")
 ```
 

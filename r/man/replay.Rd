@@ -7,7 +7,7 @@
 replay(lab)
 }
 \arguments{
-\item{lab}{A lab id from \code{\link[=labs]{labs()}} (or the \code{lab} of a \code{\link[=que]{que()}} result), or a lab folder.}
+\item{lab}{A lab id from \code{\link[=labs]{labs()}} (or the \code{lab} of a \code{\link[=aye]{aye()}} result), or a lab folder.}
 }
 \value{
 Invisibly, \code{TRUE} when every output was the same. The report is printed.
@@ -18,7 +18,7 @@ changed: a check that the answer still holds, for example after a package update
 }
 \examples{
 \dontrun{
-a <- que("Median of mtcars$mpg?")
+a <- aye("Median of mtcars$mpg?")
 replay(a$lab)
 }
 }

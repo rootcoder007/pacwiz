@@ -34,9 +34,9 @@ Packages go into the lab's own library; yours are never changed.
 ## Ask a model
 
 ```ts
-import { que } from "pacwiz";
+import { aye } from "pacwiz";
 
-const a = await que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?");
+const a = await aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?");
 console.log(a.answer, a.model, a.steps, a.lab);
 ```
 
@@ -49,4 +49,4 @@ model and keys once.
 
 - `PACWIZ_CORE`: the pacwiz program; else `pacwiz` on `PATH`.
 - `PACWIZ_HOME`: where labs and settings are kept.
-- `PACWIZ_MODEL`: the model, as in `que`.
+- `PACWIZ_MODEL`: the model, as in `aye`.

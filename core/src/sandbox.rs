@@ -178,7 +178,7 @@ const LIBS: [&str; 7] = [
     ".npm-global",
 ];
 
-/// One line for `pacwiz que` and `pacwiz doctor`: what protects your files from model code.
+/// One line for `pacwiz aye` and `pacwiz doctor`: what protects your files from model code.
 pub fn describe() -> String {
     match (mode().as_str(), kind()) {
         ("off", _) => "sandbox off (PACWIZ_SANDBOX=off): model code runs with your permissions".into(),

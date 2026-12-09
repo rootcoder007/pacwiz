@@ -1,4 +1,4 @@
-//! Installing where packages usually live (pacwiz add, and que --here): each ecosystem's own
+//! Installing where packages usually live (pacwiz add, and aye --here): each ecosystem's own
 //! user-level place, never a system location and never root.
 //!   R: the first writable R library (R_LIBS_USER is created if needed), your normal R settings
 //!   pypi: the active virtualenv or conda environment; else pip --user (refused, with the way out,
@@ -159,7 +159,7 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
                 if o.stderr.contains("there is nothing to install")
                     || o.stderr.contains("no binaries")
                 {
-                    o.stderr.push_str("\nThat crate is a library, not a program: use it inside a question (pacwiz que), where the lab's cargo project gets it.");
+                    o.stderr.push_str("\nThat crate is a library, not a program: use it inside a question (pacwiz aye), where the lab's cargo project gets it.");
                 }
                 o
             }

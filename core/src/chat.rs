@@ -374,7 +374,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 let (p2, q2) = (p.clone(), q.to_string());
                 std::thread::spawn(move || {
                     let _w = crate::tasks::work_for(id);
-                    match agent::que(&p2, &mut bl, &q2, steps, true) {
+                    match agent::aye(&p2, &mut bl, &q2, steps, true) {
                         Ok(r) => {
                             crate::session::append_lab(&bl.dir, &q2, r.answer.trim());
                             crate::tasks::update(id, |t| {
@@ -430,7 +430,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 let w = crate::tasks::work_for(focus);
                 // Ctrl-C stops this question, not pacwiz
                 let int = agent::Interrupt::arm();
-                let got = agent::que(&p, target, &context, steps, false);
+                let got = agent::aye(&p, target, &context, steps, false);
                 drop(int);
                 drop(w);
                 match got {

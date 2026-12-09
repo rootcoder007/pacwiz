@@ -257,7 +257,7 @@ pub fn text(color: bool) -> String {
         ("what it can use", "pacwiz doctor"),
         (
             "ask a question",
-            "pacwiz que \"Do lm() and glm() agree on mpg ~ wt in mtcars?\"",
+            "pacwiz aye \"Do lm() and glm() agree on mpg ~ wt in mtcars?\"",
         ),
         ("settings", "pacwiz config"),
         ("every command", "pacwiz help"),

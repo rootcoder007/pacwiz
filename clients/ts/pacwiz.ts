@@ -16,7 +16,7 @@ export interface Result {
   isError: boolean;
 }
 
-/** A model's answer, from {@link que}. */
+/** A model's answer, from {@link aye}. */
 export interface Answer {
   /** The answer, in plain words. */
   answer: string;
@@ -152,7 +152,7 @@ export class Pacwiz {
 /**
  * Ask a model a research question; it answers by running code.
  *
- * Runs `pacwiz que --json`. The model writes and runs code in a new lab, in the operating
+ * Runs `pacwiz aye --json`. The model writes and runs code in a new lab, in the operating
  * system's sandbox, and every step is kept there.
  *
  * @param question - The question, in plain words.
@@ -163,8 +163,8 @@ export class Pacwiz {
  * @param allowInstall - Let the model install packages into the lab's own library.
  * @throws Error when pacwiz fails, for example with no model available.
  */
-export function que(question: string, model?: string, allowInstall = false): Promise<Answer> {
-  const args = ["que", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), question];
+export function aye(question: string, model?: string, allowInstall = false): Promise<Answer> {
+  const args = ["aye", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), question];
   return new Promise((ok, bad) =>
     execFile(bin(), args, { maxBuffer: 64 << 20 }, (e, out) => (e ? bad(e) : ok(JSON.parse(out)))));
 }

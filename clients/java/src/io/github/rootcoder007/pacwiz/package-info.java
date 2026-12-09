@@ -24,7 +24,7 @@
  * <h2>Asking a model</h2>
  *
  * <pre>{@code
- * Map<?, ?> a = Pacwiz.que("Do lm() and glm() agree on mpg ~ wt?", null, false);
+ * Map<?, ?> a = Pacwiz.aye("Do lm() and glm() agree on mpg ~ wt?", null, false);
  * System.out.println(a.get("answer"));
  * }</pre>
  *
@@ -38,7 +38,7 @@
  * <ul>
  *   <li>{@code PACWIZ_CORE}: the pacwiz program; else {@code pacwiz} on {@code PATH}.
  *   <li>{@code PACWIZ_HOME}: where labs and settings are kept.
- *   <li>{@code PACWIZ_MODEL}: the model, as in {@link io.github.rootcoder007.pacwiz.Pacwiz#que}.
+ *   <li>{@code PACWIZ_MODEL}: the model, as in {@link io.github.rootcoder007.pacwiz.Pacwiz#aye}.
  * </ul>
  */
 package io.github.rootcoder007.pacwiz;

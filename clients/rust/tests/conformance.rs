@@ -1,6 +1,6 @@
 //! Conformance checks shared by every client. Skipped when the pacwiz program is missing.
 
-use pacwiz::{que, Client};
+use pacwiz::{aye, Client};
 
 fn home() {
     let d = std::env::temp_dir().join(format!("jz-rs-{}", std::process::id()));
@@ -21,6 +21,7 @@ fn conformance_and_que() {
             "find",
             "help",
             "run",
+            "names",
             "skill",
             "updates",
             "repos",
@@ -46,7 +47,7 @@ fn conformance_and_que() {
     )
     .unwrap();
     std::env::set_var("PACWIZ_MOCK", &f);
-    let a = que("x", Some("mock"), false).unwrap();
+    let a = aye("x", Some("mock"), false).unwrap();
     assert_eq!(a["answer"], "done");
     assert_eq!(a["steps"], 2);
 }

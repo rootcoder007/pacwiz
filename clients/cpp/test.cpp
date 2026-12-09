@@ -35,7 +35,7 @@ int main() {
     {
         Client c;
         auto t = c.tools();
-        check(t == std::vector<std::string>{"find", "help", "run", "skill", "updates", "repos", "remember", "permission"}, "tools");
+        check(t == std::vector<std::string>{"find", "help", "run", "names", "skill", "updates", "repos", "remember", "permission"}, "tools");
         Result r = c.run("cat(6 * 7)");
         check(!r.is_error && r.text == "42", "run -> 42: " + r.text);
         r = c.run("stop('boom')");
@@ -45,8 +45,8 @@ int main() {
         check(r.text == "é ✓ \"q\" \\", "unicode and escapes: " + r.text);
     }
     if (std::getenv("PACWIZ_MOCK")) {
-        Value a = que("x", "mock");
-        check(a["answer"].str() == "done" && a["steps"].num() == 2, "que mock");
+        Value a = aye("x", "mock");
+        check(a["answer"].str() == "done" && a["steps"].num() == 2, "aye mock");
     }
     return fails ? 1 : 0;
 }

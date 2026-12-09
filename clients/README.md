@@ -20,8 +20,8 @@ pages, a vignette, pkgdown), Python (Sphinx, `python/docs`), TypeScript (TypeDoc
 `cpp/Doxyfile`) and Rust (rustdoc).
 
 Every client exposes the same calls: start (with or without installs allowed), `tools`, `call`,
-`run`, `find`, `help`, `install`, close, and a one-shot `que` that runs `pacwiz que --json`.
+`run`, `find`, `help`, `install`, close, and a one-shot `aye` that runs `pacwiz aye --json`.
 
 Every client runs the same conformance checks in CI: the tool list, `run` returning `42`,
 an R error reported as an error, `install` refused unless allowed, Unicode and escapes passed
-through unchanged, and `que` with the scripted model.
+through unchanged, and `aye` with the scripted model.

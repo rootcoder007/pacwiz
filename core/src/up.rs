@@ -801,7 +801,7 @@ pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
     Ok(ok)
 }
 
-/// Days since the last check, for the reminder in `que`.
+/// Days since the last check, for the reminder in `aye`.
 pub fn days_since(home: &Path) -> Option<u64> {
     let t = std::fs::metadata(home.join("up").join("last"))
         .ok()?

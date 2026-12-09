@@ -324,9 +324,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 8);
-        assert_eq!(defs(true, false).len(), 9);
-        assert_eq!(defs(true, true).len(), 10);
+        assert_eq!(defs(false, false).len(), 9);
+        assert_eq!(defs(true, false).len(), 10);
+        assert_eq!(defs(true, true).len(), 11);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }

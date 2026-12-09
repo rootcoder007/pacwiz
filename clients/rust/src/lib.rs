@@ -33,11 +33,11 @@
 //!
 //! # Asking a model
 //!
-//! [`que`] asks a research question. The model writes and runs the code in the operating
+//! [`aye`] asks a research question. The model writes and runs the code in the operating
 //! system's sandbox, and every step is kept:
 //!
 //! ```no_run
-//! let a = pacwiz::que("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
+//! let a = pacwiz::aye("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
 //! println!("{}", a["answer"]);
 //! # Ok::<(), std::io::Error>(())
 //! ```
@@ -50,7 +50,7 @@
 //!
 //! - `PACWIZ_CORE`: the pacwiz program; else `pacwiz` on `PATH`.
 //! - `PACWIZ_HOME`: where labs and settings are kept.
-//! - `PACWIZ_MODEL`: the model, as in [`que`].
+//! - `PACWIZ_MODEL`: the model, as in [`aye`].
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -223,7 +223,7 @@ impl Drop for Client {
 
 /// Ask a model a research question; it answers by running code.
 ///
-/// Runs `pacwiz que --json`: the model writes and runs code in a new lab, in the operating
+/// Runs `pacwiz aye --json`: the model writes and runs code in a new lab, in the operating
 /// system's sandbox, and every step is kept there. `model` is `provider:model`, such as
 /// `"ollama:qwen3.5:4b"`, `"anthropic"`, `"openai:gpt-5"`, `"gemini"`, `"deepseek"`,
 /// `"openrouter"` or `"claude"`; `None` lets pacwiz choose (its model setting, else the first
@@ -237,9 +237,9 @@ impl Drop for Client {
 ///
 /// When pacwiz fails, for example with no model available, or prints something that is not
 /// JSON.
-pub fn que(question: &str, model: Option<&str>, allow_install: bool) -> io::Result<Value> {
+pub fn aye(question: &str, model: Option<&str>, allow_install: bool) -> io::Result<Value> {
     let mut cmd = Command::new(bin());
-    cmd.args(["que", "--json", "-q"]);
+    cmd.args(["aye", "--json", "-q"]);
     if let Some(m) = model {
         cmd.args(["-m", m]);
     }
@@ -248,7 +248,7 @@ pub fn que(question: &str, model: Option<&str>, allow_install: bool) -> io::Resu
     }
     let out = cmd.arg(question).stderr(Stdio::inherit()).output()?;
     if !out.status.success() {
-        return Err(other("pacwiz que failed"));
+        return Err(other("pacwiz aye failed"));
     }
     serde_json::from_slice(&out.stdout).map_err(other)
 }

@@ -3,7 +3,7 @@ library(pacwiz)
 if (!nzchar(pacwiz:::core())) {
   if (identical(Sys.getenv("PACWIZ_REQUIRE_CORE"), "1")) stop("PACWIZ_REQUIRE_CORE=1 but the pacwiz program was not found")
   message("pacwiz core not found: skipping tests that need it")
-  stopifnot(inherits(try(que("x"), silent = TRUE), "try-error"))
+  stopifnot(inherits(try(aye("x"), silent = TRUE), "try-error"))
 } else {
   Sys.setenv(PACWIZ_HOME = file.path(tempdir(), "jz"))
 
@@ -17,8 +17,8 @@ if (!nzchar(pacwiz:::core())) {
   mock <- file.path(tempdir(), "mock.json")
   writeLines('[{"calls":[{"name":"run","args":{"code":"cat(median(mtcars$mpg))"}}]},{"text":"19.2"}]', mock)
   Sys.setenv(PACWIZ_MOCK = mock)
-  a <- que("median mpg?", model = "mock")
-  stopifnot(inherits(a, "pacwiz_que"), a$answer == "19.2", a$steps == 2L)
+  a <- aye("median mpg?", model = "mock")
+  stopifnot(inherits(a, "pacwiz_aye"), a$answer == "19.2", a$steps == 2L)
 
   l <- labs()
   stopifnot(nrow(l) == 3L, "median mpg?" %in% l$question)

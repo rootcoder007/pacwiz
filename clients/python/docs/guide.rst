@@ -38,12 +38,12 @@ Packages go into the lab's own library; yours are never changed. Without
 Ask a model
 -----------
 
-:func:`pacwiz.que` asks a research question. The model writes and runs the code, in the
+:func:`pacwiz.aye` asks a research question. The model writes and runs the code, in the
 operating system's sandbox, and every step is kept in a lab::
 
-    from pacwiz import que
+    from pacwiz import aye
 
-    a = que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
+    a = aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
     print(a.answer)
     print(a.model, a.steps, a.secs, a.lab)
 
@@ -61,4 +61,4 @@ Environment
 ``PACWIZ_HOME``
     Where labs and settings are kept.
 ``PACWIZ_MODEL``
-    The model, as in :func:`pacwiz.que`.
+    The model, as in :func:`pacwiz.aye`.

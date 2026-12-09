@@ -1,6 +1,6 @@
 //! Sessions, memory and outcomes.
 //! - A session is a lab plus the questions asked in it (session.jsonl). The interactive screen
-//!   reopens the last one (setting `session`, on by default); `pacwiz que -c` continues it. Each new
+//!   reopens the last one (setting `session`, on by default); `pacwiz aye -c` continues it. Each new
 //!   question carries the earlier ones as plain text, so it works the same with every provider.
 //! - Memory is a short file of notes the model keeps with the `remember` tool (setting `memory`,
 //!   on by default), read at the start of every question. Each note is shown when written, and

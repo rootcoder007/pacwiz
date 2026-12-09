@@ -3,7 +3,7 @@ template:
   bootstrap: 5
 reference:
   - title: Ask and run
-    contents: [que, run]
+    contents: [aye, run]
   - title: What was kept
     contents: [labs, replay]
   - title: The program

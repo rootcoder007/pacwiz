@@ -16,7 +16,7 @@ func TestConformance(t *testing.T) {
 	}
 	defer c.Close()
 	tools, err := c.Tools()
-	if err != nil || strings.Join(tools, ",") != "find,help,run,skill,updates,repos,remember,permission" {
+	if err != nil || strings.Join(tools, ",") != "find,help,run,names,skill,updates,repos,remember,permission" {
 		t.Fatalf("tools = %v, %v", tools, err)
 	}
 	r, err := c.Run("cat(6 * 7)")
@@ -42,11 +42,11 @@ func TestQueMock(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "mock.json")
 	os.WriteFile(f, []byte(`[{"calls":[{"name":"run","args":{"code":"cat(1)"}}]},{"text":"done"}]`), 0o644)
 	t.Setenv("PACWIZ_MOCK", f)
-	a, err := Que("x", "mock", false)
+	a, err := Aye("x", "mock", false)
 	if err != nil {
 		t.Skip("pacwiz not available:", err)
 	}
 	if a.Answer != "done" || a.Steps != 2 {
-		t.Fatalf("que = %+v", a)
+		t.Fatalf("aye = %+v", a)
 	}
 }

@@ -29,7 +29,7 @@
 #include <unistd.h>
 #endif
 
-/// The pacwiz client: Client, que(), and the small JSON Value they use.
+/// The pacwiz client: Client, aye(), and the small JSON Value they use.
 namespace pacwiz {
 
 // ---------------------------------------------------------------- JSON
@@ -546,7 +546,7 @@ class Client {
 
 /// Asks a model a research question; it answers by running code.
 ///
-/// Runs `pacwiz que --json`: the model writes and runs code in a new lab, in the operating
+/// Runs `pacwiz aye --json`: the model writes and runs code in a new lab, in the operating
 /// system's sandbox, and every step is kept there.
 /// @param question the question, in plain words
 /// @param model `provider:model`, such as `"ollama:qwen3.5:4b"`, `"anthropic"`,
@@ -557,8 +557,8 @@ class Client {
 /// @return the answer object: `answer`, `model`, `lab`, `steps`, `tokens_in`, `tokens_out`,
 ///   `cost_usd` and `secs`
 /// @throws std::runtime_error when pacwiz fails, for example with no model available
-inline Value que(const std::string& question, const std::string& model = "", bool allow_install = false) {
-    std::vector<std::string> a{bin(), "que", "--json", "-q"};
+inline Value aye(const std::string& question, const std::string& model = "", bool allow_install = false) {
+    std::vector<std::string> a{bin(), "aye", "--json", "-q"};
     if (!model.empty()) { a.push_back("-m"); a.push_back(model); }
     if (allow_install) a.push_back("--allow-install");
     a.push_back(question);
@@ -566,7 +566,7 @@ inline Value que(const std::string& question, const std::string& model = "", boo
     p.close_in();
     std::string l, all;
     while (p.line(l)) all += l;
-    if (p.wait() != 0) throw std::runtime_error("pacwiz que failed");
+    if (p.wait() != 0) throw std::runtime_error("pacwiz aye failed");
     return parse(all);
 }
 

@@ -28,5 +28,5 @@ run("stop('boom')")$ok
 \dontshow{\}) # examplesIf}
 }
 \seealso{
-\code{\link[=que]{que()}} to let a model write the code.
+\code{\link[=aye]{aye()}} to let a model write the code.
 }

@@ -167,7 +167,7 @@ func (c *Client) Close() error {
 	return c.cmd.Wait()
 }
 
-// Answer is a model's answer, from [Que].
+// Answer is a model's answer, from [Aye].
 type Answer struct {
 	Answer    string   `json:"answer"`     // the answer, in plain words
 	Model     string   `json:"model"`      // the model that answered, as provider:model
@@ -179,16 +179,16 @@ type Answer struct {
 	Secs      float64  `json:"secs"`       // seconds from start to answer
 }
 
-// Que asks a model a research question; it answers by running code. It runs
-// `pacwiz que --json`: the model writes and runs code in a new lab, in the operating system's
+// Aye asks a model a research question; it answers by running code. It runs
+// `pacwiz aye --json`: the model writes and runs code in a new lab, in the operating system's
 // sandbox, and every step is kept there.
 //
 // model is provider:model, such as "ollama:qwen3.5:4b", "anthropic", "openai:gpt-5",
 // "gemini", "deepseek", "openrouter" or "claude". With "" pacwiz uses its model setting, else
 // the first API key in the environment, Claude Code, then a local Ollama model. allowInstall
 // lets the model install packages into the lab's own library.
-func Que(question, model string, allowInstall bool) (Answer, error) {
-	args := []string{"que", "--json", "-q"}
+func Aye(question, model string, allowInstall bool) (Answer, error) {
+	args := []string{"aye", "--json", "-q"}
 	if model != "" {
 		args = append(args, "-m", model)
 	}
@@ -199,7 +199,7 @@ func Que(question, model string, allowInstall bool) (Answer, error) {
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
 	if err != nil {
-		return Answer{}, fmt.Errorf("pacwiz que: %w", err)
+		return Answer{}, fmt.Errorf("pacwiz aye: %w", err)
 	}
 	var a Answer
 	return a, json.Unmarshal(b, &a)

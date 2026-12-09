@@ -22,7 +22,7 @@ thread_local! {
     static CTX: RefCell<Option<(String, Prov)>> = const { RefCell::new(None) };
 }
 
-/// Set while agent::que runs a question; cleared on drop.
+/// Set while agent::aye runs a question; cleared on drop.
 pub struct Ctx;
 impl Ctx {
     pub fn new(question: &str, p: &Prov) -> Ctx {

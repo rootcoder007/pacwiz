@@ -165,7 +165,7 @@ fn max_tokens() -> u64 {
         .unwrap_or(0)
 }
 
-pub fn que(
+pub fn aye(
     prov: &Prov,
     lab: &mut Lab,
     q: &str,
@@ -357,7 +357,7 @@ fn subtask(prov: &Prov, lab: &Lab, args: &Value, max_steps: usize, quiet: bool) 
     );
     let w = crate::tasks::work_for(id);
     DEPTH.with(|d| d.set(1));
-    let r = que(prov, &mut sub, q, max_steps.div_ceil(2), quiet);
+    let r = aye(prov, &mut sub, q, max_steps.div_ceil(2), quiet);
     DEPTH.with(|d| d.set(0));
     drop(w);
     match r {
@@ -488,7 +488,7 @@ mod tests {
         std::env::set_var("PACWIZ_MOCK", &script);
         let p = Prov::parse(Some("mock")).unwrap();
         let mut lab = Lab::new(&home, false).unwrap();
-        let r = que(&p, &mut lab, "6 times 7?", 5, true).unwrap();
+        let r = aye(&p, &mut lab, "6 times 7?", 5, true).unwrap();
         assert_eq!(r.answer, "The answer is 42.");
         assert_eq!(r.steps, 2);
         let msgs = std::fs::read_to_string(lab.dir.join("messages.json")).unwrap();

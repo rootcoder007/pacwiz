@@ -11,11 +11,11 @@ const USAGE: &str = "pacwiz: an AI package manager and research agent (the packa
 usage:
   pacwiz                                           in a terminal: questions one after another, /help for commands
   pacwiz setup                                     choose a model (and where to get one), keys, folders, preferences
-  pacwiz que [-m MODEL] [--allow-install] [--here] [--allow-update] [--net] [--data FILE]
+  pacwiz aye [-m MODEL] [--allow-install] [--here] [--allow-update] [--net] [--data FILE]
              [--steps N] [--json] [-q] QUESTION
                                                    --here: your own R/Python, this folder, installs where packages
                                                    usually live; --data: a file to analyse
-  pacwiz que -c QUESTION                           continue the last session (its lab and earlier questions)
+  pacwiz aye -c QUESTION                           continue the last session (its lab and earlier questions)
   pacwiz call TOOL [JSON] [--lab DIR] [--net]      run one tool here and print the result as JSON (local tools
                                                    for a cloud agent)
   pacwiz bridge tools | SESSION_ID [--lab DIR]     Claude Managed Agents: the custom tool definitions, or
@@ -186,10 +186,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
     let o = opts(args.get(1..).unwrap_or(&[]))?;
     let h = lab::home();
     match cmd {
-        "que" => {
+        "aye" => {
             let mut q = o.rest.join(" ");
             if q.trim().is_empty() {
-                return Err("que needs a question".into());
+                return Err("aye needs a question".into());
             }
             if let Some(d) = &o.data {
                 q.push_str(&data_note(d)?);
@@ -270,7 +270,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             if !o.quiet {
                 eprintln!();
             }
-            let r = agent::que(&p, &mut lab, &q, o.steps, o.quiet)?;
+            let r = agent::aye(&p, &mut lab, &q, o.steps, o.quiet)?;
             if !o.quiet {
                 eprintln!();
             }
