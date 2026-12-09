@@ -41,6 +41,8 @@ usage:
                                                    complexity, lintr, spelling) and srr's statistical standards
   pacwiz vulns [DIR] [--fix] [--json]              known vulnerabilities in the dependencies (OSV.dev): CVE,
                                                    severity, CWE, RCE, the fixed version; --fix installs it
+  pacwiz vulns --code [DIR] [--json]               your own code, read by Semgrep's security rules (and pacwiz's
+                                                   for code wrapping C crypto); nothing is run
   pacwiz db TARGET [ACTION [ARG]]                  read a database: SQLite, DuckDB, PostgreSQL, MySQL, Parquet/CSV, ArcticDB
                                                    (list, schema TABLE, query SQL, symbols LIB, read LIB/SYMBOL)
   pacwiz editor install nvim [DIR]                 the Neovim plugin (:Pacwiz, :PacwizRun, ...)
@@ -145,7 +147,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" | "--fix" => o.apply = true,
             // pacwiz connect's own switches
-            "--use-path" | "--dry-run" | "--deps" => o.rest.push(a.clone()),
+            "--use-path" | "--dry-run" | "--deps" | "--code" => o.rest.push(a.clone()),
             "--here" => o.here = true,
             "--net" => o.net = true,
             "-c" | "--continue" => o.cont = true,
