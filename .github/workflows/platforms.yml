@@ -2,8 +2,18 @@ name: platforms
 
 # Where ci.yml does not reach: macOS on Intel, Windows on ARM, the static Linux binary run on eight
 # distributions (with install.sh), Miri and AddressSanitizer on the core, and the next Rust (beta).
-# By hand until it has passed once; then on every push.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - "bench/accuracy/**"
+      - "bench/redteam/**"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "CITATION.cff"
   workflow_dispatch:
 
 permissions:

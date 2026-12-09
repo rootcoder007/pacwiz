@@ -5,6 +5,15 @@ name: dev
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - "bench/accuracy/**"
+      - "bench/redteam/**"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "CITATION.cff"
 
 permissions:
   contents: read

@@ -1,7 +1,26 @@
 name: ci
 on:
+  # pushes that change only documentation, images, licences or benchmark results skip it
   push:
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - "bench/accuracy/**"
+      - "bench/redteam/**"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "CITATION.cff"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - "bench/accuracy/**"
+      - "bench/redteam/**"
+      - "LICENSE"
+      - "LICENSES/**"
+      - "REUSE.toml"
+      - "CITATION.cff"
   schedule:
     - cron: "17 6 * * *"
 
