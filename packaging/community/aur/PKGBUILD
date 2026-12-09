@@ -8,6 +8,9 @@ url='https://pacwiz.crimlab.dev'
 license=('MPL-2.0')
 depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
+# ring compiles C: makepkg's link-time optimisation makes it GCC bitcode, which the Rust link
+# cannot resolve (undefined ring_core_* symbols)
+options=('!lto')
 optdepends=('r: run R code and install R packages'
             'python: run Python code and install Python packages'
             'nodejs: run JavaScript and TypeScript code'
