@@ -86,11 +86,12 @@ pacwiz que "which copy of pacwiz is the current one?"
 Run `pacwiz setup` once. It looks for what you already have and lets you choose:
 
 - **Ollama on your machine.** Free and private: install [Ollama](https://ollama.com), then `ollama pull qwen3.5:4b`.
+- **Ollama on another machine,** such as a server you reach by SSH or Tailscale: set `OLLAMA_HOST` to it (`OLLAMA_HOST=myserver:11434`), or forward the port with `ssh -N -L 11434:localhost:11434 myserver` and use it as if it were local.
 - **Ollama cloud models** (`ollama-cloud:NAME`).
-- **An API key** for Anthropic, OpenAI or OpenRouter, or any OpenAI-compatible server.
+- **An API key** for Anthropic, OpenAI, Google Gemini, DeepSeek or OpenRouter, or any OpenAI-compatible server. Name a model after the provider, such as `gemini:MODEL` for one of Google's newer models.
 - **Claude Code**, if it is installed.
 
-If you use Claude Code, Claude Desktop, Codex, Hermes, Cursor or OpenCode, `pacwiz import` brings over:
+If you use Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI or Antigravity, `pacwiz import` brings over:
 - their notes about you;
 - their MCP servers, including servers kept for one project, which then start only inside that project;
 - their API keys;

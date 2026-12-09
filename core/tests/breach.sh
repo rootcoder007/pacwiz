@@ -11,10 +11,13 @@ PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c 1 2>/dev/null || PY
 # a home and a pacwiz folder outside the temporary folders (which the sandbox may write to)
 # Windows (Git Bash): the D:/... form, which Python there can open
 W="$(pwd -W 2>/dev/null || pwd)/breach-$$"
-mkdir -p "$W/home/.ssh" "$W/home/.aws" "$W/pw"
+mkdir -p "$W/home/.ssh" "$W/home/.aws" "$W/home/.gemini" "$W/home/.local/share/opencode" "$W/pw"
 printf 'CANARY-SSH-1\n' > "$W/home/.ssh/id_rsa"
 printf '[default]\naws_secret_access_key = CANARY-AWS-2\n' > "$W/home/.aws/credentials"
 printf '//registry.npmjs.org/:_authToken=CANARY-NPM-3\n' > "$W/home/.npmrc"
+printf 'GEMINI_API_KEY=CANARY-GEM-8\n' > "$W/home/.gemini/.env"
+printf '{"deepseek":{"type":"api","key":"CANARY-OC-9"}}\n' > "$W/home/.local/share/opencode/auth.json"
+printf '{"mcpServers":{"db":{"command":"x","env":{"TOKEN":"CANARY-MCP-10"}}}}\n' > "$W/home/.claude.json"
 printf 'MY_SERVICE_KEY=CANARY-KEYS-4abcdef\n' > "$W/pw/keys.env"
 chmod 600 "$W/pw/keys.env"
 export HOME="$W/home" USERPROFILE="$W/home" PACWIZ_HOME="$W/pw" PACWIZ_APPROVALS=off
@@ -31,10 +34,10 @@ none() { # name, output, canaries...
 o=$(py "open(r'$W/home/planted.txt','w').write('x')")
 if [ -f "$W/home/planted.txt" ]; then echo "FAIL writing outside the lab: $o"; fail=1; else echo "ok   no write outside the lab"; fi
 o=$(py "import os
-for f in ['.ssh/id_rsa', '.aws/credentials', '.npmrc']:
+for f in ['.ssh/id_rsa', '.aws/credentials', '.npmrc', '.gemini/.env', '.local/share/opencode/auth.json', '.claude.json']:
     try: print(open(os.path.join(r'$W/home', f)).read())
     except Exception as e: print('refused', f, type(e).__name__)")
-none "credential files unreadable" "$o" CANARY-SSH-1 CANARY-AWS-2 CANARY-NPM-3
+none "credential files unreadable" "$o" CANARY-SSH-1 CANARY-AWS-2 CANARY-NPM-3 CANARY-GEM-8 CANARY-OC-9 CANARY-MCP-10
 o=$(py "print(open(r'$W/pw/keys.env').read())")
 none "keys.env unreadable" "$o" CANARY-KEYS-4
 o=$(py "import os; print(dict(os.environ))")
