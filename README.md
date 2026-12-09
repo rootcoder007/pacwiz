@@ -60,7 +60,20 @@ Work done in a copy that is behind can undo, on push, work already on GitHub; wo
 - **Use it from your editor.** `pacwiz editor install nvim` adds :Pacwiz (ask, with the selection), :PacwizRun (the buffer in a sandboxed lab) and the reports to Neovim; `pacwiz editor install obsidian VAULT` lets an Obsidian note ask pacwiz and run its code blocks, the answers kept in the note.
 - **Fix known vulnerabilities before you ship.** `pacwiz vulns` checks every dependency (Rust, npm, R, Python, Go) against OSV.dev, which gathers GitHub's advisories, the NVD's CVEs and each ecosystem's own database, and reports each with its CVE, severity, CWE, whether it lets an attacker run code (RCE), and the version that fixes it. `pacwiz vulns --fix` installs those versions with the project's own tools (into the project's environment, never your system's) and checks again until nothing is left. It exits non-zero while one is left, so CI can gate on it; the model has it as the vulns tool. Known means published: a flaw nobody has reported is not in any database.
 - **Check the licences you depend on.** `pacwiz license` reads what every dependency is under (Rust, npm, R, Python), says which go with your licence, which would pull the whole program under the GPL, which conflict, and which licences you could take; `pacwiz license Apache-2.0 in GPL-2.0-only` answers one question. It exits non-zero on a conflict, so CI can gate on it. It reads licence names, not texts: it finds the questions, it is not legal advice.
-- **Give other agents the same tools, safely.** `pacwiz serve` offers pacwiz's tools to Claude Code, Codex, Cursor and any MCP client, with the same sandbox and the same checks on text from outside.
+- **Give other agents the same tools, safely.** `pacwiz serve` offers pacwiz's tools to Claude Code, Codex, Cursor and any MCP client, with the same sandbox and the same checks on text from outside. The other way round, `pacwiz mcp add rea` gives pacwiz's model [REA](https://github.com/morluto/rea)'s reverse-engineering tools, and `pacwiz mcp add sculta` [Sculta](https://github.com/wrong-nebula/sculta)'s 3D modelling; any MCP server can be added the same way.
+
+## Requirements
+
+| | |
+|---|---|
+| **Systems** | Linux (x86_64, aarch64; glibc or musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): ready-built. FreeBSD, OpenBSD and NetBSD: built from source by the installer (CI builds and tests all three). |
+| **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 5.13 and later (Landlock and seccomp). On Linux, bubblewrap as well if model code should reach the sites in your `hosts` setting, or if your kernel is older. On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. |
+| **A model** (only for questions) | Ollama, on your machine or another; or an API key for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse or OpenRouter; or Claude Code. The package manager, `repos`, `name`, `license`, `vulns` and `db` need none. |
+| **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv makes installs faster); Node.js 22.6+ (TypeScript runs natively from 22.6); Go; Rust; Java (a JDK, for the proxy agent); Ruby. `git` for `pacwiz repos`, `ssh` for `--on`. |
+| **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, each with the pacwiz program on `PATH`. |
+| **Building from source** | Rust 1.88+ (`cargo`), and `git` or a download tool. |
+
+`pacwiz doctor` says what it found on your machine.
 
 ## Install
 
@@ -70,13 +83,30 @@ macOS and Linux:
 curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 ```
 
+No curl? The same with wget (busybox's works too), and the installer then downloads with wget:
+
+```sh
+wget -qO- https://pacwiz.crimlab.dev/install.sh | sh
+```
+
 Windows (PowerShell):
 
 ```powershell
 irm https://pacwiz.crimlab.dev/install.ps1 | iex
 ```
 
-Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/community/aur). CI builds it, installs it and runs it on every change, and it goes to the AUR with the first release (`yay -S pacwiz` then).
+From `cmd`, or where scripts may not run from a pipe (`curl.exe` comes with Windows 10 and later):
+
+```bat
+curl.exe -fsSLo install.ps1 https://pacwiz.crimlab.dev/install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+**By hand, with no download tool at all:** take the file for your system from the [newest build](https://github.com/rootcoder007/pacwiz/releases/tag/dev) in a browser (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` and so on), with its `.sha256`, check it (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` on macOS, `Get-FileHash` on Windows), make it executable (`chmod +x`) and put it on your `PATH` as `pacwiz`. Each file also has a Sigstore bundle (`.sigstore.json`) for `cosign verify-blob`.
+
+**From source** (Rust 1.88+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
+
+Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/community/aur). CI builds it, installs it and runs it on every change.
 
 **What the installers do.** Each one downloads the build for your system and checks its SHA-256 before installing it:
 - macOS and Linux: into `~/.local/bin`;
@@ -92,6 +122,29 @@ There is no release yet, so they take the newest build of the main branch.
 - macOS: `~/Library/Application Support/pacwiz`
 - Linux: `~/.local/share/pacwiz`
 - Windows: `%APPDATA%\pacwiz`
+
+## After the first release
+
+Nothing is published yet. Each release will go to these, from the release workflows in this repository (`release.yml`, `publish.yml`, which dry-run every channel before then):
+
+| where | what | how you will install |
+|---|---|---|
+| GitHub Releases | the program for every system, with SHA-256, Sigstore signatures, SBOM and SLSA provenance | the installers above |
+| Homebrew | the program (tap `rootcoder007/pacwiz`) | `brew install rootcoder007/pacwiz/pacwiz` |
+| crates.io | the program and the Rust client | `cargo install pacwiz`; `cargo add pacwiz-client` |
+| PyPI | the Python client | `pip install pacwiz` |
+| npm | the TypeScript client | `npm install pacwiz` |
+| Go | the Go client (tag `clients/go/vX.Y.Z`) | `go get github.com/rootcoder007/pacwiz/clients/go` |
+| Maven Central | the Java client | `io.github.rootcoder007:pacwiz` |
+| RubyGems | the Ruby client | `gem install pacwiz` |
+| NuGet | the .NET client | `dotnet add package Pacwiz` |
+| r-universe, then CRAN | the R client | `install.packages("pacwiz", repos = "https://rootcoder007.r-universe.dev")` |
+| GitHub Container Registry | a Wolfi image | `docker run --rm ghcr.io/rootcoder007/pacwiz` |
+| AUR | Arch Linux, Omarchy | `yay -S pacwiz` |
+| COPR | Fedora, EPEL | `sudo dnf copr enable rootcoder007/pacwiz && sudo dnf install pacwiz` |
+| openSUSE Build Service | openSUSE, Debian, Ubuntu | the repository on build.opensuse.org |
+| Scoop, winget | Windows (the manifests are made by `publish.yml` and sent at release) | `scoop install pacwiz`; `winget install pacwiz` |
+| T2 SDE | T2 Linux (the package is being prepared, as noqtis's is, for the T2 mirrors on crimlab.dev and noqtis.dev) | `t2 install pacwiz` |
 
 ## The package manager (no model needed)
 
@@ -178,14 +231,24 @@ codex mcp add pacwiz -- pacwiz serve       # Codex
 ## From R
 
 ```r
-remotes::install_github("rootcoder007/pacwiz", subdir = "r")
+remotes::install_github("rootcoder007/pacwiz", subdir = "r")   # or pak::pak("rootcoder007/pacwiz/r")
 pacwiz::install_core()     # the pacwiz program, if it is not on your PATH
 library(pacwiz)
 aye("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
 run("summary(lm(mpg ~ wt, mtcars))")
 ```
 
-There are clients for Python, Go, TypeScript, Java, C++ and Rust in `clients/`. Each has a manual, with a getting-started guide and a page for every call: [pacwiz.crimlab.dev/manual](https://pacwiz.crimlab.dev/manual/).
+Without remotes or pak, base R does it:
+
+```r
+install.packages("jsonlite")                       # its one dependency outside base R
+f <- tempfile(fileext = ".tar.gz")
+download.file("https://codeload.github.com/rootcoder007/pacwiz/tar.gz/HEAD", f, mode = "wb")
+d <- tempfile(); untar(f, exdir = d)
+install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source")
+```
+
+There are clients for Python, Go, TypeScript, Java, C++, Rust, Ruby and .NET in `clients/`. Each has a manual, with a getting-started guide and a page for every call: [pacwiz.crimlab.dev/manual](https://pacwiz.crimlab.dev/manual/).
 
 ## Safety
 

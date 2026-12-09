@@ -66,9 +66,11 @@ public final class PacwizAgent {
         own.init(ks);
         X509TrustManager a = first(def), b = first(own);
         X509TrustManager both = new X509TrustManager() {
+            @Override
             public void checkClientTrusted(X509Certificate[] c, String t) throws java.security.cert.CertificateException {
                 a.checkClientTrusted(c, t);
             }
+            @Override
             public void checkServerTrusted(X509Certificate[] c, String t) throws java.security.cert.CertificateException {
                 try {
                     a.checkServerTrusted(c, t);
@@ -76,6 +78,7 @@ public final class PacwizAgent {
                     b.checkServerTrusted(c, t);
                 }
             }
+            @Override
             public X509Certificate[] getAcceptedIssuers() {
                 X509Certificate[] x = a.getAcceptedIssuers(), y = b.getAcceptedIssuers();
                 X509Certificate[] all = java.util.Arrays.copyOf(x, x.length + y.length);

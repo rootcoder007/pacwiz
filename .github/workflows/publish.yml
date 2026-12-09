@@ -8,6 +8,8 @@ name: publish
 #   crates.io  pacwiz (the program) and pacwiz-client   trusted publishing for this workflow
 #   PyPI       pacwiz (the Python client)                trusted publishing for this workflow
 #   npm        pacwiz (the TypeScript client)            trusted publishing for this workflow
+#   RubyGems   pacwiz (the Ruby client)                  PW_RUBYGEMS_KEY
+#   NuGet      Pacwiz (the .NET client)                  PW_NUGET_KEY
 #   Maven      io.github.rootcoder007:pacwiz             PW_MAVEN_USER, PW_MAVEN_PASS, PW_MAVEN_GPG_KEY, PW_MAVEN_GPG_PASS
 #   Go         the tag clients/go/vX.Y.Z, then the Go proxy
 #   GHCR       ghcr.io/rootcoder007/pacwiz              the workflow's token
@@ -154,6 +156,58 @@ jobs:
             npm publish --dry-run
           else
             npm publish
+          fi
+
+  gem:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build, publish
+        working-directory: clients/ruby
+        env:
+          GEM_HOST_API_KEY: ${{ secrets.PW_RUBYGEMS_KEY }}
+        run: |
+          grep -q "VERSION = \"${TAG#v}\"" lib/pacwiz.rb
+          cp ../../LICENSE-APACHE ../../LICENSE-BSD ../../LICENSE-MIT .
+          gem build pacwiz.gemspec
+          if [ "$DRY" = true ]; then
+            echo "dry run: built pacwiz-${TAG#v}.gem, not pushed"
+          elif [ -z "$GEM_HOST_API_KEY" ]; then
+            echo "no PW_RUBYGEMS_KEY secret: built, not pushed"
+          else
+            gem push "pacwiz-${TAG#v}.gem"
+          fi
+
+  nuget:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - name: pack, publish
+        working-directory: clients/dotnet
+        env:
+          NUGET_KEY: ${{ secrets.PW_NUGET_KEY }}
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          grep -q "<Version>${TAG#v}</Version>" Pacwiz/Pacwiz.csproj
+          dotnet pack Pacwiz -c Release -o out
+          if [ "$DRY" = true ]; then
+            echo "dry run: packed $(ls out), not pushed"
+          elif [ -z "$NUGET_KEY" ]; then
+            echo "no PW_NUGET_KEY secret: packed, not pushed"
+          else
+            dotnet nuget push "out/Pacwiz.${TAG#v}.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json
           fi
 
   maven:

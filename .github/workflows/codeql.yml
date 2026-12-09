@@ -28,6 +28,8 @@ jobs:
           - { lang: python, mode: none }
           - { lang: javascript-typescript, mode: none }
           - { lang: java-kotlin, mode: none }
+          - { lang: ruby, mode: none }
+          - { lang: csharp, mode: none }
           - { lang: go, mode: manual }
           - { lang: c-cpp, mode: manual }
     steps:

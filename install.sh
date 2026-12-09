@@ -216,7 +216,18 @@ case $VERSION in
   *) url="https://github.com/$REPO/releases/download/v${VERSION#v}/$asset" ;;
 esac
 
-have curl || die "curl is needed"
+# downloads with curl, else wget (busybox's too): minimal systems often have only one
+if have curl; then
+  head_ok() { curl -fsSIL -o /dev/null "$1" 2>/dev/null; }
+  headers() { curl -fsSIL "$1" 2>/dev/null; }
+  get() { curl -fsSL -o "$1" "$2"; } # get FILE URL; FILE - is stdout
+elif have wget; then
+  head_ok() { wget -q --spider "$1" 2>/dev/null; }
+  headers() { wget -q -S --spider "$1" 2>&1 | sed 's/^ *//'; }
+  get() { wget -q -O "$1" "$2"; }
+else
+  die "curl or wget is needed"
+fi
 tmp=$(mktemp -d)
 trap 'printf "\033[?25h" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM
 mkdir -p "$BIN_DIR"
@@ -228,7 +239,7 @@ say ""
 start=$(now)
 
 # no real release yet: the newest build of main (the dev pre-release) is the next best thing
-if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; then
+if [ "$VERSION" = latest ] && ! head_ok "$url"; then
   url="https://github.com/$REPO/releases/download/dev/$asset"
   say "  ${D}No release yet: taking the newest build of main (the dev pre-release).${O}"
 fi
@@ -236,7 +247,7 @@ fi
 # swapped: look again for up to 30 seconds before giving up on it
 found() {
   n=0
-  until curl -fsSIL -o /dev/null "$1" 2>/dev/null; do
+  until head_ok "$1"; do
     n=$((n + 1))
     [ "$n" -gt 3 ] && return 1
     sleep 10
@@ -245,16 +256,16 @@ found() {
 if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && found "${url}"; then
   # a build exists: about a second
   # the last Content-Length of the redirects (plain sh: minimal systems may have no awk)
-  size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | while read -r k v; do
+  size=$(headers "${url}" | tr -d '\r' | while read -r k v; do
     case $k in ([Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]:) echo "${v%%[!0-9]*}" ;; esac
   done | tail -n 1)
   size=${size:-0}
-  step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/pacwiz" -- curl -fsSL -o "${tmp}/pacwiz" "${url}"
-  curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
+  step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/pacwiz" -- get "${tmp}/pacwiz" "${url}"
+  get "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
   # the dev build is replaced on every push: the file and its checksum can come from two builds
   # if one lands in between, so a mismatch is fetched once more, both together, before refusing
   if [ "$(cut -d' ' -f1 < "${tmp}/sum")" != "$(sha "${tmp}/pacwiz")" ]; then
-    curl -fsSL -o "${tmp}/pacwiz" "${url}" && curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "download failed"
+    get "${tmp}/pacwiz" "${url}" && get "${tmp}/sum" "${url}.sha256" || die "download failed"
     [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
   fi
   say ""
@@ -269,7 +280,9 @@ elif have cargo; then
   else
     # no git: the same source as an archive
     mkdir -p "$tmp/src"
-    step "Fetching source" "${tmp}/clone.log" 0 none - -- sh -c "curl -fsSL https://codeload.github.com/$REPO/tar.gz/HEAD | tar -xz -C /src --strip-components=1"
+    # into $tmp/src (this unpacked into /src, at the root, before)
+    fetch_src() { get - "https://codeload.github.com/$REPO/tar.gz/HEAD" | tar -xz -C "$tmp/src" --strip-components=1; }
+    step "Fetching source" "${tmp}/clone.log" 0 none - -- fetch_src
   fi
   # crates this machine will compile (the lock file also lists other platforms' crates)
   total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
