@@ -244,6 +244,16 @@ pub fn mgrs() -> Vec<Mgr> {
             heavy: false,
         },
         Mgr {
+            name: "apk",
+            bin: "apk",
+            what: "Alpine and Wolfi system packages",
+            check: &["apk", "list", "-u"],
+            parse: p_apk,
+            apply: &["sudo", "apk", "upgrade"],
+            root: true,
+            heavy: false,
+        },
+        Mgr {
             name: "pacman",
             bin: "checkupdates",
             what: "Arch system packages",
@@ -393,6 +403,25 @@ fn p_apt(s: &str) -> Vec<Item> {
             let to = r.split_whitespace().nth(1)?;
             let f = r.split("from: ").nth(1)?.trim_end_matches(']');
             Some(it(n, f, to))
+        })
+        .collect()
+}
+/// apk names a package and its version together, as name-version-rN, and names may hold dashes.
+fn apk_split(s: &str) -> (&str, &str) {
+    let rel = s.rfind('-').unwrap_or(0);
+    match s[..rel].rfind('-') {
+        Some(i) => (&s[..i], &s[i + 1..]),
+        None => (s, ""),
+    }
+}
+fn p_apk(s: &str) -> Vec<Item> {
+    // "curl-8.11.1-r0 x86_64 {curl} (curl) [upgradable from: curl-8.11.0-r0]"
+    s.lines()
+        .filter_map(|l| {
+            let new = l.split_whitespace().next()?;
+            let old = l.split("[upgradable from: ").nth(1)?.trim_end_matches(']').trim();
+            let (name, to) = apk_split(new);
+            Some(it(name, apk_split(old).1, to))
         })
         .collect()
 }
@@ -783,6 +812,15 @@ mod tests {
 
     #[test]
     fn parsers_on_real_output() {
+        // apk list -u on Alpine 3.20.0 (Wolfi prints the same)
+        assert_eq!(
+            p_apk("apk-tools-2.14.13-r0 aarch64 {apk-tools} (GPL-2.0-only) [upgradable from: apk-tools-2.14.4-r0]\nbusybox-binsh-1.36.1-r31 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.36.1-r28]\nca-certificates-bundle-20261020-r0 aarch64 {ca-certificates} (MPL-2.0 AND MIT) [upgradable from: ca-certificates-bundle-20240226-r0]\n"),
+            vec![
+                it("apk-tools", "2.14.4-r0", "2.14.13-r0"),
+                it("busybox-binsh", "1.36.1-r28", "1.36.1-r31"),
+                it("ca-certificates-bundle", "20240226-r0", "20261020-r0"),
+            ]
+        );
         assert_eq!(
             p_uv("open-webui v0.11.0 [latest: 0.14.0]\n- open-webui\n"),
             vec![it("open-webui", "0.11.0", "0.14.0")]
