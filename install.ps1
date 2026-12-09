@@ -21,7 +21,10 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("pacwiz-" + [guid]::NewGuid())
 Write-Host "Downloading $asset ..."
 try {
   Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
-  $want = ((Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256").Content -split '\s+')[0]
+  # to a file, then read as text: GitHub serves .sha256 as binary, and .Content would be bytes
+  Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile "$tmp.sha256"
+  $want = ((Get-Content -Raw "$tmp.sha256").Trim() -split '\s+')[0]
+  Remove-Item "$tmp.sha256"
 } catch {
   throw "no release for $asset yet. Build from source: git clone https://github.com/$repo; cargo build --release --manifest-path pacwiz/core/Cargo.toml"
 }
