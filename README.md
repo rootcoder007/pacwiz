@@ -19,7 +19,7 @@ The package manager works on its own, with no AI. With a model, you can also ask
 
 ## Why you might want it
 
-- **One command for every language.** `pacwiz add` installs R, Python, Node, Rust, Go, Ruby and Java packages where each language expects them, with their dependencies.
+- **One command for every language.** `pacwiz add` installs R, Python, Node (JavaScript and TypeScript), Rust, Go, Ruby and Java packages where each language expects them, with their dependencies.
 - **One command for updates.** `pacwiz up` asks the package managers on your machine what is out of date. It knows 24 of them, among them Homebrew, apt, apk, npm, uv, cargo, R, winget and Scoop. It also checks the git clones and GitHub installs that no manager tracks.
 - **Copies of a repository that drift apart.** If you have the same project cloned in three places, `pacwiz repos` tells you which copy is current. It also shows which copies are behind or have unpushed work, and can stop a push from a stale copy.
 - **Answers you can check.** Ask a question about data or a package, and a model writes and runs the code. You get the numbers and the code that produced them, and every step is kept so you can rerun it.

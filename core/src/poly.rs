@@ -10,7 +10,16 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-pub const LANGS: &[&str] = &["r", "python", "node", "rust", "go", "ruby", "java"];
+pub const LANGS: &[&str] = &[
+    "r",
+    "python",
+    "node",
+    "typescript",
+    "rust",
+    "go",
+    "ruby",
+    "java",
+];
 
 fn fail(m: String) -> Out {
     Out {
@@ -403,16 +412,25 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             lab.record(n, "run", &input, &out, pkgs);
             out
         }
-        "node" => {
+        "node" | "typescript" => {
             if let Err(e) = ensure_node(lab) {
                 return fail(e);
             }
             let n = lab.next_step();
-            let f = node_dir(lab).join(format!("{n:03}-run.mjs"));
+            let ts = lang == "typescript";
+            let f = node_dir(lab).join(format!("{n:03}-run.{}", if ts { "mts" } else { "mjs" }));
             if let Err(e) = fs::write(&f, code) {
                 return fail(e.to_string());
             }
             let mut c = Command::new("node");
+            if ts {
+                // Node runs TypeScript itself from 22.6 (types are stripped, not checked); the
+                // flag is needed before 23.6 and accepted after
+                c.args([
+                    "--experimental-strip-types",
+                    "--disable-warning=ExperimentalWarning",
+                ]);
+            }
             c.arg(&f).current_dir(node_dir(lab));
             let out = exec(&mut c, lab.timeout).unwrap_or_else(|e| fail(e.to_string()));
             let v = node_versions(lab);
@@ -504,7 +522,7 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             out
         }
         other => fail(format!(
-            "unknown language {other:?}: use r, python, node, rust, go, ruby or java"
+            "unknown language {other:?}: use r, python, node, typescript, rust, go, ruby or java"
         )),
     }
 }
@@ -865,7 +883,7 @@ pub fn help(lab: &mut Lab, lang: &str, pkg: &str, topic: &str) -> Out {
                 .current_dir(&lab.dir);
             exec(&mut c, Duration::from_secs(60)).unwrap_or_else(|e| fail(e.to_string()))
         }
-        "node" => {
+        "node" | "typescript" => {
             if !valid_npm(pkg) {
                 return fail(format!("not an npm package: {pkg:?}"));
             }
@@ -1353,6 +1371,12 @@ mod tests {
         if on_path("node") {
             let o = run(&mut lab, "node", "console.log(6 * 7)");
             assert!(o.ok() && o.stdout.trim() == "42", "{o:?}");
+            let t = run(
+                &mut lab,
+                "typescript",
+                "const n: number = 6 * 7;\nconsole.log(n);",
+            );
+            assert!(t.ok() && t.stdout.trim() == "42", "{t:?}");
         }
         assert_eq!(run(&mut lab, "cobol", "x").status, 2);
         let log = fs::read_to_string(lab.dir.join("log.jsonl")).unwrap_or_default();
