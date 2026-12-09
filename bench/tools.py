@@ -105,6 +105,7 @@ L += ["## Against other tools (bench/tools.py, bench/stats.py)", "",
 home = tmp()
 env = {"PACWIZ_HOME": home, "PACWIZ_APPROVALS": "off"}
 run_code = [B, "call", "run", json.dumps({"lang": "python", "code": "pass"})]
+# nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- the benchmark's own pacwiz build and environment, set by bench.yml
 subprocess.run(run_code, env={**os.environ, **env}, capture_output=True)  # the first run makes the environment
 cases = {"no sandbox": ["python3", "-c", "pass"]}
 if shutil.which("bwrap"):
@@ -186,6 +187,7 @@ if native:
         ["sh", "-c", "; ".join(c + " >/dev/null 2>&1" for c in native.values()) + "; true"]
 up["pacwiz up (every manager it finds)"] = (lambda: ([B, "up", "--json"], {"PACWIZ_HOME": tmp()}))
 res3 = stats.measure(up, max(5, SLOW // 2), after=clean)
+# nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- the benchmark's own pacwiz build and environment, set by bench.yml
 out = subprocess.run([B, "up", "--json"], env={**os.environ, "PACWIZ_HOME": tmp()}, capture_output=True, text=True).stdout
 clean()
 try:

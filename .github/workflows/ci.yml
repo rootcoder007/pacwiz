@@ -148,8 +148,9 @@ jobs:
         shell: bash
         run: |
           ruby --version
-          gem install --no-document --install-dir "$RUNNER_TEMP/gems" minitest
-          GEM_PATH="$RUNNER_TEMP/gems" ruby -w -Ilib test/conformance_test.rb
+          # the test dependencies from Gemfile.lock, checked against its checksums
+          BUNDLE_FROZEN=true BUNDLE_PATH="$RUNNER_TEMP/bundle" bundle install --quiet
+          BUNDLE_PATH="$RUNNER_TEMP/bundle" bundle exec ruby -w -Ilib test/conformance_test.rb
           gem build pacwiz.gemspec
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:

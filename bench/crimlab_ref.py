@@ -29,6 +29,7 @@ base = {"stats", "utils", "methods", "graphics", "grDevices", "tools", "parallel
 pkgs = sorted(where.get(p, p) for p in need - base)
 
 # a script, not a model, makes these calls, and on CI nobody is there to approve a step
+# nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- the benchmark's own pacwiz build and environment, set by bench.yml
 p = subprocess.Popen([jz, "serve", "--allow-install"], stdin=subprocess.PIPE,
                      stdout=subprocess.PIPE, text=True, bufsize=1,
                      env={**__import__("os").environ, "PACWIZ_APPROVALS": "off"})

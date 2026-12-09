@@ -39,7 +39,8 @@ call_core <- function(args, input = NULL) {
     on.exit(unlink(inf), add = TRUE)
     writeLines(input, inf, useBytes = TRUE)
   }
-  st <- system2(core_path(), shQuote(args), stdout = out, stderr = err,
+  # quoted like the arguments: a path with a space (C:/Program Files/...) is one word
+  st <- system2(shQuote(core_path()), shQuote(args), stdout = out, stderr = err,
                 stdin = if (is.null(inf)) "" else inf)
   list(status = st,
        stdout = paste(readLines(out, warn = FALSE, encoding = "UTF-8"), collapse = "\n"),
@@ -226,12 +227,32 @@ install_core <- function(version = "latest", ask = interactive()) {
   utils::download.file(url, tmp, mode = "wb", quiet = TRUE)
   utils::download.file(paste0(url, ".sha256"), paste0(tmp, ".sha256"), quiet = TRUE)
   want <- strsplit(readLines(paste0(tmp, ".sha256"), warn = FALSE)[1], "[[:space:]]+")[[1]][1]
-  if (exists("sha256sum", asNamespace("tools"))) {
-    got <- unname(tools::sha256sum(tmp))
-    if (!identical(tolower(got), tolower(want))) stop("checksum mismatch: download refused", call. = FALSE)
+  got <- sha256_of(tmp)
+  if (is.na(got)) {
+    stop("cannot check the download's SHA-256 here (no tools::sha256sum before R 4.5, and no ",
+         "sha256sum, shasum or certutil): not installing an unchecked program", call. = FALSE)
   }
+  if (!identical(tolower(got), tolower(want))) stop("checksum mismatch: download refused", call. = FALSE)
   file.copy(tmp, dest, overwrite = TRUE)
   Sys.chmod(dest, "755")
   message("pacwiz program installed: ", dest)
   invisible(dest)
+}
+
+# The SHA-256 of a file: tools::sha256sum (R 4.5 and later), else the system's own tool; NA when
+# nothing here can compute it.
+sha256_of <- function(f) {
+  if (exists("sha256sum", asNamespace("tools"))) return(unname(get("sha256sum", asNamespace("tools"))(f)))
+  first <- function(x) if (length(x)) sub("[[:space:]].*$", "", trimws(x[1])) else NA_character_
+  if (nzchar(Sys.which("sha256sum"))) {
+    return(first(system2("sha256sum", shQuote(f), stdout = TRUE)))
+  }
+  if (nzchar(Sys.which("shasum"))) {
+    return(first(system2("shasum", c("-a", "256", shQuote(f)), stdout = TRUE)))
+  }
+  if (.Platform$OS.type == "windows" && nzchar(Sys.which("certutil"))) {
+    out <- system2("certutil", c("-hashfile", shQuote(f), "SHA256"), stdout = TRUE)
+    return(gsub(" ", "", out[2]))
+  }
+  NA_character_
 }

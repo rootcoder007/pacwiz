@@ -86,6 +86,7 @@ public final class PacwizAgent {
                 return all;
             }
         };
+        // nosemgrep: java.lang.security.audit.weak-ssl-context.weak-ssl-context -- "TLS" negotiates only TLS 1.3 and 1.2: the JDK disables everything older (jdk.tls.disabledAlgorithms)
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(null, new TrustManager[] {both}, null);
         SSLContext.setDefault(ctx);
