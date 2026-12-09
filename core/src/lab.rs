@@ -614,7 +614,13 @@ pub fn formula_cells(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
                 }
             }
             if !found.is_empty() {
-                let name = p.strip_prefix(dir).unwrap_or(&p).display().to_string();
+                // the same on every system: what the model reads should not change with it
+                let name = p
+                    .strip_prefix(dir)
+                    .unwrap_or(&p)
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
                 out.push(format!("{name}: {}", found.join(" | ")));
             }
         }

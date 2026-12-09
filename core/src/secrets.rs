@@ -206,6 +206,22 @@ pub fn hidden(prompt: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_others_can_read_is_not_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = std::env::temp_dir().join(format!("pacwiz-private-{}", std::process::id()));
+        std::fs::write(&p, "K=v").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(private(&p));
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!private(&p));
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o620)).unwrap();
+        assert!(!private(&p));
+        std::fs::remove_file(&p).unwrap();
+        assert!(!private(&p), "a missing file is not private");
+    }
+
     #[test]
     fn keys_are_private_validated_and_never_other_names() {
         let h = std::env::temp_dir().join(format!("pacwiz-keys-{}", crate::lab::now_id()));
