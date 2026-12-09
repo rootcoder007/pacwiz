@@ -12,7 +12,6 @@ license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Vansh Singh Ruhela" }]
 classifiers = [
-  "License :: Other/Proprietary License",
   "Private :: Do Not Upload",
   "Programming Language :: Python :: 3",
   "Operating System :: OS Independent",
@@ -21,7 +20,11 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/rootcoder007/pacwiz"
+Documentation = "https://pacwiz.crimlab.dev/api/python/"
 Issues = "https://github.com/rootcoder007/pacwiz/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pacwiz"]
+
+[project.optional-dependencies]
+docs = ["sphinx>=7"]
