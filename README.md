@@ -1,20 +1,11 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pacwiz-dark.webp">
-    <img src=".github/assets/pacwiz-light.webp" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" width="170">
-  </picture>
-</p>
+# pacwiz <img src=".github/assets/pacwiz.png" align="right" height="200" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
 
-<h1 align="center">pacwiz</h1>
-
-<p align="center">
-  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml/badge.svg?branch=main" alt="Platforms"></a>
-  <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
-  <a href="core/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.75%2B-b7410e" alt="Rust 1.75 or newer"></a>
-  <a href="https://pacwiz.crimlab.dev"><img src="https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e" alt="Documentation"></a>
-  <a href="bench/LICENSE.md"><img src="https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555" alt="Benchmarks: CC BY-SA 4.0"></a>
-</p>
+[![CI](https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml)
+[![Platforms](https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml)
+[![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
+[![Rust 1.75+](https://img.shields.io/badge/rust-1.75%2B-b7410e)](core/Cargo.toml)
+[![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
+[![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](bench/LICENSE.md)
 
 pacwiz installs and updates packages for seven languages, keeps track of the copies of your git repositories, and, if you give it a model, answers research questions by running code in a sandbox.
 
