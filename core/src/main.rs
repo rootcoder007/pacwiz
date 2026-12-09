@@ -37,6 +37,8 @@ usage:
                                                    with the project's, and which licences it could take
   pacwiz connect [AGENT... | all] [--use-path]      register pacwiz with other agents (Claude Code, Codex, Cursor, VS Code,
                                                    Copilot, Gemini CLI, OpenCode, Hermes, Zed, Goose...); remove AGENT
+  pacwiz review [DIR] [--json]                     an R package's review: goodpractice (R CMD check, coverage,
+                                                   complexity, lintr, spelling) and srr's statistical standards
   pacwiz vulns [DIR] [--fix] [--json]              known vulnerabilities in the dependencies (OSV.dev): CVE,
                                                    severity, CWE, RCE, the fixed version; --fix installs it
   pacwiz db TARGET [ACTION [ARG]]                  read a database: SQLite, DuckDB, PostgreSQL, MySQL, Parquet/CSV, ArcticDB
@@ -584,6 +586,20 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             lab.allow_net |= o.net;
             let (text, bad) = pacwiz::db::ask(&mut lab, &target, a, &arg);
             println!("{}", text.trim_end());
+            Ok(if bad {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
+        }
+        "review" => {
+            let mut a = o.rest.clone();
+            if o.json {
+                a.push("--json".into());
+            }
+            let (t, bad) = pacwiz::review::cli(&a)?;
+            println!("{t}");
+            // something to fix fails, so a CI step can gate on it
             Ok(if bad {
                 ExitCode::FAILURE
             } else {

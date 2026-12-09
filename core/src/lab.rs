@@ -120,7 +120,7 @@ pub fn rq(s: &str) -> String {
     serde_json::to_string(s).unwrap()
 }
 
-fn rpath(p: &Path) -> String {
+pub fn rpath(p: &Path) -> String {
     rq(&p.to_string_lossy().replace('\\', "/"))
 }
 
