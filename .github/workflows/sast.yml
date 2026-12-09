@@ -1,7 +1,7 @@
 name: sast
 
 # The workflows themselves (zizmor), the core's dependencies (cargo-deny: advisories, licences,
-# sources), Semgrep over every language (the registry's rules and tools/semgrep's own, whose tests
+# sources), Semgrep over every language (the registry's rules and core/sast's own, whose tests
 # run first) and flowR over the R code (tools/flowr, against the findings already reviewed).
 on:
   push:
@@ -49,18 +49,18 @@ jobs:
         with:
           python-version: "3.12"
       - name: Semgrep, from hash-pinned requirements
-        run: python -m pip install --quiet --require-hashes --no-deps -r tools/semgrep/requirements.txt
+        run: python -m pip install --quiet --require-hashes --no-deps -r core/sast/requirements.txt
       - name: the project's rules, against their tests
         run: |
           for t in R py go; do
-            semgrep --metrics=off --test --config tools/semgrep/cwrap.yml "tools/semgrep/cwrap.$t"
+            semgrep --metrics=off --test --config core/sast/cwrap.yml "tools/semgrep/cwrap.$t"
           done
       - name: the sources
         # errors and warnings fail; the registry's informational notes (unsafe blocks, temp-dir use)
         # are audit pointers. A false positive is marked in place: nosemgrep, the rule, the reason.
         run: |
           semgrep scan --metrics=off --error --severity ERROR --severity WARNING \
-            --config tools/semgrep/cwrap.yml --config p/python --config p/golang --config p/javascript \
+            --config core/sast/cwrap.yml --config p/python --config p/golang --config p/javascript \
             --config p/typescript --config p/java --config p/ruby --config p/csharp --config p/rust \
             --config p/c --exclude tools/semgrep .
   flowr:

@@ -468,6 +468,9 @@ pub fn cli(args: &[String]) -> Result<(String, bool), String> {
         .find(|a| !a.starts_with("--"))
         .map(Path::new)
         .unwrap_or(Path::new("."));
+    if args.iter().any(|a| a == "--code") {
+        return crate::sast::cli(dir, json_out);
+    }
     let (ds, vs, why) = scan(dir)?;
     if fix && !vs.is_empty() {
         // a fixed version can have advisories of its own: fix, look again, up to four rounds

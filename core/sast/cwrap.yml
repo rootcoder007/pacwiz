@@ -5,7 +5,8 @@
 # layer up, in the R, Python and Go code that calls C, which is where rmorie's liboqs wrappers had
 # it before 1.5.5. A rule asks that the function making the call compares some length; it cannot
 # prove the comparison is right, only that one is there.
-# Tests: tools/semgrep/cwrap.{R,py,go} (semgrep --test tools/semgrep).
+# Tests: tools/semgrep/cwrap.{R,py,go} (semgrep --test --config core/sast/cwrap.yml tools/semgrep/cwrap.R).
+# pacwiz vulns --code carries this file (and requirements.txt) inside the program.
 rules:
   - id: cwrap-length-unchecked-r
     languages: [r]

@@ -40,6 +40,7 @@ pub mod prov;
 pub mod repos;
 pub mod review;
 pub mod sandbox;
+pub mod sast;
 pub mod secrets;
 pub mod session;
 pub mod setup;
