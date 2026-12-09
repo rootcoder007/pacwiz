@@ -11,7 +11,6 @@
   <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml/badge.svg?branch=main" alt="Platforms"></a>
   <a href="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml"><img src="https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/rootcoder007/pacwiz"><img src="https://api.scorecard.dev/projects/github.com/rootcoder007/pacwiz/badge" alt="OpenSSF Scorecard"></a>
   <a href="core/Cargo.toml"><img src="https://img.shields.io/badge/rust-1.75%2B-b7410e" alt="Rust 1.75 or newer"></a>
   <a href="https://pacwiz.crimlab.dev"><img src="https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e" alt="Documentation"></a>
   <a href="bench/LICENSE.md"><img src="https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555" alt="Benchmarks: CC BY-SA 4.0"></a>
