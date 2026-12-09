@@ -46,6 +46,38 @@ call_core <- function(args, input = NULL) {
        stderr = paste(readLines(err, warn = FALSE, encoding = "UTF-8"), collapse = "\n"))
 }
 
+#' Ask a model a research question
+#'
+#' Sends a question to a language model that answers by running R code. The model can search
+#' CRAN, r-universe and GitHub for packages, read their help pages, install them into the
+#' question's own library (with `install = TRUE`) and run code, each step in a new R process.
+#' Every step is kept in a lab folder, so the answer can be checked and replayed with
+#' [replay()].
+#'
+#' Code the model writes runs in the operating system's sandbox (Seatbelt on macOS,
+#' bubblewrap on Linux, an AppContainer on Windows): it can write only to its lab, cannot read
+#' your credentials or keys, and reaches no network unless the `hosts` setting allows a site.
+#' Your own R library is never changed.
+#'
+#' @param question The question, in plain words: one string.
+#' @param model `"provider:model"`, for example `"ollama:qwen3.5:4b"`, `"anthropic"`,
+#'   `"openai:gpt-5"`, `"gemini"`, `"deepseek"`, `"openrouter"` or `"claude"` (Claude Code).
+#'   `NULL` uses the `model` setting, else the first API key found in the environment, then
+#'   Claude Code, then a local Ollama model.
+#' @param install `TRUE` lets the model install packages into the lab's own library.
+#' @param steps The most model turns before it must answer.
+#' @return A list of class `pacwiz_que`: `answer`, `model`, `lab` (its id), `steps`,
+#'   `tokens_in`, `tokens_out`, `cost` (when the provider reports it) and `secs`. Printing
+#'   shows the answer and one line of figures.
+#' @seealso [run()] to run code without a model, [labs()] and [replay()] for what was kept.
+#' @examples
+#' \dontrun{
+#' # needs a model: an API key, Claude Code or Ollama
+#' que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
+#' que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
+#' que("Median of mtcars$mpg?", model = "ollama:qwen3.5:4b", steps = 5)
+#' }
+#' @export
 que <- function(question, model = NULL, install = FALSE, steps = 25L) {
   stopifnot(is.character(question), length(question) == 1L, nzchar(question))
   args <- c("que", "--json", "-q", "--steps", as.character(as.integer(steps)))
@@ -57,6 +89,7 @@ que <- function(question, model = NULL, install = FALSE, steps = 25L) {
   structure(res, class = "pacwiz_que")
 }
 
+#' @export
 print.pacwiz_que <- function(x, ...) {
   cat(x$answer, "\n\n", sep = "")
   cat(sprintf("[%s | %d steps | %s tokens in, %s out | %.1f s | lab %s]\n",
@@ -64,6 +97,23 @@ print.pacwiz_que <- function(x, ...) {
   invisible(x)
 }
 
+#' Run R code in a new lab
+#'
+#' Runs your code in a new R process (`Rscript --vanilla`) inside a new lab folder, with no
+#' model, and keeps the code and its output there like any other step. This is your own code:
+#' it runs as you, outside the sandbox that holds code a model writes.
+#'
+#' @param code R code: a character vector, one or more lines.
+#' @return A list of class `pacwiz_run`: `ok` (`TRUE` when the code finished without an
+#'   error), `output` (what it printed) and `messages` (messages, warnings and errors).
+#'   Printing shows the output, and the messages as a message.
+#' @seealso [que()] to let a model write the code.
+#' @examplesIf nzchar(Sys.which("pacwiz"))
+#' r <- run("x <- 6 * 7\nprint(x)")
+#' r$ok
+#' r$output
+#' run("stop('boom')")$ok
+#' @export
 run <- function(code) {
   stopifnot(is.character(code))
   r <- call_core(c("run", "-q", "-"), input = code)
@@ -71,12 +121,25 @@ run <- function(code) {
             class = "pacwiz_run")
 }
 
+#' @export
 print.pacwiz_run <- function(x, ...) {
   if (nzchar(x$output)) cat(x$output, "\n", sep = "")
   if (nzchar(x$messages)) message(x$messages)
   invisible(x)
 }
 
+#' List the labs
+#'
+#' Each question asked and each [run()] gets a lab folder: the code of every step, its output,
+#' the package versions it loaded and the model's decisions.
+#'
+#' @return A data frame with one row per lab: `lab` (its id, which [replay()] takes) and
+#'   `question` (`NA` for a lab made by [run()]).
+#' @details Labs are kept in `tools::R_user_dir("pacwiz", "data")`, or in the folder the
+#'   environment variable `PACWIZ_HOME` names.
+#' @examples
+#' labs()
+#' @export
 labs <- function() {
   d <- file.path(home(), "labs")
   ids <- sort(list.files(d))
@@ -87,6 +150,19 @@ labs <- function() {
   data.frame(lab = ids, question = unname(q), stringsAsFactors = FALSE)
 }
 
+#' Replay a lab and compare
+#'
+#' Runs every step of a lab again, in order, with the same code, and reports each output that
+#' changed: a check that the answer still holds, for example after a package update.
+#'
+#' @param lab A lab id from [labs()] (or the `lab` of a [que()] result), or a lab folder.
+#' @return Invisibly, `TRUE` when every output was the same. The report is printed.
+#' @examples
+#' \dontrun{
+#' a <- que("Median of mtcars$mpg?")
+#' replay(a$lab)
+#' }
+#' @export
 replay <- function(lab) {
   stopifnot(is.character(lab), length(lab) == 1L)
   r <- call_core(c("replay", lab))
@@ -108,6 +184,26 @@ url_ok <- function(u) {
   !inherits(r, "try-error") && any(attr(r, "status") %in% c(200L, 302L))
 }
 
+#' Download the pacwiz program
+#'
+#' The R package is a thin client: the work is done by the pacwiz program. This downloads the
+#' build for this system from the project's GitHub releases, checks it against its published
+#' SHA-256 checksum, and puts it in the `bin` folder of `tools::R_user_dir("pacwiz", "data")`.
+#'
+#' The program is looked for, in order, in `getOption("pacwiz.core")`, the environment
+#' variable `PACWIZ_CORE`, the `PATH`, and that `bin` folder.
+#'
+#' @param version `"latest"` (the newest release; while there is none, the newest build of
+#'   the main branch), `"dev"` (that build), or a version such as `"0.1.0"`.
+#' @param ask Ask before downloading. Without asking, a download happens only when
+#'   `options(pacwiz.allow_download = TRUE)` is set.
+#' @return Invisibly, the path of the installed program, or `FALSE` when declined.
+#' @examples
+#' \dontrun{
+#' install_core()
+#' install_core("0.1.0")
+#' }
+#' @export
 install_core <- function(version = "latest", ask = interactive()) {
   a <- asset()
   base <- "https://github.com/rootcoder007/pacwiz/releases"
