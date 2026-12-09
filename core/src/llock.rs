@@ -177,6 +177,84 @@ pub fn works() -> bool {
 mod tests {
     use super::*;
 
+    /// The launcher's two locks, proved in a child process (both bind the thread that sets them
+    /// for good): with no network, a hidden file cannot be read, nothing outside the writable
+    /// folder can be written, an internet socket cannot be opened, and ptrace is refused.
+    #[test]
+    fn landlock_and_seccomp_confine_a_process() {
+        let t = std::env::temp_dir().join(format!("pacwiz-confine-{}", std::process::id()));
+        if let Ok(dir) = std::env::var("PACWIZ_CONFINE_CHILD") {
+            let t = PathBuf::from(dir);
+            match landlock(&[t.join("w")], &[t.join("hide")]) {
+                Ok(RulesetStatus::NotEnforced) | Err(_) => std::process::exit(77),
+                Ok(_) => {}
+            }
+            seccomp(false).unwrap();
+            let mut bad = vec![];
+            if std::fs::read_to_string(t.join("hide/secret")).is_ok() {
+                bad.push("read a hidden file");
+            }
+            if std::fs::write(t.join("outside"), "x").is_ok() {
+                bad.push("wrote outside");
+            }
+            if std::fs::write(t.join("w/inside"), "x").is_err() {
+                bad.push("could not write inside");
+            }
+            // SAFETY: plain syscalls with constant arguments
+            if unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) } >= 0 {
+                bad.push("opened an internet socket");
+            }
+            if unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) } < 0 {
+                bad.push("could not open a local socket");
+            }
+            // reading its own memory through process_vm_readv: allowed by the kernel, refused by
+            // the filter (ptrace itself would leave the process stopped if it were let through)
+            let (mut src, mut dst) = (7u8, 0u8);
+            let l = libc::iovec {
+                iov_base: (&mut dst as *mut u8).cast(),
+                iov_len: 1,
+            };
+            let r = libc::iovec {
+                iov_base: (&mut src as *mut u8).cast(),
+                iov_len: 1,
+            };
+            if unsafe { libc::process_vm_readv(libc::getpid(), &l, 1, &r, 1, 0) } == 1 {
+                bad.push("process_vm_readv was allowed");
+            }
+            if !bad.is_empty() {
+                eprintln!("{}", bad.join("; "));
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        std::fs::create_dir_all(t.join("hide")).unwrap();
+        std::fs::create_dir_all(t.join("w")).unwrap();
+        std::fs::write(t.join("hide/secret"), "s").unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "llock::tests::landlock_and_seccomp_confine_a_process",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("PACWIZ_CONFINE_CHILD", &t)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&t);
+        if o.status.code() == Some(77) {
+            eprintln!("landlock is not enforced on this kernel: skipped");
+            return;
+        }
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    #[test]
+    fn the_launcher_refuses_a_bad_policy() {
+        assert!(
+            launch("not json", std::ffi::OsStr::new("true"), &[]).starts_with("bad sandbox policy")
+        );
+    }
+
     #[test]
     fn hidden_paths_are_never_under_a_grant() {
         let home = std::env::temp_dir().join(format!("pacwiz-ll-{}", std::process::id()));

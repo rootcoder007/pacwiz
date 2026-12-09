@@ -137,16 +137,24 @@ pub fn hosts() -> Vec<String> {
 }
 
 pub fn allowed(host: &str) -> bool {
-    hosts().iter().any(|p| matches(host, p))
+    allowed_in(host, &hosts())
+}
+
+fn allowed_in(host: &str, hs: &[String]) -> bool {
+    hs.iter().any(|p| matches(host, p))
 }
 
 /// Allowed sites are reachable on the web ports (443, and 80 for plain http) unless an entry
 /// names another port (`host:8443`): an allowed name is not a way to reach mail, ssh or
 /// anything else listening there.
 pub fn port_ok(host: &str, port: u16) -> bool {
+    port_ok_in(host, port, &hosts())
+}
+
+fn port_ok_in(host: &str, port: u16, hs: &[String]) -> bool {
     port == 443
         || port == 80
-        || hosts()
+        || hs
             .iter()
             .any(|p| matches(host, p) && entry(p).1 == Some(port))
 }
@@ -948,6 +956,34 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_allowed_host_is_reachable_on_web_ports_only_unless_named() {
+        // a list of its own: the session list is shared by every test in this binary
+        let hs = vec!["only-this.test".to_string(), "ported.test:8443".to_string()];
+        assert!(allowed_in("only-this.test", &hs));
+        assert!(allowed_in("sub.only-this.test", &hs));
+        assert!(!allowed_in("never-allowed.test", &hs));
+        assert!(
+            !allowed_in("notonly-this.test", &hs),
+            "a suffix is not a subdomain"
+        );
+        assert!(port_ok_in("only-this.test", 443, &hs));
+        assert!(port_ok_in("only-this.test", 80, &hs));
+        assert!(!port_ok_in("only-this.test", 22, &hs));
+        assert!(!port_ok_in("only-this.test", 8443, &hs));
+        assert!(port_ok_in("ported.test", 8443, &hs));
+        assert!(!port_ok_in("ported.test", 8444, &hs));
+        assert!(!port_ok_in("never-allowed.test", 8443, &hs));
+        assert!(!allowed("never-allowed.pacwiz-test.invalid"));
+        assert!(!port_ok("never-allowed.pacwiz-test.invalid", 22));
+        assert!(port_ok("never-allowed.pacwiz-test.invalid", 443));
+        assert_eq!(entry("h:8443"), ("h", Some(8443)));
+        assert_eq!(entry("h:notaport"), ("h:notaport", None));
+        let s = stand_in(40);
+        assert!(s.len() == 40 && s.starts_with("pacwiz"), "{s}");
+        assert_eq!(stand_in(6), "pacwiz");
+    }
 
     #[test]
     fn the_tcp_port_wants_this_runs_secret() {
