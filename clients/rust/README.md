@@ -11,4 +11,4 @@ let a = pacwiz::que("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
 println!("{}", a["answer"]);
 ```
 
-Licence: MPL-2.0 (see LICENSE). Not published yet.
+Licence: MIT (see LICENSE). Not published yet.
