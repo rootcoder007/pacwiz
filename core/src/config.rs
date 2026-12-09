@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 /// (key, environment variable, what it does, default shown to people)
 pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
+        "theme",
+        "PACWIZ_THEME",
+        "the colours: pacwiz, solarized-osaka, solarized-osaka-light, kanagawa-dragon",
+        "pacwiz",
+    ),
+    (
         "session",
         "PACWIZ_SESSION",
         "1 reopens the last session (its questions and lab) in the interactive screen",
