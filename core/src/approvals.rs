@@ -201,6 +201,7 @@ const GRAVE: &[&str] = &[
     "deletes files",
     "reads the environment or credentials",
     "a tool of the MCP server",
+    NEW_PKG,
 ];
 
 /// Ok: the step may go ahead. Err: why it may not (the model reads this).
@@ -208,12 +209,42 @@ pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
     if !matches!(name, "run" | "install" | "update") && crate::mcpc::owner(name).is_none() {
         return Ok(());
     }
-    let (res, by, why) = verdict(lab, name, args);
+    // packages the model names are looked up first: one that does not exist is refused (someone
+    // could register a name models make up), one that is new or little used needs the user
+    let mut odd = vec![];
+    if name == "install" && lab.allow_install {
+        let pkgs: Vec<String> = match args.get("pkgs") {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect(),
+            Some(Value::String(one)) => vec![one.clone()],
+            _ => vec![],
+        };
+        let (missing, unusual) = crate::poly::vet(&pkgs);
+        if !missing.is_empty() {
+            let why = format!("not in its registry: {}", missing.join(", "));
+            log(lab, &show(name, args), false, "registry check", &why);
+            return Err(format!("{why}. A package name that does not exist may be one a model made up, and someone can register such a name; use find to look for the real package."));
+        }
+        odd = unusual
+            .into_iter()
+            .map(|p| format!("{NEW_PKG}: {p}"))
+            .collect();
+    }
+    let (res, by, why) = verdict(lab, name, args, odd);
     log(lab, &show(name, args), res.is_ok(), by, &why);
     res
 }
 
-fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static str, String) {
+const NEW_PKG: &str = "a new or little-used package";
+
+fn verdict(
+    lab: &Lab,
+    name: &str,
+    args: &Value,
+    odd: Vec<String>,
+) -> (Result<(), String>, &'static str, String) {
     let m = mode();
     if m == "off" {
         return (Ok(()), "approvals off", String::new());
@@ -221,7 +252,8 @@ fn verdict(lab: &Lab, name: &str, args: &Value) -> (Result<(), String>, &'static
     let why = if m == "ask" {
         String::new()
     } else {
-        let r = risks(name, args, lab.allow_net);
+        let mut r = risks(name, args, lab.allow_net);
+        r.extend(odd);
         if r.is_empty() {
             return (Ok(()), "no risk found", String::new());
         }
