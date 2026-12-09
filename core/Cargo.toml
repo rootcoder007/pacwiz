@@ -3,7 +3,7 @@ name = "pacwiz"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-license-file = "../LICENSE"
+license = "MPL-2.0"
 publish = false
 description = "Research lab agent: lets any LLM try packages in a throwaway library and keep a replayable record"
 

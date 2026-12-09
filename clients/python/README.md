@@ -13,4 +13,4 @@ with Pacwiz() as j:
 print(que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt?").answer)
 ```
 
-Licence: all rights reserved (see LICENSE). Not published.
+Licence: MPL-2.0 (see LICENSE). Not published yet.

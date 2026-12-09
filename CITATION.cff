@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use pacwiz's benchmark results or data, please cite them as below. They are licensed under CC BY-SA 4.0 (see bench/LICENSE.md); the software itself is all rights reserved."
+message: "If you use pacwiz's benchmark results or data, please cite them as below. They are licensed under CC BY-SA 4.0 (see bench/LICENSE.md); the software itself is licensed under MPL-2.0."
 title: "pacwiz benchmarks"
 type: dataset
 authors:
