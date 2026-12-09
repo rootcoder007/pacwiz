@@ -16,6 +16,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1.0"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
 
+# the Linux sandbox (llock.rs): Landlock for files, seccomp for the network and a few risky calls
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+seccompiler = "0.5"
+libc = "0.2"
+
 # the Windows sandbox (winbox.rs): AppContainer, ACLs, a job object; already in the lock file
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [

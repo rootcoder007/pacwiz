@@ -44,7 +44,7 @@ irm https://pacwiz.crimlab.dev/install.ps1 | iex
 
 There is no release yet, so they take the newest build of the main branch.
 
-**On Linux, also install bubblewrap** (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`). pacwiz uses it to sandbox the code a model writes. macOS and Windows have their sandbox built in.
+**The sandbox needs nothing installed** on macOS, Windows or Linux 5.13 and later. On Linux, pacwiz uses the kernel's own Landlock and seccomp. Install bubblewrap too (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`) if model code should reach the sites in your `hosts` setting, or if your kernel is older.
 
 **To check what pacwiz can use on your machine,** run `pacwiz doctor`.
 
@@ -152,7 +152,7 @@ There are clients for Python, Go, TypeScript, Java, C++ and Rust in `clients/`. 
 A model can be wrong, and it can be fooled by text it reads. pacwiz limits what its code can do either way.
 
 - **The sandbox.** Code the model writes runs in the operating system's sandbox:
-  - Seatbelt on macOS, bubblewrap on Linux, an AppContainer on Windows;
+  - Seatbelt on macOS, an AppContainer on Windows, and on Linux Landlock with seccomp (bubblewrap when code may reach allowed sites, or the kernel is older than 5.13);
   - it can write only to its lab;
   - it cannot read `~/.ssh`, cloud logins, browser profiles or `keys.env`;
   - its environment carries no key, token or password.

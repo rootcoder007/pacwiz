@@ -7,8 +7,11 @@
 //!
 //! Network: installs always have it; code the model writes has none unless the user allowed it
 //! (--net, /net, the net setting), so a script cannot send what it reads anywhere.
-//! macOS: Seatbelt (sandbox-exec). Linux: bubblewrap (bwrap). PACWIZ_SANDBOX: auto (default;
-//! warn once when neither is there), require (refuse to run without one), off.
+//! macOS: Seatbelt (sandbox-exec). Linux: Landlock and seccomp (llock.rs), which the kernel has
+//! from 5.13 with nothing to install, else bubblewrap (bwrap); allowed sites go through
+//! bubblewrap's network of its own, so without it such code gets no network.
+//! PACWIZ_LINUX_SANDBOX=landlock or bubblewrap picks one. PACWIZ_SANDBOX: auto (default; warn
+//! once when there is none), require (refuse to run without one), off.
 //! Commands the user types (`pacwiz add`, `pacwiz up`) are not sandboxed: only model tool calls.
 
 use std::cell::RefCell;
@@ -182,7 +185,7 @@ pub fn describe() -> String {
         (_, Some("appcontainer")) => "sandbox: appcontainer; model code writes only to its lab, cannot read your credentials and gets no API keys".into(),
         (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab, cannot read your credentials and gets no API keys"),
         ("require", None) => "no working sandbox here, and PACWIZ_SANDBOX=require: model code will not run".into(),
-        _ => "no sandbox here (Linux: install bubblewrap): model code runs with your permissions".into(),
+        _ => "no sandbox here (Linux: needs Landlock, kernel 5.13 or later, or bubblewrap): model code runs with your permissions".into(),
     }
 }
 
@@ -264,14 +267,31 @@ fn bwrap_works() -> bool {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn landlock_works() -> bool {
+    crate::llock::works()
+}
+#[cfg(not(target_os = "linux"))]
+fn landlock_works() -> bool {
+    false
+}
+static NOSITES: std::sync::Once = std::sync::Once::new();
+
 /// The sandbox this system has, if any.
 pub fn kind() -> Option<&'static str> {
     if cfg!(windows) {
         Some("appcontainer")
     } else if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
         Some("seatbelt")
-    } else if cfg!(target_os = "linux") && bwrap_works() {
-        Some("bubblewrap")
+    } else if cfg!(target_os = "linux") {
+        let pick = std::env::var("PACWIZ_LINUX_SANDBOX").unwrap_or_default();
+        if pick != "bubblewrap" && landlock_works() {
+            Some("landlock")
+        } else if pick != "landlock" && bwrap_works() {
+            Some("bubblewrap")
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -366,7 +386,26 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         return Ok(clone(cmd));
     };
     let m = mode();
-    let k = if m == "off" { None } else { kind() };
+    let mut k = if m == "off" { None } else { kind() };
+    // allowed sites need a network of the sandbox's own (Landlock limits TCP by port, never by
+    // address): bubblewrap when it is here, else no network at all
+    if k == Some("landlock") && pol.proxy {
+        if bwrap_works() {
+            k = Some("bubblewrap");
+        } else {
+            NOSITES.call_once(|| {
+                eprintln!("  note: reaching the sites in the hosts setting from model code needs bubblewrap on Linux; without it, this code has no network");
+            });
+        }
+    }
+    let pol = if k == Some("landlock") {
+        Policy {
+            proxy: false,
+            ..pol
+        }
+    } else {
+        pol
+    };
     // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
     let proxy = if pol.proxy && (k != Some("appcontainer") || crate::egress::win_loopback()) {
         crate::egress::start()
@@ -397,6 +436,20 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
                 .args(cmd.get_args());
             c
         }
+        Some("landlock") => {
+            // pacwiz starts itself as the launcher (llock.rs): it restricts itself, then becomes
+            // the program
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let pj = serde_json::json!({"write": pol.write, "hide": pol.hide, "net": pol.net})
+                .to_string();
+            let mut c = Command::new(me);
+            c.arg("__landlock")
+                .arg(pj)
+                .arg("--")
+                .arg(cmd.get_program())
+                .args(cmd.get_args());
+            c
+        }
         Some(_) => {
             let mut c = Command::new("bwrap");
             c.args(bwrap_args(&pol, cmd.get_current_dir()));
@@ -411,11 +464,11 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         }
         None => {
             if m == "require" {
-                return Err("PACWIZ_SANDBOX=require, and this system has no working sandbox (Linux: install bubblewrap)".into());
+                return Err("PACWIZ_SANDBOX=require, and this system has no working sandbox (Linux: needs Landlock, kernel 5.13 or later, or bubblewrap)".into());
             }
             if m != "off" {
                 WARNED.call_once(|| {
-                    eprintln!("  note: no sandbox here (Linux: install bubblewrap), so model code runs with your permissions");
+                    eprintln!("  note: no sandbox here (Linux: needs Landlock, kernel 5.13 or later, or bubblewrap), so model code runs with your permissions");
                 });
             }
             Command::new(cmd.get_program())

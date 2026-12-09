@@ -142,6 +142,18 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
         // pacwiz __sandbox POLICY -- PROGRAM ARGS...: the Windows sandbox launcher (winbox.rs)
         Some("__sandbox") => return sandbox_launch(),
+        // pacwiz __landlock POLICY -- PROGRAM ARGS...: the Linux sandbox launcher (llock.rs)
+        #[cfg(target_os = "linux")]
+        Some("__landlock") => {
+            let a: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+            let i = a
+                .iter()
+                .position(|x| x == "--")
+                .ok_or("__landlock POLICY -- PROGRAM ...")?;
+            let pol = a.first().and_then(|p| p.to_str()).ok_or("no policy")?;
+            let prog = a.get(i + 1).ok_or("no program")?;
+            return Err(pacwiz::llock::launch(pol, prog, &a[i + 2..]));
+        }
         // pacwiz mcp add NAME -e K=V -- COMMAND ARGS: its arguments are another program's too
         Some("import") => {
             let yes = args.iter().any(|a| a == "--yes" || a == "-y");
