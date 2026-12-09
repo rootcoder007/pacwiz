@@ -880,11 +880,14 @@ pub fn across(machines: &[(String, Value)]) -> (String, Value) {
             let state = if Some(&c["head"]) == new_head.as_ref() {
                 "newest".to_string()
             } else {
-                let h = (newest - w) / 3600;
+                let secs = newest - w;
+                let h = secs / 3600;
                 if h >= 48 {
                     format!("older by {} days", h / 24)
-                } else {
+                } else if h >= 1 {
                     format!("older by {h} h")
+                } else {
+                    format!("older by {} min", (secs / 60).max(1))
                 }
             };
             let mut notes = vec![];
