@@ -42,6 +42,17 @@ static EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BLOCKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WITHHELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+// Tests only (never in the program): the upstream a test's own server stands in for, since the
+// proxy rightly refuses this machine; and a root certificate for that server's TLS.
+#[cfg(test)]
+static TEST_UP: Mutex<Option<std::net::SocketAddr>> = Mutex::new(None);
+/// and the hosts a test's proxy allows, seen by allowed() and port_ok() but not by hosts() and
+/// wanted(), so the sandbox's own tests running alongside are not put behind the proxy
+#[cfg(test)]
+static TEST_HOSTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+#[cfg(test)]
+static TEST_ROOT: Mutex<Option<rustls::pki_types::CertificateDer<'static>>> = Mutex::new(None);
+
 fn norm(h: &str) -> String {
     h.trim()
         .trim_start_matches("*.")
@@ -140,6 +151,10 @@ pub fn hosts() -> Vec<String> {
 }
 
 pub fn allowed(host: &str) -> bool {
+    #[cfg(test)]
+    if allowed_in(host, &TEST_HOSTS.lock().unwrap()) {
+        return true;
+    }
     allowed_in(host, &hosts())
 }
 
@@ -151,6 +166,10 @@ fn allowed_in(host: &str, hs: &[String]) -> bool {
 /// names another port (`host:8443`): an allowed name is not a way to reach mail, ssh or
 /// anything else listening there.
 pub fn port_ok(host: &str, port: u16) -> bool {
+    #[cfg(test)]
+    if port_ok_in(host, port, &TEST_HOSTS.lock().unwrap()) {
+        return true;
+    }
     port_ok_in(host, port, &hosts())
 }
 
@@ -164,7 +183,11 @@ fn port_ok_in(host: &str, port: u16, hs: &[String]) -> bool {
 
 /// The user said yes to this host for the rest of the session.
 pub fn allow(host: &str) {
-    EXTRA.lock().unwrap().push(norm(host));
+    allow_in(&mut EXTRA.lock().unwrap(), host);
+}
+
+fn allow_in(list: &mut Vec<String>, host: &str) {
+    list.push(norm(host));
 }
 
 /// Requests that wrote and so went without a key, since the last call.
@@ -549,6 +572,10 @@ pub fn local_ip(ip: IpAddr) -> bool {
 
 /// Connect to an allowed host, never to this machine or a link-local address.
 fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
+    #[cfg(test)]
+    if let Some(a) = *TEST_UP.lock().unwrap() {
+        return TcpStream::connect_timeout(&a, Duration::from_secs(5));
+    }
     let addrs: Vec<_> = (host, port).to_socket_addrs()?.collect();
     let a = addrs
         .into_iter()
@@ -933,6 +960,10 @@ fn mitm(
         .map_err(|e| e.to_string())?;
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(test)]
+    if let Some(r) = TEST_ROOT.lock().unwrap().clone() {
+        roots.add(r).map_err(|e| e.to_string())?;
+    }
     let mut cc = rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
@@ -1276,5 +1307,471 @@ mod tests {
         );
         assert_eq!(host_port("x.org", 80), ("x.org".into(), 80));
         assert_eq!(host_port("[::1]:8080", 80), ("::1".into(), 8080));
+    }
+
+    // ---- the proxy end to end, with the upstream a server in this test (TEST_UP) ----
+
+    /// The tests that set TEST_UP or TEST_ROOT, one at a time.
+    static E2E: Mutex<()> = Mutex::new(());
+
+    fn auth() -> String {
+        format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            b64(format!("pacwiz:{}", secret()).as_bytes())
+        )
+    }
+
+    /// A proxy connection: serve() on one end of a fresh TCP connection, the other end returned.
+    fn through_proxy() -> (TcpStream, std::thread::JoinHandle<()>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            serve(Box::new(c), true);
+        });
+        let c = TcpStream::connect(a).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        (c, t)
+    }
+
+    fn upstream(f: impl FnOnce(TcpStream) + Send + 'static) -> std::net::SocketAddr {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((c, _)) = l.accept() {
+                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                f(c);
+            }
+        });
+        a
+    }
+
+    fn answer(c: &mut TcpStream) -> String {
+        let mut got = String::new();
+        let _ = c.read_to_string(&mut got);
+        got
+    }
+
+    #[test]
+    fn an_allowed_connect_is_carried_both_ways() {
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_HOSTS.lock().unwrap().push("echo.example".into());
+        *TEST_UP.lock().unwrap() = Some(upstream(|mut c| {
+            let mut b = [0u8; 64];
+            while let Ok(n) = c.read(&mut b) {
+                if n == 0 || c.write_all(&b[..n]).is_err() {
+                    break;
+                }
+            }
+        }));
+        let (mut c, t) = through_proxy();
+        c.write_all(format!("CONNECT echo.example:443 HTTP/1.1\r\n{}\r\nEARLY", auth()).as_bytes())
+            .unwrap();
+        let mut got = vec![0u8; 39 + 5];
+        c.read_exact(&mut got).unwrap();
+        assert_eq!(
+            &got[..],
+            &b"HTTP/1.1 200 Connection established\r\n\r\nEARLY"[..],
+            "bytes sent with the CONNECT go on"
+        );
+        c.write_all(b"more").unwrap();
+        let mut b = [0u8; 4];
+        c.read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"more");
+        c.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(answer(&mut c), "", "the end of one side ends the other");
+        t.join().unwrap();
+        *TEST_UP.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn plain_http_goes_on_in_origin_form_without_the_proxy_password() {
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_HOSTS.lock().unwrap().push("web.example".into());
+        for (target, path) in [
+            ("http://web.example/p?q=1", "/p?q=1"),
+            ("http://web.example", "/"),
+        ] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            *TEST_UP.lock().unwrap() = Some(upstream(move |mut c| {
+                let (h, _) = head(&mut c).unwrap();
+                tx.send(h).unwrap();
+                c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .unwrap();
+            }));
+            let (mut c, t) = through_proxy();
+            c.write_all(
+                format!(
+                    "GET {target} HTTP/1.1\r\nHost: web.example\r\n{}\r\n",
+                    auth()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            assert!(answer(&mut c).ends_with("\r\n\r\nok"));
+            // the code is done too: the proxy's other direction ends
+            c.shutdown(Shutdown::Write).unwrap();
+            let h = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert_eq!(
+                h,
+                format!("GET {path} HTTP/1.1\r\nHost: web.example\r\n\r\n")
+            );
+            t.join().unwrap();
+        }
+        *TEST_UP.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn refusals_say_why() {
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_HOSTS.lock().unwrap().push("ok.example".into());
+        let ask = |req: String| {
+            let (mut c, t) = through_proxy();
+            c.write_all(req.as_bytes()).unwrap();
+            let a = answer(&mut c);
+            t.join().unwrap();
+            a
+        };
+        let _ = take_blocked();
+        let a = ask(format!("CONNECT no.example:443 HTTP/1.1\r\n{}\r\n", auth()));
+        assert!(a.starts_with("HTTP/1.1 403") && a.contains("not on the list"));
+        let a = ask(format!(
+            "CONNECT ok.example:8080 HTTP/1.1\r\n{}\r\n",
+            auth()
+        ));
+        assert!(a.starts_with("HTTP/1.1 403") && a.contains("ports 443 and 80"));
+        let b = take_blocked();
+        assert!(
+            b.contains(&"no.example".to_string()) && b.contains(&"ok.example:8080".to_string()),
+            "{b:?}"
+        );
+        assert!(take_blocked().is_empty(), "taken once");
+        assert!(ask(format!("GET / HTTP/1.1\r\n{}\r\n", auth())).starts_with("HTTP/1.1 400"));
+        // an upstream that is not there
+        let gone = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        *TEST_UP.lock().unwrap() = Some(gone);
+        let a = ask(format!("CONNECT ok.example:443 HTTP/1.1\r\n{}\r\n", auth()));
+        assert!(
+            a.starts_with("HTTP/1.1 502") && a.contains("cannot reach ok.example"),
+            "{a}"
+        );
+        *TEST_UP.lock().unwrap() = None;
+        // the socket needs no password (it sits in a folder only this user can enter)
+        #[cfg(unix)]
+        {
+            let (mut a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            let t = std::thread::spawn(move || serve(Box::new(b), false));
+            a.write_all(b"CONNECT no.example:443 HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let mut got = String::new();
+            let _ = a.read_to_string(&mut got);
+            assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+            t.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn this_machine_is_never_an_upstream() {
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let e = connect("127.0.0.1", l.local_addr().unwrap().port()).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(connect("localhost", l.local_addr().unwrap().port()).is_err());
+    }
+
+    #[test]
+    fn a_key_goes_in_over_tls_and_comes_back_out_as_the_stand_in() {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        let (stand, key) = ("pacwiz0123456789", "REALKEY-abcdefgh");
+        // a site with a certificate from a CA of this test, which the proxy is told to trust
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut cp = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        cp.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca_cert = cp.self_signed(&ca_key).unwrap();
+        let issuer = rcgen::Issuer::new(cp, ca_key);
+        let site_key = rcgen::KeyPair::generate().unwrap();
+        let site = rcgen::CertificateParams::new(vec!["tls.example".to_string()])
+            .unwrap()
+            .signed_by(&site_key, &issuer)
+            .unwrap();
+        *TEST_ROOT.lock().unwrap() = Some(ca_cert.der().clone());
+        let sc = rustls::ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![site.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(site_key.serialize_der())),
+            )
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let up = upstream(move |c| {
+            let mut s =
+                rustls::StreamOwned::new(rustls::ServerConnection::new(Arc::new(sc)).unwrap(), c);
+            let mut buf = vec![];
+            let mut b = [0u8; 1024];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&b[..n]),
+                }
+            }
+            tx.send(String::from_utf8_lossy(&buf).into_owned()).unwrap();
+            let body = format!("echo {key}");
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.conn.send_close_notify();
+            let _ = s.flush();
+        });
+        // the proxy's side: mitm() between the code and the site
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pa = l.local_addr().unwrap();
+        let pairs = vec![(stand.as_bytes().to_vec(), key.as_bytes().to_vec())];
+        let t = std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            let u = TcpStream::connect(up).unwrap();
+            mitm(Box::new(c), u, "tls.example", &pairs, &[false])
+        });
+        // the code: trusts this run's CA, as the sandbox's CA bundle makes it
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(ca().unwrap().pem.as_bytes()).unwrap())
+            .unwrap();
+        let cc = rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let tcp = TcpStream::connect(pa).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let name = ServerName::try_from("tls.example").unwrap();
+        let mut c = rustls::StreamOwned::new(
+            rustls::ClientConnection::new(Arc::new(cc), name).unwrap(),
+            tcp,
+        );
+        write!(c, "GET / HTTP/1.1\r\nHost: tls.example\r\nAuthorization: Bearer {stand}\r\nConnection: close\r\n\r\n").unwrap();
+        c.flush().unwrap();
+        let mut got = vec![];
+        let _ = c.read_to_end(&mut got);
+        let got = String::from_utf8_lossy(&got);
+        let seen = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(
+            seen.contains(&format!("Bearer {key}")) && !seen.contains(stand),
+            "the site gets the key: {seen}"
+        );
+        assert!(
+            got.ends_with(&format!("echo {stand}")) && !got.contains(key),
+            "the code sees the stand-in: {got}"
+        );
+        c.conn.send_close_notify();
+        let _ = c.flush();
+        drop(c);
+        assert!(t.join().unwrap().is_ok());
+        *TEST_ROOT.lock().unwrap() = None;
+    }
+
+    struct Script(Vec<io::Result<Vec<u8>>>);
+    impl Read for Script {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop() {
+                None => Ok(0),
+                Some(Ok(d)) => {
+                    b[..d.len()].copy_from_slice(&d);
+                    Ok(d.len())
+                }
+                Some(Err(e)) => Err(e),
+            }
+        }
+    }
+
+    #[test]
+    fn pump_moves_holds_and_ends() {
+        let pairs = || vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())];
+        let wait = || io::Error::from(io::ErrorKind::WouldBlock);
+        // read in reverse: "x pac", then nothing yet, then the rest, then the end
+        let mut from = Script(vec![
+            Ok(b"wiz0123!".to_vec()),
+            Err(wait()),
+            Ok(b"x pac".to_vec()),
+        ]);
+        let (mut to, mut sw) = (Vec::new(), Swap::new(pairs()));
+        assert_eq!(pump(&mut from, &mut to, &mut sw), Some(true));
+        assert_eq!(to, b"x ", "a possible stand-in is held");
+        assert_eq!(pump(&mut from, &mut to, &mut sw), Some(false));
+        assert_eq!(to, b"x pac", "nothing more came: what was held goes out");
+        assert_eq!(pump(&mut from, &mut to, &mut sw), Some(true));
+        assert_eq!(pump(&mut from, &mut to, &mut sw), None);
+        assert_eq!(to, b"x pacwiz0123!");
+        let mut broken = Script(vec![Err(io::Error::from(io::ErrorKind::ConnectionReset))]);
+        assert_eq!(
+            pump(&mut broken, &mut Vec::new(), &mut Swap::new(vec![])),
+            None
+        );
+        let mut ends = Script(vec![]);
+        let mut sw = Swap::new(pairs());
+        let mut to = sw.feed(b"... pacwi");
+        assert_eq!(pump(&mut ends, &mut to, &mut sw), None);
+        assert_eq!(to, b"... pacwi", "held bytes go out at the end");
+    }
+
+    #[test]
+    fn a_request_head_is_read_to_its_blank_line() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::UnixStream;
+            let (mut a, b) = UnixStream::pair().unwrap();
+            a.write_all(b"GET / HTTP/1.1\r\nA: b\r\n\r\nbody").unwrap();
+            let mut b: Box<dyn Conn> = Box::new(b);
+            let (h, rest) = head(&mut *b).unwrap();
+            assert_eq!(
+                (h.as_str(), rest.as_slice()),
+                ("GET / HTTP/1.1\r\nA: b\r\n\r\n", &b"body"[..])
+            );
+            drop(a);
+            let (mut a, b) = UnixStream::pair().unwrap();
+            a.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+            drop(a);
+            let mut b: Box<dyn Conn> = Box::new(b);
+            assert_eq!(
+                head(&mut *b).unwrap_err().kind(),
+                io::ErrorKind::UnexpectedEof
+            );
+            let (mut a, b) = UnixStream::pair().unwrap();
+            let t = std::thread::spawn(move || {
+                let _ = a.write_all(&vec![b'x'; 70 * 1024]);
+            });
+            let mut b: Box<dyn Conn> = Box::new(b);
+            assert_eq!(
+                head(&mut *b).unwrap_err().kind(),
+                io::ErrorKind::InvalidData,
+                "no head runs past 64 KiB"
+            );
+            drop(b);
+            let _ = t.join();
+        }
+    }
+
+    #[test]
+    fn a_password_of_the_right_length_must_match_in_every_byte() {
+        let good = b64(format!("pacwiz:{}", secret()).as_bytes());
+        let mut bad = good.clone().into_bytes();
+        let last = bad.len() - 2;
+        bad[last] = if bad[last] == b'A' { b'B' } else { b'A' };
+        let bad = String::from_utf8(bad).unwrap();
+        assert!(authorized(&format!(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: Basic {good}\r\n"
+        )));
+        assert!(!authorized(&format!(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: Basic {bad}\r\n"
+        )));
+        assert_eq!(secret(), secret(), "one secret per run");
+        assert_eq!(secret().len(), 36);
+        let (h1, h2) = (hex(4), hex(4));
+        assert!(h1.len() == 8 && h1.chars().all(|c| c.is_ascii_hexdigit()) && h1 != h2);
+        assert_eq!(stand_in(3), "pac");
+        assert_eq!(stand_in(6), "pacwiz");
+        let s = stand_in(7);
+        assert!(s.len() == 7 && s.starts_with("pacwiz"));
+    }
+
+    #[test]
+    fn hosts_allowed_in_a_session_are_reached_and_the_environment_points_at_the_proxy() {
+        let mut list = vec![];
+        allow_in(&mut list, "*.Session.Example.");
+        assert_eq!(list, ["session.example"]);
+        assert!(allowed_in("api.session.example", &list) && !allowed_in("example", &list));
+        if !cfg!(windows) {
+            assert!(!win_loopback());
+        }
+        let e = env(5);
+        assert!(e.iter().any(|(k, v)| k == "NODE_USE_ENV_PROXY" && v == "1"));
+        assert!(e
+            .iter()
+            .any(|(k, v)| k == "HTTPS_PROXY" && v.ends_with("@127.0.0.1:5")));
+        if let Some(p) = ca_bundle() {
+            let t = std::fs::read_to_string(&p).unwrap();
+            assert!(
+                t.trim_end().ends_with(ca().unwrap().pem.trim_end()),
+                "the run's CA after the system's"
+            );
+        }
+        assert_eq!(
+            host_port("::1", 80),
+            ("::1".into(), 80),
+            "an IPv6 address without brackets has no port"
+        );
+        assert_eq!(host_port("a:b", 80), ("a:b".into(), 80));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn old_proxy_folders_of_ended_runs_are_removed() {
+        let t = std::env::temp_dir().join(format!("pacwiz-tidy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let mine = format!("pacwiz-proxy-{}-aa", std::process::id());
+        for d in [
+            "pacwiz-proxy-999999999-aa",
+            mine.as_str(),
+            "pacwiz-proxy-x",
+            "other",
+        ] {
+            std::fs::create_dir(t.join(d)).unwrap();
+        }
+        std::fs::write(t.join("pacwiz-proxy-999999998-f"), "").unwrap();
+        tidy(&t);
+        let left: std::collections::BTreeSet<String> = std::fs::read_dir(&t)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            left,
+            [mine.clone(), "other".into(), "pacwiz-proxy-x".into()]
+                .into_iter()
+                .collect()
+        );
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_relay_carries_connections_and_gives_the_programs_status() {
+        use std::os::unix::net::UnixListener;
+        let d = std::env::temp_dir().join(format!("pacwiz-relay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let sock = d.join("s");
+        let l = UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut b = [0u8; 2];
+                if c.read_exact(&mut b).is_ok() {
+                    let _ = c.write_all(&b);
+                }
+            }
+        });
+        let os = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let s = sock.to_string_lossy().to_string();
+        assert_eq!(relay(&os(&[&s, "--", "sh", "-c", "exit 3"])).unwrap(), 3);
+        assert_eq!(
+            relay(&os(&[&s, "--", "sh", "-c", "kill -9 $$"])).unwrap(),
+            137
+        );
+        assert!(relay(&os(&[&s, "sh"])).is_err());
+        if crate::prov::on_path("python3") {
+            // the program reaches the proxy's socket through the port the relay set
+            let code = "import os,socket,urllib.parse as u\np=u.urlparse(os.environ['HTTP_PROXY']).port\ns=socket.create_connection(('127.0.0.1',p))\ns.sendall(b'hi')\nraise SystemExit(7 if s.recv(2)==b'hi' else 1)";
+            assert_eq!(relay(&os(&[&s, "--", "python3", "-c", code])).unwrap(), 7);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

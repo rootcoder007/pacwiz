@@ -31,8 +31,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Homebrew can hang on the Intel runner while setup-r installs qpdf (1 h 48 min, then a
+      # failure, on 2026-12-09): a time limit, and one more try
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        id: r1
         if: runner.os == 'macOS'
+        timeout-minutes: 15
+        continue-on-error: true
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        if: runner.os == 'macOS' && steps.r1.outcome != 'success'
+        timeout-minutes: 20
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
