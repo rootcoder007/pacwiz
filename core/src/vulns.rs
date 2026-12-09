@@ -261,7 +261,7 @@ fn go_deps(dir: &Path) -> Vec<Dep> {
         .collect()
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     crate::tls();
     ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(30)))
