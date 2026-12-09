@@ -1,26 +1,193 @@
 library(pacwiz)
 
-if (!nzchar(pacwiz:::core())) {
-  if (identical(Sys.getenv("PACWIZ_REQUIRE_CORE"), "1")) stop("PACWIZ_REQUIRE_CORE=1 but the pacwiz program was not found")
-  message("pacwiz core not found: skipping tests that need it")
-  stopifnot(inherits(try(aye("x"), silent = TRUE), "try-error"))
+ns <- asNamespace("pacwiz")
+
+# Parts that need neither the program nor a network.
+stopifnot(
+  ns$asset("Linux", "x86_64") == "pacwiz-linux-x86_64",
+  ns$asset("Darwin", "arm64") == "pacwiz-macos-aarch64",
+  ns$asset("Windows", "AMD64") == "pacwiz-windows-x86_64.exe",
+  ns$asset("FreeBSD", "riscv64") == "pacwiz-freebsd-riscv64",
+  grepl("/download/v0.1.0/pacwiz-linux-x86_64$",
+        ns$core_url("v0.1.0", "pacwiz-linux-x86_64")),
+  grepl("/download/dev/a$", ns$core_url("dev", "a")),
+  grepl("/latest/download/a$",
+        ns$core_url("latest", "a", found = function(u) TRUE)),
+  grepl("/download/dev/a$",
+        ns$core_url("latest", "a", found = function(u) FALSE)),
+  !ns$url_ok("file:///nonexistent/pacwiz")
+)
+
+old <- Sys.getenv("PACWIZ_HOME", unset = NA)
+Sys.unsetenv("PACWIZ_HOME")
+stopifnot(identical(ns$home(), tools::R_user_dir("pacwiz", "data")))
+Sys.setenv(PACWIZ_HOME = file.path(tempdir(), "jz"))
+stopifnot(identical(ns$home(), file.path(tempdir(), "jz")))
+
+# checksums: computed one way or another, compared case-blind, a mismatch
+# refused, and nothing to compute with refused
+f <- tempfile()
+writeLines("abc", f)
+sum1 <- ns$sha256_of(f)
+sums <- tempfile()
+writeLines(paste(toupper(sum1), " pacwiz"), sums)
+stopifnot(
+  identical(nchar(sum1), 64L),
+  isTRUE(ns$check_sha256(f, sums))
+)
+writeLines(strrep("0", 64), sums)
+# a mismatch is refused, and so is a file nothing here can sum; the system
+# tools R before 4.5 falls back on give the same sum
+stopifnot(
+  inherits(try(ns$check_sha256(f, sums), silent = TRUE), "try-error"),
+  inherits(try(ns$check_sha256(f, sums, got = NA), silent = TRUE),
+           "try-error"),
+  is.na(ns$sha256_of(f, which = function(x) "", native = FALSE)),
+  ns$exe("pacwiz", windows = TRUE) == "pacwiz.exe"
+)
+if (nzchar(Sys.which("sha256sum"))) {
+  stopifnot(identical(ns$sha256_of(f, native = FALSE), sum1))
+}
+if (.Platform$OS.type == "unix") {
+  certutil <- file.path(tempdir(), "certutil")
+  writeLines(c("#!/bin/sh", "echo SHA256 hash of x:", "echo 'ab 01 cd'",
+               "echo CertUtil: done"), certutil)
+  Sys.chmod(certutil, "755")
+  only <- function(x) if (x == "certutil") certutil else ""
+  stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01cd"))
+}
+if (nzchar(Sys.which("shasum"))) {
+  only <- function(x) if (x == "shasum") Sys.which(x) else ""
+  stopifnot(identical(ns$sha256_of(f, only, native = FALSE), sum1))
+}
+
+# never downloads without asking, unless allowed
+op <- options(pacwiz.allow_download = NULL, askYesNo = NULL,
+             pacwiz.releases = NULL)
+stopifnot(
+  inherits(try(ns$may_download("u", "d", ask = FALSE), silent = TRUE),
+           "try-error"),
+  inherits(try(install_core("0.0.0", ask = FALSE), silent = TRUE),
+           "try-error")
+)
+options(pacwiz.allow_download = TRUE)
+stopifnot(isTRUE(ns$may_download("u", "d", ask = FALSE)))
+options(askYesNo = function(...) FALSE)
+stopifnot(isFALSE(ns$may_download("u", "d", ask = TRUE)),
+          isFALSE(install_core("1.2.3", ask = TRUE)))
+
+# a whole install, from a mirror on disk into a data folder of the test's own
+mirror <- file.path(tempdir(), "mirror")
+got <- file.path(mirror, "download", "v1.2.3", ns$asset())
+dir.create(dirname(got), recursive = TRUE)
+writeLines("#!/bin/sh", got)
+writeLines(paste(ns$sha256_of(got), ns$asset()), paste0(got, ".sha256"))
+olddata <- Sys.getenv("R_USER_DATA_DIR", unset = NA)
+Sys.setenv(R_USER_DATA_DIR = file.path(tempdir(), "data"))
+options(pacwiz.releases = paste0("file://", normalizePath(mirror, "/")))
+dest <- suppressMessages(install_core("1.2.3", ask = FALSE))
+stopifnot(startsWith(dest, file.path(tempdir(), "data")),
+          identical(readLines(dest), "#!/bin/sh"))
+opc <- options(pacwiz.core = "")
+if (!nzchar(Sys.which("pacwiz"))) stopifnot(identical(ns$core(), dest))
+options(opc)
+writeLines(strrep("0", 64), paste0(got, ".sha256"))
+stopifnot(inherits(try(install_core("1.2.3", ask = FALSE), silent = TRUE),
+                   "try-error"))
+if (is.na(olddata)) {
+  Sys.unsetenv("R_USER_DATA_DIR")
 } else {
-  Sys.setenv(PACWIZ_HOME = file.path(tempdir(), "jz"))
+  Sys.setenv(R_USER_DATA_DIR = olddata)
+}
+options(op)
 
+opc <- options(pacwiz.core = file.path(tempdir(), "no-such-pacwiz"))
+nocore <- !nzchar(Sys.which("pacwiz")) &&
+  !file.exists(file.path(ns$bin_dir(), ns$exe("pacwiz")))
+if (nocore) {
+  stopifnot(inherits(try(ns$core_path(), silent = TRUE), "try-error"))
+}
+options(opc)
+
+# a program found on PATH
+fake <- file.path(tempdir(), "fakebin")
+dir.create(fake)
+file.create(file.path(fake, ns$exe("pacwiz")))
+Sys.chmod(file.path(fake, ns$exe("pacwiz")), "755")
+opc <- options(pacwiz.core = "")
+path <- Sys.getenv("PATH")
+Sys.setenv(PATH = paste(fake, path, sep = .Platform$path.sep))
+stopifnot(identical(normalizePath(ns$core()),
+                    normalizePath(file.path(fake, ns$exe("pacwiz")))))
+Sys.setenv(PATH = path)
+options(opc)
+
+# The client's side of each call, against a stand-in for the program (a
+# shell script, so not on Windows): arguments, input, output, exit codes.
+if (.Platform$OS.type == "unix") {
+  stand_in <- file.path(tempdir(), "stand-in")
+  writeLines(c(
+    "#!/bin/sh",
+    "for a; do last=$a; done",
+    "case $1 in",
+    "  run) cat ;;",
+    "  aye) [ \"$last\" = fail ] && { echo no model >&2; exit 1; }",
+    "       printf '{\"answer\":\"ok\",\"model\":\"m\",\"lab\":\"L\",' ",
+    "       printf '\"steps\":1,\"tokens_in\":1,' ",
+    "       printf '\"tokens_out\":1,\"secs\":0.1}' ;;",
+    "  replay) [ \"$2\" = gone ] && { echo no such lab >&2; exit 2; }",
+    "          echo same ;;",
+    "esac"
+  ), stand_in)
+  Sys.chmod(stand_in, "755")
+  opc <- options(pacwiz.core = stand_in)
+  labdir <- file.path(ns$home(), "labs", "L")
+  dir.create(labdir, recursive = TRUE)
+  writeLines('{"question": "q?"}', file.path(labdir, "que.json"))
+  r <- run(c("a <- 1", "a"))
+  a <- aye("q?", model = "m", install = TRUE)
+  stopifnot(
+    r$ok, identical(r$output, "a <- 1\na"),
+    a$answer == "ok", a$lab == "L",
+    "q?" %in% labs()$question,
+    inherits(try(aye("fail"), silent = TRUE), "try-error"),
+    isTRUE(replay("L")),
+    inherits(try(replay("gone"), silent = TRUE), "try-error")
+  )
+  print(a)
+  print(r)
+  suppressMessages(print(structure(list(ok = FALSE, output = "",
+                                        messages = "m"),
+                                   class = "pacwiz_run")))
+  unlink(labdir, recursive = TRUE)
+  options(opc)
+}
+
+if (nzchar(ns$core())) {
   r <- run("x <- 6 * 7\nprint(x)")
-  stopifnot(r$ok, grepl("[1] 42", r$output, fixed = TRUE))
-
   e <- run("stop('boom')")
-  stopifnot(!e$ok, grepl("boom", e$messages))
+  stopifnot(r$ok, grepl("[1] 42", r$output, fixed = TRUE),
+            !e$ok, grepl("boom", e$messages, fixed = TRUE))
+  print(r)
+  print(e)
 
   # scripted model: one run call, then the answer
   mock <- file.path(tempdir(), "mock.json")
-  writeLines('[{"calls":[{"name":"run","args":{"code":"cat(median(mtcars$mpg))"}}]},{"text":"19.2"}]', mock)
+  writeLines(paste0('[{"calls":[{"name":"run","args":{"code":',
+                    '"cat(median(mtcars$mpg))"}}]},{"text":"19.2"}]'), mock)
   Sys.setenv(PACWIZ_MOCK = mock)
-  a <- aye("median mpg?", model = "mock")
-  stopifnot(inherits(a, "pacwiz_aye"), a$answer == "19.2", a$steps == 2L)
-
+  a <- aye("median mpg?", model = "mock", install = TRUE)
+  print(a)
   l <- labs()
-  stopifnot(nrow(l) == 3L, "median mpg?" %in% l$question)
-  stopifnot(isTRUE(replay(a$lab)))
+  stopifnot(inherits(a, "pacwiz_aye"), a$answer == "19.2", a$steps == 2L,
+            nrow(l) == 3L, "median mpg?" %in% l$question,
+            isTRUE(replay(a$lab)))
+} else {
+  if (identical(Sys.getenv("PACWIZ_REQUIRE_CORE"), "1")) {
+    stop("PACWIZ_REQUIRE_CORE=1 but the pacwiz program was not found")
+  }
+  message("pacwiz core not found: skipping tests that need it")
+  stopifnot(inherits(try(aye("x"), silent = TRUE), "try-error"))
 }
+
+if (is.na(old)) Sys.unsetenv("PACWIZ_HOME") else Sys.setenv(PACWIZ_HOME = old)

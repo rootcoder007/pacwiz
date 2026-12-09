@@ -10,14 +10,16 @@ run(code)
 \item{code}{R code: a character vector, one or more lines.}
 }
 \value{
-A list of class \code{pacwiz_run}: \code{ok} (\code{TRUE} when the code finished without an
-error), \code{output} (what it printed) and \code{messages} (messages, warnings and errors).
-Printing shows the output, and the messages as a message.
+A list of class \code{pacwiz_run}: \code{ok} (\code{TRUE} when the code finished
+without an error), \code{output} (what it printed) and \code{messages} (messages,
+warnings and errors). Printing shows the output, and the messages as a
+message.
 }
 \description{
-Runs your code in a new R process (\code{Rscript --vanilla}) inside a new lab folder, with no
-model, and keeps the code and its output there like any other step. This is your own code:
-it runs as you, outside the sandbox that holds code a model writes.
+Runs your code in a new R process (\code{Rscript --vanilla}) inside a new lab
+folder, with no model, and keeps the code and its output there like any
+other step. This is your own code: it runs as you, outside the sandbox
+that holds code a model writes.
 }
 \examples{
 \dontshow{if (nzchar(Sys.which("pacwiz"))) withAutoprint(\{ # examplesIf}
