@@ -31,6 +31,7 @@ jobs:
           persist-credentials: false
       - name: makepkg, check, install, use, .SRCINFO
         run: |
+          pacman-key --init && pacman-key --populate archlinux
           pacman -Syu --noconfirm --needed base-devel rust python
           v=$(sed -n 's/^pkgver=//p' packaging/community/aur/PKGBUILD)
           useradd -m b
