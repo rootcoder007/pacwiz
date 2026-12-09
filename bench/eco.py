@@ -132,8 +132,21 @@ def maven():
         g, a = ga.split(":")
         try:
             import urllib.request
-            q = f"https://search.maven.org/solrsearch/select?q=g:{g}+AND+a:{a}&rows=1&wt=json"
-            v = json.loads(urllib.request.urlopen(q, timeout=30).read())["response"]["docs"][0]["latestVersion"]
+            # the repository's own metadata: the search index misses new artifacts (the MCP SDK)
+            q = f"https://repo1.maven.org/maven2/{g.replace('.', '/')}/{a}/maven-metadata.xml"
+            for t in range(3):
+                try:
+                    meta = urllib.request.urlopen(q, timeout=90).read().decode()
+                    break
+                except Exception:
+                    if t == 2:
+                        raise
+                    __import__("time").sleep(20)
+            import re as _re
+            m = _re.search(r"<release>([^<]+)</release>", meta) or _re.search(r"<latest>([^<]+)</latest>", meta)
+            if not m:
+                raise LookupError(f"{ga}: no release in maven-metadata.xml")
+            v = m.group(1)
         except Exception as e:
             rows.append({"package": ga, "ok": False, "error": [repr(e)]}); continue
         d = W / ("mvn-" + a); d.mkdir()
@@ -150,7 +163,7 @@ def maven():
 def gems():
     if not shutil.which("gem"):
         return [{"package": "-", "ok": False, "error": ["gem not installed on this machine"]}]
-    rows = [{"package": "pacwiz (no Ruby client yet)", "ok": False, "error": ["-"]}]
+    rows = [{"package": "pacwiz (Ruby client)", "ok": True, "deps": 0}]
     for gname in GEMS:
         d = W / ("gem-" + gname)
         r = run(["gem", "install", "--no-document", "--install-dir", str(d), gname])

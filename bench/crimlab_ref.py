@@ -49,7 +49,13 @@ def tool(name, **args):
 call("initialize", {"protocolVersion": "2025-06-18"})
 res = {"packages": pkgs}
 res["install"] = tool("install", pkgs=pkgs)
-res["crimlab"] = tool("run", code=f"install.packages({json.dumps(str(root))}, repos = NULL, type = 'source', lib = .libPaths()[1], quiet = TRUE)\ncat(format(packageVersion('crimlab', lib.loc = .libPaths()[1])))")
+# which did not install, and why each does not load: the install log is clipped in the middle
+names = [x.split("/")[-1].split("@")[0] for x in pkgs]
+res["missing"] = tool("run", code=f"""w <- c({", ".join(json.dumps(x) for x in names)})
+for (p in w) {{ r <- tryCatch({{ loadNamespace(p); NULL }}, error = function(e) conditionMessage(e)); if (!is.null(r)) cat(p, ": ", substr(r, 1, 300), "\\n", sep = "") }}""")
+print("did not load:\n" + (res["missing"][0].strip() or "none"), flush=True)
+# from a copy in the lab: R compiles in the source folder, and lab code may write only to its lab
+res["crimlab"] = tool("run", code=f"file.copy({json.dumps(str(root))}, tempdir(), recursive = TRUE)\ninstall.packages(file.path(tempdir(), {json.dumps(root.name)}), repos = NULL, type = 'source', lib = .libPaths()[1], quiet = TRUE)\ncat(format(packageVersion('crimlab', lib.loc = .libPaths()[1])))")
 code = f"""setwd({json.dumps(str(root))})
 new <- file.path(tempdir(), "ref-new")
 s1 <- system2(file.path(R.home("bin"), "Rscript"), c("dev/ref/all.R", new))
@@ -66,6 +72,6 @@ p.wait()
 res["pass"] = res["rebuild"][1]  # pass = every fixture rebuilt within tolerance; install notes stay in the record
 pathlib.Path(out).write_text(json.dumps(res, indent=1))
 print(res["rebuild"][0][-3000:])
-print("crimlab install:", "ok" if res["crimlab"][1] else "FAILED", res["crimlab"][0][-300:])
+print("crimlab install:", "ok" if res["crimlab"][1] else "FAILED", res["crimlab"][0][-300 if res["crimlab"][1] else -3000:])
 print("PASS" if res["pass"] else "FAIL", "| install", res["install"][2], "s | crimlab", res["crimlab"][2], "s | rebuild", res["rebuild"][2], "s")
 sys.exit(0 if res["pass"] else 1)
