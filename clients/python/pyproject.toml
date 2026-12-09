@@ -20,7 +20,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/rootcoder007/pacwiz"
-Documentation = "https://pacwiz.crimlab.dev/api/python/"
+Documentation = "https://pacwiz.crimlab.dev/manual/python/"
 Issues = "https://github.com/rootcoder007/pacwiz/issues"
 
 [tool.hatch.build.targets.wheel]
