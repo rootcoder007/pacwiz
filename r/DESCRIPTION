@@ -12,7 +12,7 @@ Description: An interface to 'pacwiz', an AI package manager and research
     'Anthropic', 'OpenAI', 'Google Gemini', 'DeepSeek' and 'OpenRouter',
     and with 'Claude Code'. Needs the 'pacwiz' program, which install_core()
     downloads after asking.
-License: GPL (>= 2)
+License: MIT + file LICENSE | Apache License (== 2.0)
 Encoding: UTF-8
 Depends: R (>= 4.1)
 Imports: jsonlite, tools

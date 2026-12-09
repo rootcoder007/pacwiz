@@ -12,8 +12,12 @@
   <url>https://pacwiz.crimlab.dev</url>
   <licenses>
     <license>
-      <name>GPL-2.0-or-later</name>
-      <url>https://www.gnu.org/licenses/old-licenses/gpl-2.0.html</url>
+      <name>MIT</name>
+      <url>https://opensource.org/license/mit</url>
+    </license>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
     </license>
   </licenses>
   <developers>
