@@ -52,6 +52,48 @@ pub const SECRET_ENV: [&str; 7] = [
     "PACWIZ_MOCK",
 ];
 
+/// A variable name that usually holds a secret: keys, tokens, passwords, credentials, and the
+/// cloud and registry logins that go by other names.
+pub fn secretish(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    const PARTS: [&str; 9] = [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "PASS",
+        "CREDENTIAL",
+        "AUTH",
+        "COOKIE",
+    ];
+    const NAMES: [&str; 8] = [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SESSION_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "DATABASE_URL",
+        "PGPASSWORD",
+        "MYSQL_PWD",
+        "SSH_AUTH_SOCK",
+        "GPG_AGENT_INFO",
+    ];
+    // names that contain the words but hold nothing secret
+    const FINE: [&str; 4] = [
+        "KEYBOARD",
+        "KEYMAP",
+        "XAUTHORITY_DISPLAY",
+        "PASSWORD_STORE_DIR",
+    ];
+    if NAMES.contains(&n.as_str()) {
+        return true;
+    }
+    if FINE.iter().any(|f| n.contains(f)) {
+        return false;
+    }
+    n.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| PARTS.contains(&w) || w.ends_with("KEY") || w.ends_with("TOKEN"))
+}
+
 /// Files and folders under home that hold credentials.
 const HIDE: [&str; 17] = [
     ".ssh",
@@ -365,6 +407,19 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
     for v in SECRET_ENV {
         out.env_remove(v);
     }
+    // every other secret the user's shell or keys.env holds: model code never sees it (keys that
+    // go to a site are handed over as stand-ins below, by the proxy)
+    let stored: Vec<String> = crate::secrets::read(&crate::lab::home())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy().into_owned();
+        if secretish(&k) || stored.contains(&k) {
+            out.env_remove(&k);
+        }
+    }
     if let Some(p) = proxy {
         for (k, v) in crate::egress::env(p.port) {
             out.env(k, v);
@@ -437,6 +492,40 @@ mod tests {
                 && !bwrap_args(&here, None).contains(&"--unshare-net".into())
         );
         assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");
+    }
+
+    #[test]
+    fn secrets_in_the_environment_are_known() {
+        for n in [
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "NPM_TOKEN",
+            "STRIPE_API_KEY",
+            "PGPASSWORD",
+            "DATABASE_URL",
+            "MY_SERVICE_TOKEN",
+            "HF_TOKEN",
+            "SSH_AUTH_SOCK",
+            "OPENAI_APIKEY",
+            "db_password",
+            "BASIC_AUTH",
+        ] {
+            assert!(secretish(n), "{n}");
+        }
+        for n in [
+            "PATH",
+            "HOME",
+            "LANG",
+            "R_LIBS",
+            "PACWIZ_HOSTS",
+            "KEYBOARD_LAYOUT",
+            "TERM",
+            "PWD",
+            "PYTHONPATH",
+        ] {
+            assert!(!secretish(n), "{n}");
+        }
     }
 
     #[test]
