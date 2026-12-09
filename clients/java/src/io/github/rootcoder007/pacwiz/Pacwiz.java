@@ -12,14 +12,28 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Java client for the pacwiz program: starts {@code pacwiz serve} and talks MCP (JSON-RPC
- * over stdin/stdout). Java 11+, no dependencies.
+ * A running {@code pacwiz serve}, with a lab of its own.
+ *
+ * <p>Every call runs in that lab, so packages added with {@link #install} are there for later
+ * {@link #run} calls. Calls from several threads are serialised. Use it in a
+ * try-with-resources block, or call {@link #close}.
+ *
+ * <pre>{@code
+ * try (Pacwiz p = new Pacwiz(false)) {
+ *     System.out.println(p.run("print(6 * 7)").text);   // [1] 42
+ * }
+ * }</pre>
  */
 public final class Pacwiz implements AutoCloseable {
 
-    /** Text a tool returned and whether it reported an error. */
+    /** What a tool returned. */
     public static final class Result {
+        /**
+         * The tool's output: for {@link Pacwiz#run}, what the R code printed, then its messages,
+         * warnings and errors.
+         */
         public final String text;
+        /** True when the tool reported a failure, such as an R error or a refused install. */
         public final boolean isError;
 
         Result(String text, boolean isError) {
@@ -27,6 +41,7 @@ public final class Pacwiz implements AutoCloseable {
             this.isError = isError;
         }
 
+        /** The text, after {@code [error] } when the tool reported a failure. */
         @Override
         public String toString() {
             return (isError ? "[error] " : "") + text;
@@ -38,13 +53,24 @@ public final class Pacwiz implements AutoCloseable {
     private final BufferedReader out;
     private int id;
 
-    /** The pacwiz program to run: $PACWIZ_CORE, else "pacwiz" on PATH. */
+    /**
+     * The pacwiz program this client starts.
+     *
+     * @return the environment variable {@code PACWIZ_CORE} when it is set, else
+     *     {@code "pacwiz"}, found on {@code PATH}
+     */
     public static String bin() {
         String b = System.getenv("PACWIZ_CORE");
         return b == null || b.isEmpty() ? "pacwiz" : b;
     }
 
-    /** Starts {@code pacwiz serve} and completes the MCP handshake. */
+    /**
+     * Starts {@code pacwiz serve} and completes the MCP handshake.
+     *
+     * @param allowInstall let {@link #install} add packages to the lab's own library; your own
+     *     libraries are never changed
+     * @throws IOException when the program cannot be started (see {@link #bin}) or closes
+     */
     public Pacwiz(boolean allowInstall) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(bin(), "serve"));
         if (allowInstall) cmd.add("--allow-install");
@@ -69,7 +95,12 @@ public final class Pacwiz implements AutoCloseable {
         return r.get("result");
     }
 
-    /** Names of the tools the server offers. */
+    /**
+     * The tools this pacwiz offers.
+     *
+     * @return their names, such as {@code run}, {@code find} and {@code help}
+     * @throws IOException when pacwiz has closed
+     */
     public List<String> tools() throws IOException {
         List<String> names = new ArrayList<>();
         for (Object t : (List<?>) ((Map<?, ?>) rpc("tools/list", Map.of())).get("tools")) {
@@ -78,7 +109,14 @@ public final class Pacwiz implements AutoCloseable {
         return names;
     }
 
-    /** Runs one tool. */
+    /**
+     * Calls any tool by name.
+     *
+     * @param tool a name from {@link #tools}
+     * @param args the tool's arguments, as its schema gives them
+     * @return the tool's text; a failure inside the tool is a result with {@code isError} set
+     * @throws IOException when pacwiz refuses the call (an unknown tool, for one) or has closed
+     */
     public Result call(String tool, Map<String, ?> args) throws IOException {
         Map<?, ?> r = (Map<?, ?>) rpc("tools/call", Map.of("name", tool, "arguments", args));
         List<?> c = (List<?>) r.get("content");
@@ -86,15 +124,51 @@ public final class Pacwiz implements AutoCloseable {
         return new Result(text, Boolean.TRUE.equals(r.get("isError")));
     }
 
+    /**
+     * Runs R code in a new R process inside the lab ({@code --vanilla}, the lab's library
+     * first). An R error is not an exception: it comes back with {@code isError} set.
+     *
+     * @param code R code, one or more lines
+     * @return what the code printed, then its messages, warnings and errors
+     * @throws IOException when pacwiz has closed
+     */
     public Result run(String code) throws IOException { return call("run", Map.of("code", code)); }
 
+    /**
+     * Searches CRAN, r-universe and GitHub for R packages.
+     *
+     * @param query words to search for, such as {@code "negative binomial mixed model"}
+     * @return the packages found
+     * @throws IOException when pacwiz has closed
+     */
     public Result find(String query) throws IOException { return call("find", Map.of("query", query)); }
 
+    /**
+     * Reads a package's help.
+     *
+     * @param pkg the package name
+     * @param topic a help topic, such as a function name; {@code ""} for the package's index
+     * @return the help text
+     * @throws IOException when pacwiz has closed
+     */
     public Result help(String pkg, String topic) throws IOException { return call("help", Map.of("pkg", pkg, "topic", topic)); }
 
-    /** Adds packages ("pkg" or "user/pkg") to the lab library; needs allowInstall. */
+    /**
+     * Installs packages into the lab's own library. Refused, with {@code isError} set, unless
+     * this instance was started with {@code allowInstall}.
+     *
+     * @param pkgs {@code "pkg"} (CRAN), {@code "user/pkg"} (r-universe) or
+     *     {@code "github:owner/repo"}
+     * @return the install log
+     * @throws IOException when pacwiz has closed
+     */
     public Result install(String... pkgs) throws IOException { return call("install", Map.of("pkgs", List.of(pkgs))); }
 
+    /**
+     * Stops the pacwiz process and waits for it to exit. The lab is kept.
+     *
+     * @throws IOException when its input cannot be closed
+     */
     @Override
     public void close() throws IOException {
         in.close();
@@ -105,7 +179,23 @@ public final class Pacwiz implements AutoCloseable {
         }
     }
 
-    /** Asks a model a question (model null lets pacwiz choose); returns the parsed JSON answer. */
+    /**
+     * Asks a model a research question; it answers by running code.
+     *
+     * <p>Runs {@code pacwiz que --json}: the model writes and runs code in a new lab, in the
+     * operating system's sandbox, and every step is kept there.
+     *
+     * @param question the question, in plain words
+     * @param model {@code provider:model}, such as {@code "ollama:qwen3.5:4b"},
+     *     {@code "anthropic"}, {@code "openai:gpt-5"}, {@code "gemini"}, {@code "deepseek"},
+     *     {@code "openrouter"} or {@code "claude"}; {@code null} lets pacwiz choose (its
+     *     {@code model} setting, else the first API key in the environment, Claude Code, then a
+     *     local Ollama model)
+     * @param allowInstall let the model install packages into the lab's own library
+     * @return the answer as a map: {@code answer}, {@code model}, {@code lab}, {@code steps},
+     *     {@code tokens_in}, {@code tokens_out}, {@code cost_usd} and {@code secs}
+     * @throws IOException when pacwiz fails, for example with no model available
+     */
     public static Map<?, ?> que(String question, String model, boolean allowInstall) throws IOException {
         List<String> cmd = new ArrayList<>(List.of(bin(), "que", "--json", "-q"));
         if (model != null) cmd.addAll(List.of("-m", model));
