@@ -1,4 +1,14 @@
 //! pacwiz core as a library: the program (`main.rs`) and the fuzz targets use it.
+/// ring as the process's TLS provider, which ureq's HTTPS uses (it brings none of its own here);
+/// call before any request. Later calls do nothing.
+#[allow(deprecated)] // the same call as egress.rs: ring builds without a C toolchain
+pub fn tls() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 pub mod agent;
 pub mod approvals;
 pub mod audit;

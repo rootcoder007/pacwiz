@@ -126,6 +126,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
 }
 
 fn main() -> ExitCode {
+    pacwiz::tls();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match go(&args) {
         Ok(c) => c,
