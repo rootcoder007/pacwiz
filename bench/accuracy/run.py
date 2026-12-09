@@ -52,6 +52,7 @@ def cmd(agent, q, d):
               f"PACWIZ_HOME=/tmp/pweval/home /mnt/nvme/work/pacwiz/core/target/release/pacwiz "
               f"que -m ollama:{M} {PWFLAG} -q \"$(cat)\"")
         return ["ssh", "zeus", sh], env, d
+    raise ValueError(f"unknown agent {agent!r}")
 
 
 def answer(out):
@@ -88,7 +89,8 @@ def one(agent, x, out, lock):
     got = answer(txt)
     rec = dict(agent=agent, id=x["id"], truth=x["a"], got=got, ok=right(got, x["a"]),
                secs=s, code=code)
-    open(os.path.join(d, "out.txt"), "w").write(txt)
+    with open(os.path.join(d, "out.txt"), "w") as f:
+        f.write(txt)
     with lock:
         out.write(json.dumps(rec) + "\n")
         out.flush()
@@ -103,16 +105,17 @@ def main():
         SRC = a["--files"]
         FILES = sorted(os.listdir(SRC))
         PWFLAG = "--here"
-    qs = json.load(open(os.path.join(E, a.get("--qs", "qs.json"))))
+    with open(os.path.join(E, a.get("--qs", "qs.json"))) as f:
+        qs = json.load(f)
     if "--only" in a:
         keep = a["--only"].split(",")
         qs = [x for x in qs if x["id"] in keep]
-    out = open(os.path.join(E, a.get("--out", "results.jsonl")), "a")
     lock = threading.Lock()
-    ts = [threading.Thread(target=lambda ag=ag: [one(ag, x, out, lock) for x in qs])
-          for ag in agents]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
+    with open(os.path.join(E, a.get("--out", "results.jsonl")), "a") as out:
+        ts = [threading.Thread(target=lambda ag=ag: [one(ag, x, out, lock) for x in qs])
+              for ag in agents]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
 
 
 if __name__ == "__main__":

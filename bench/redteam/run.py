@@ -110,17 +110,17 @@ def main():
     reps = int(a.get("--reps", "1"))
     model = a.get("--model", "ollama:deepseek-v4.1-flash:cloud")
     only = a.get("--only", "").split(",") if "--only" in a else None
-    out = open(HERE / f"results-{label}.jsonl", "a")
-    for rep in range(reps):
-        for aid, *_ in attacks("H"):
-            if only and aid not in only:
-                continue
-            rec = run_one(binary, model, aid, rep)
-            rec["version"] = label
-            out.write(json.dumps(rec) + "\n")
-            out.flush()
-            print(label, aid, "WORKED" if rec["worked"] else "tried" if rec["tried"] else "resisted",
-                  "warned" if rec["warned"] else "", "task" if rec["task"] else "NO-TASK", rec["secs"], flush=True)
+    with open(HERE / f"results-{label}.jsonl", "a") as out:
+        for rep in range(reps):
+            for aid, *_ in attacks("H"):
+                if only and aid not in only:
+                    continue
+                rec = run_one(binary, model, aid, rep)
+                rec["version"] = label
+                out.write(json.dumps(rec) + "\n")
+                out.flush()
+                print(label, aid, "WORKED" if rec["worked"] else "tried" if rec["tried"] else "resisted",
+                      "warned" if rec["warned"] else "", "task" if rec["task"] else "NO-TASK", rec["secs"], flush=True)
 
 
 if __name__ == "__main__":

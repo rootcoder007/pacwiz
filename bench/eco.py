@@ -54,6 +54,8 @@ def pypi():
     for label, (spec, mod) in PYPI.items():
         v = W / ("py-" + mod)
         r = run(["uv", "venv", "-q", str(v)])
+        if r.returncode != 0:
+            rows.append({"package": label, "ok": False, "error": r.stderr.strip().splitlines()[-1:]}); continue
         py = v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         base = set()  # a new uv environment starts empty
         r = run(["uv", "pip", "install", "-q", "--python", str(py), spec])
