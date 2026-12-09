@@ -17,12 +17,14 @@ pacwiz installs and updates packages for seven languages, keeps track of the cop
 
 The package manager works on its own, with no AI. With a model, you can also ask for it in plain words: install these packages, what is out of date, update these managers.
 
-## Why you might want it
+## Usages
 
-- **One command for every language.** `pacwiz add` installs R, Python, Node (JavaScript and TypeScript), Rust, Go, Ruby and Java packages where each language expects them, with their dependencies.
-- **One command for updates.** `pacwiz up` asks the package managers on your machine what is out of date. It knows 24 of them, among them Homebrew, apt, apk, npm, uv, cargo, R, winget and Scoop. It also checks the git clones and GitHub installs that no manager tracks.
-- **Copies of a repository that drift apart.** If you have the same project cloned in three places, `pacwiz repos` tells you which copy is current. It also shows which copies are behind or have unpushed work, and can stop a push from a stale copy.
-- **Answers you can check.** Ask a question about data or a package, and a model writes and runs the code. You get the numbers and the code that produced them, and every step is kept so you can rerun it.
+- **Set up a project in several languages at once.** `pacwiz add fixest pypi:polars npm:typescript` installs each package where its own language expects it, with its dependencies.
+- **Keep a whole machine up to date.** `pacwiz up` asks the 24 package managers it knows what is out of date (Homebrew, apt, apk, npm, uv, cargo, R, winget and Scoop among them), and checks the git clones and GitHub installs that no manager tracks. `pacwiz up --apply` updates them.
+- **Stop working in the wrong copy of a repository.** With the same project cloned in several places, `pacwiz repos` says which copy is current and which are behind or hold unpushed work. `pacwiz repos guard` adds a check that stops a push from a stale copy.
+- **Check a statistical claim with real code.** `pacwiz que "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` has a model run both and answer with the numbers and the code that produced them. Every step is kept, and `pacwiz replay` runs it again after a package update to show what changed.
+- **Analyse a data file without handing your machine to a model.** `pacwiz que --data survey.csv "..."` runs the model's code in a sandbox: it writes only to its lab, cannot read your credentials, and reaches no website you have not allowed.
+- **Give other agents the same tools, safely.** `pacwiz serve` offers pacwiz's tools to Claude Code, Codex, Cursor and any MCP client, with the same sandbox and the same checks on text from outside.
 
 ## Install
 
