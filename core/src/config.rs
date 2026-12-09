@@ -77,8 +77,8 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
         "max_tokens",
         "PACWIZ_MAX_TOKENS",
-        "the most tokens (in and out) one question may use before it stops; 0 means no limit",
-        "2000000",
+        "tokens (in and out) after which a question asks whether to go on (a background run stops); 0, the default, means no limit",
+        "0",
     ),
     (
         "steps",
