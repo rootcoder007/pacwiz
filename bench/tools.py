@@ -128,6 +128,6 @@ for c in native:
     t += s2
 lines.append(f"| the managers' own commands, one after another | {secs(t)} | {len(native)} ({', '.join(c[0] for c in native)}) |")
 lines.append("")
-lines.append("Answer accuracy against other agents (Claude Code, Codex, Hermes) needs paid model calls and is not run here.")
+lines.append("Answer accuracy against other agents (Claude Code, Codex, Hermes) needs paid model calls, so it is not run on every push: bench/accuracy/ holds the questions, the script and the recorded results.")
 OUT.write_text("\n".join(lines) + "\n")
 print(OUT.read_text())
