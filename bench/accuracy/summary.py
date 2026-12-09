@@ -59,6 +59,18 @@ def main():
     out += ["", "Reading it: a p value above 0.05 means these questions cannot tell the two apart; it is "
             + "not evidence that they are equal. With every leader right on every question, accuracy here "
             + "has reached its ceiling, and harder questions are needed to separate them.", ""]
+    # the nightly CI run: pacwiz alone, on Ollama's cloud API (bench.yml)
+    ci = [r for r in rows if r["round"] == "-ci" and r["agent"] == "pw"]
+    if ci:
+        k = sum(r["ok"] for r in ci)
+        lo, hi = stats.wilson(k, len(ci))
+        t = stats.describe([r["secs"] for r in ci])
+        out += ["### Tonight's run on CI (pacwiz only, Ollama's cloud API)", "",
+                f"{k} of {len(ci)} right, {k / len(ci):.0%} [{lo:.0%}, {hi:.0%}]; median time per question "
+                + f"{t['median']:.1f} s [{t['ci'][0]:.1f}, {t['ci'][1]:.1f}].", ""]
+        wrong = [r for r in ci if not r["ok"]]
+        if wrong:
+            out += ["Wrong: " + ", ".join(f"{r['id']} (got {r['got']!s}, right {r['truth']})" for r in wrong), ""]
     print("\n".join(out))
 
 
