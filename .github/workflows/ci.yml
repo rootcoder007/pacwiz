@@ -216,6 +216,20 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - run: sudo apt-get install -y musl-tools && cd core && cargo build --release --target x86_64-unknown-linux-musl
 
+  vulns:
+    # pacwiz on itself: every lockfile in the repository (Rust, npm, PyPI, RubyGems, NuGet, Go)
+    # against OSV.dev; a known vulnerability fails, as Dependabot's alerts would show it later
+    needs: core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacwiz-ubuntu-latest
+          path: bin
+      - run: chmod +x bin/pacwiz && bin/pacwiz vulns .
   editors:
     # the Neovim and Obsidian plugins: Obsidian's logic under node, Neovim's :PacwizRun for real
     runs-on: ubuntu-latest
