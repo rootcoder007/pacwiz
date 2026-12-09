@@ -1,0 +1,55 @@
+name: pkgs
+
+# Distribution recipes in packaging/community, each built, installed and used the way its
+# distribution builds it. Nothing is published: the recipes are sent by hand when a release
+# exists. Until then the source is this commit, packed as the release's source archive would be.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - ".github/workflows/pkgs.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pkgs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aur:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # archlinux:base-devel
+    container: archlinux@sha256:624bdc7fc6615155d67bc34cf7146c0c9fd0e3c92943977da63a630e4ca49c30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: makepkg, check, install, use, .SRCINFO
+        run: |
+          pacman -Syu --noconfirm --needed base-devel rust python
+          v=$(sed -n 's/^pkgver=//p' packaging/community/aur/PKGBUILD)
+          useradd -m b
+          mkdir -p /b /tmp/s/pacwiz-$v
+          # the release's source archive, from this commit
+          tar --exclude=./.git --exclude='./core/target' -cf - . | tar -C /tmp/s/pacwiz-$v -xf -
+          tar -C /tmp/s -czf /b/pacwiz-$v.tar.gz pacwiz-$v
+          sed "s|^source=.*|source=(\"pacwiz-$v.tar.gz\")|" packaging/community/aur/PKGBUILD > /b/PKGBUILD
+          chown -R b /b
+          su b -c "cd /b && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
+          cp /b/.SRCINFO "$GITHUB_WORKSPACE/SRCINFO"
+          pacman -U --noconfirm /b/pacwiz-$v-*.pkg.tar.*
+          pacwiz version
+          pacwiz doctor | grep -i sandbox || true
+          out=$(PACWIZ_HOME=/tmp/pw PACWIZ_APPROVALS=off pacwiz call run '{"lang":"python","code":"print(6*7)"}')
+          echo "$out"
+          echo "$out" | grep -q '"text":"42"'
+          cat /b/.SRCINFO
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aur-srcinfo
+          path: SRCINFO
