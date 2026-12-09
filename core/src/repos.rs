@@ -238,12 +238,14 @@ fn read_all(dirs: &[PathBuf], cache: &serde_json::Map<String, Value>) -> Vec<Cop
 
 /// The worktrees of a full clone, wherever they are (`git worktree list`).
 fn worktrees(dir: &Path) -> Vec<PathBuf> {
+    let self_ = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     git(dir, &["worktree", "list", "--porcelain"])
         .unwrap_or_default()
         .lines()
         .filter_map(|l| l.strip_prefix("worktree "))
-        .map(PathBuf::from)
-        .filter(|p| p != dir)
+        // git prints C:/x on Windows; the walk gives \\?\C:\x, so compare canonical forms
+        .filter_map(|l| PathBuf::from(l).canonicalize().ok())
+        .filter(|p| p != &self_)
         .collect()
 }
 
@@ -599,12 +601,16 @@ pub fn group(home: &Path, dirs: &[PathBuf]) -> Vec<Group> {
     let mut cache = load_cache(home);
     let mut copies = read_all(dirs, &cache);
     // worktrees kept outside the folders searched: each full clone knows where its are
-    let mut seen: std::collections::BTreeSet<PathBuf> = dirs.iter().cloned().collect();
+    let mut seen: std::collections::BTreeSet<PathBuf> = dirs
+        .iter()
+        .chain(copies.iter().map(|c| &c.path))
+        .map(|d| d.canonicalize().unwrap_or_else(|_| d.clone()))
+        .collect();
     let extra: Vec<PathBuf> = copies
         .iter()
         .filter(|c| !c.worktree)
         .flat_map(|c| worktrees(&c.path))
-        .filter(|p| p.is_dir() && seen.insert(p.clone()))
+        .filter(|p| seen.insert(p.clone()))
         .collect();
     copies.extend(read_all(&extra, &cache));
     for c in &copies {
