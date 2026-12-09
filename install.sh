@@ -231,7 +231,17 @@ if [ "$VERSION" = latest ] && ! curl -fsSIL -o /dev/null "$url" 2>/dev/null; the
   url="https://github.com/$REPO/releases/download/dev/$asset"
   say "  ${D}No release yet: taking the newest build of main (the dev pre-release).${O}"
 fi
-if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/null; then
+# the dev build's files are replaced on every push, each missing for a few seconds while it is
+# swapped: look again for up to 30 seconds before giving up on it
+found() {
+  n=0
+  until curl -fsSIL -o /dev/null "$1" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -gt 3 ] && return 1
+    sleep 10
+  done
+}
+if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && found "${url}"; then
   # a build exists: about a second
   # the last Content-Length of the redirects (plain sh: minimal systems may have no awk)
   size=$(curl -fsSIL "${url}" 2>/dev/null | tr -d '\r' | while read -r k v; do
