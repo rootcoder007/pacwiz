@@ -12,7 +12,6 @@ license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Vansh Singh Ruhela" }]
 classifiers = [
-  "Private :: Do Not Upload",
   "Programming Language :: Python :: 3",
   "Operating System :: OS Independent",
   "Topic :: Scientific/Engineering",
