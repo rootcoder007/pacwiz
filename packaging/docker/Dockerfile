@@ -5,5 +5,8 @@
 FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
 ARG TARGETARCH
 COPY pacwiz-${TARGETARCH} /usr/bin/pacwiz
-RUN apk add --no-cache ca-certificates-bundle && pacwiz version
+# wolfi-base points apk at apk.cgr.dev/chainguard, which wants an account for packages: the open
+# Wolfi repository (packages.wolfi.dev/os, signed by the wolfi key the image carries) is used
+RUN echo https://packages.wolfi.dev/os > /etc/apk/repositories \
+ && apk add --no-cache ca-certificates-bundle && pacwiz version
 ENTRYPOINT ["/usr/bin/pacwiz"]
