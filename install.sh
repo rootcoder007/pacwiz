@@ -240,7 +240,12 @@ if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && curl -fsSIL -o /dev/null "${url}" 2>/dev/
   size=${size:-0}
   step "Downloading" "${tmp}/dl.log" "${size}" bytes "${tmp}/pacwiz" -- curl -fsSL -o "${tmp}/pacwiz" "${url}"
   curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "no checksum file for ${asset}"
-  [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
+  # the dev build is replaced on every push: the file and its checksum can come from two builds
+  # if one lands in between, so a mismatch is fetched once more, both together, before refusing
+  if [ "$(cut -d' ' -f1 < "${tmp}/sum")" != "$(sha "${tmp}/pacwiz")" ]; then
+    curl -fsSL -o "${tmp}/pacwiz" "${url}" && curl -fsSL -o "${tmp}/sum" "${url}.sha256" || die "download failed"
+    [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
+  fi
   say ""
   printf '  %s%-28s %-10s %s%s\n' "${I}" "File" "Size" "Check" "${O}"
   printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/pacwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"

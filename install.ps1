@@ -29,7 +29,16 @@ try {
   throw "no release for $asset yet. Build from source: git clone https://github.com/$repo; cargo build --release --manifest-path pacwiz/core/Cargo.toml"
 }
 $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash
-if ($got.ToLower() -ne $want.ToLower()) { Remove-Item $tmp; throw 'checksum mismatch: refusing to install' }
+if ($got.ToLower() -ne $want.ToLower()) {
+  # the dev build is replaced on every push: the file and its checksum can come from two builds
+  # if one lands in between, so both are fetched once more before refusing
+  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
+  Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile "$tmp.sha256"
+  $want = ((Get-Content -Raw "$tmp.sha256").Trim() -split '\s+')[0]
+  Remove-Item "$tmp.sha256"
+  $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash
+  if ($got.ToLower() -ne $want.ToLower()) { Remove-Item $tmp; throw 'checksum mismatch: refusing to install' }
+}
 Move-Item -Force $tmp (Join-Path $dir 'pacwiz.exe')
 Write-Host "Installed $dir\pacwiz.exe"
 $user = [Environment]::GetEnvironmentVariable('Path', 'User')
