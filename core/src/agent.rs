@@ -153,12 +153,14 @@ impl Res {
     }
 }
 
-/// The token limit for one question (the max_tokens setting); 0 means none.
+/// The token limit for one question (the max_tokens setting); 0, the default, means none. The
+/// turn limit (steps) is what bounds a question by default, as max_turns does in Hermes and
+/// Claude Code; none of them stops on tokens unless asked to.
 fn max_tokens() -> u64 {
     std::env::var("PACWIZ_MAX_TOKENS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(2_000_000)
+        .unwrap_or(0)
 }
 
 pub fn que(
@@ -176,6 +178,8 @@ pub fn que(
         let mut msgs = prov.start(q);
         let sys = system();
         let mut res = Res::default();
+        let mut cap = max_tokens();
+        let mut last_in = 0;
         loop {
             if crate::tasks::stopped() {
                 res.answer = format!("[stopped: you pressed Ctrl-C]\n{}", res.answer);
@@ -195,22 +199,34 @@ pub fn que(
             if DEPTH.with(Cell::get) == 0 {
                 defs.push(subtask_def());
             }
+            // inside the context window, as Hermes and Claude Code keep theirs (ctx.rs)
+            if let Some(note) = crate::ctx::fit(prov, &mut msgs, last_in) {
+                crate::tasks::note(note, quiet);
+            }
             let t = prov.step(&sys, &defs, &mut msgs)?;
+            last_in = t.tin;
             res.tin += t.tin;
             res.tout += t.tout;
             res.answer = t.text.clone();
             if t.calls.is_empty() {
                 break;
             }
-            // a spending limit: a loop that keeps going (or a page that keeps it going) stops
-            let cap = max_tokens();
-            if cap > 0 && res.tin + res.tout > cap {
-                res.answer = format!(
-                    "[stopped: this question used {} tokens, over the limit of {cap} (the max_tokens setting)]\n{}",
-                    res.tin + res.tout,
-                    res.answer
-                );
-                break;
+            // a spending limit, off unless set (like Claude Code's --max-budget-usd): at the limit
+            // the user is asked whether to go on (another as much again); a background run stops
+            let used = res.tin + res.tout;
+            if cap > 0 && used > cap {
+                let go = crate::sys::ask(&format!(
+                    "\n  this question has used {used} tokens (max_tokens is {}); keep going?",
+                    max_tokens()
+                ));
+                if !go {
+                    res.answer = format!(
+                        "[stopped: this question used {used} tokens, over the max_tokens setting]\n{}",
+                        res.answer
+                    );
+                    break;
+                }
+                cap += max_tokens();
             }
             let mut out = vec![];
             // two or more subtasks in one turn run at the same time, each on its own thread

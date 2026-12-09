@@ -5,6 +5,7 @@ pub mod banner;
 pub mod bridge;
 pub mod chat;
 pub mod config;
+pub mod ctx;
 pub mod egress;
 pub mod fmt;
 pub mod gh;
