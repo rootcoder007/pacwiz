@@ -297,6 +297,9 @@ jobs:
       - name: check without core
         shell: bash
         run: PACWIZ_CORE= R CMD check --no-manual pacwiz_*.tar.gz
+      - uses: r-lib/actions/setup-tinytex@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        # goodpractice builds the PDF manual too
+        if: matrix.os == 'ubuntu-latest' && matrix.r == 'release'
       - name: goodpractice
         # every check must pass (covr: every line tested), without the core
         if: matrix.os == 'ubuntu-latest' && matrix.r == 'release'
