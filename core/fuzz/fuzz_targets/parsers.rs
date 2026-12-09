@@ -51,6 +51,28 @@ fuzz_target!(|data: &[u8]| {
         assert!(!s.contains("..") && !s.contains(char::is_whitespace));
     }
 
+    // licences: any text parses, alternatives never come out empty, and a dated licence's terms
+    // are read without panicking (not every licence file is ASCII)
+    let alts = pacwiz::licenses::parse(s);
+    assert!(!alts.is_empty() && alts.iter().all(|a| !a.is_empty()));
+    let _ = pacwiz::licenses::check(s, "GPL-2.0-or-later");
+    let _ = pacwiz::licenses::dated(s);
+
+    // databases: the arguments reach Python as one JSON line of literals, never as code
+    if let Ok(c) = pacwiz::db::code("t.sqlite", "query", s, &pacwiz::db::Via::Driver) {
+        let first = c.lines().next().unwrap_or("");
+        assert!(first.starts_with("T, A, X, KIND = \"t.sqlite\", \"query\", \""), "{first}");
+    }
+    let _ = pacwiz::db::kind(s);
+
+    // names that reach a shell or a registry
+    if pacwiz::poly::valid_pypi(s) {
+        assert!(!s.contains(char::is_whitespace) && !s.contains(['$', '`', ';', '|', '&', '/', '\\']));
+    }
+    if pacwiz::repos::host_ok(s) {
+        assert!(!s.starts_with('-') && !s.contains(char::is_whitespace));
+    }
+
     // clipping keeps both ends and stays within a bound
     let max = data.first().map(|b| *b as usize * 4).unwrap_or(0);
     let c = lab::clip(s, max);
