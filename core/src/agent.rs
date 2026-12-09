@@ -272,8 +272,12 @@ pub fn que(
                         (txt, err, t1.elapsed().as_secs_f64())
                     }
                 };
-                // outside material on its way to the model (guard.rs)
-                let (txt, found) = crate::guard::inbound(&txt);
+                // a helper's answer is outside material too (tool results are checked in tools::call)
+                let (txt, found) = if c.name == "subtask" {
+                    crate::guard::inbound(&txt)
+                } else {
+                    (txt, vec![])
+                };
                 if !found.is_empty() {
                     lab.tainted
                         .store(true, std::sync::atomic::Ordering::Relaxed);
