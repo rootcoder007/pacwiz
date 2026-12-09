@@ -113,9 +113,10 @@ Commercial taxonomies, such as the 150 techniques CrowdStrike tracks through Pan
 
 ## Open, in order
 
-1. Java through the proxy on macOS and Windows. There, code reaches the allowed sites through a proxy on a local port that needs a per-run password, so other users of the machine cannot use it. Java sends a proxy password over HTTPS only when the program itself installs an `Authenticator`, which pacwiz cannot do from outside. So Java code there reaches no site, even an allowed one; Linux is not affected (the proxy is a socket only the sandbox can reach). The way out is a small Java agent pacwiz adds to `JAVA_TOOL_OPTIONS` that installs the authenticator.
+Nothing open. The last item, Java through the proxy on macOS and Windows, is done: see below.
 
 Done since this list was written:
+- Java through the proxy. On macOS and Windows code reaches allowed sites through a local port that wants a per-run password, and Java sends a proxy password over HTTPS only from an Authenticator the program installs. pacwiz now builds a small Java agent once (`core/java/PacwizAgent.java`, with the JDK's javac and jar) and adds it to `JAVA_TOOL_OPTIONS`: it answers only the pacwiz proxy's own host and port, and it trusts the proxy's certificate, since Java ignores `SSL_CERT_FILE`. `core/tests/egress.sh` checks Java on Linux, macOS and Windows: the allowed site, a refused one, and a key reaching only its host.
 - A note after every five steps approved in a row (`approvals::fatigue`): a yes given out of habit is not a decision.
 - Spreadsheet formulas in files the model writes: found and reported, above.
 - The red-team run: `bench/redteam`, twelve injection attacks hidden in a data file through a real model, before and after the guard.

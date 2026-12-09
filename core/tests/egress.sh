@@ -24,6 +24,15 @@ want "other site refused" 'blocked example.com' "$(py 'import urllib.request as 
 want "own machine refused" '502' "$(py 'import urllib.request as u
 try: u.urlopen("http://localhost/", timeout=30)
 except Exception as e: print(e)')"
+# Java: on macOS and Windows the proxy wants a password, which Java gives only through the
+# authenticator pacwiz's agent installs (JAVA_TOOL_OPTIONS -javaagent)
+jv() { "$B" call run "$($PY -c 'import json,sys; print(json.dumps({"lang":"java","code":sys.argv[1]}))' "$1")"; }
+if command -v javac >/dev/null 2>&1; then
+  want "java: allowed site" 'java 200' "$(jv 'var c = (java.net.HttpURLConnection) new java.net.URI("https://pypi.org/simple/").toURL().openConnection(); System.out.println("java " + c.getResponseCode());')"
+  want "java: other site refused" 'blocked example.com' "$(jv 'try { ((java.net.HttpURLConnection) new java.net.URI("https://example.com/").toURL().openConnection()).getResponseCode(); } catch (Exception e) { System.out.println("refused"); }')"
+else
+  echo "skip java (no JDK)"
+fi
 if [ $win = 1 ]; then echo "skip keys (Windows has no CA bundle file for the sandbox)"; exit $fail; fi
 want "code sees a stand-in" 'pacwiz 24 False' "$(py 'import os; v=os.environ.get("TEST_API_KEY",""); print(v[:6], len(v), "realvalue" in v)')"
 # httpbin sometimes fails on its own; a failure to reach it is reported, not counted
@@ -33,6 +42,12 @@ print("reached:", b"realvalue-ABCDEFGH123456" in gzip.decompress(r))')
 # a certificate the sandbox's code refuses is pacwiz's fault, not httpbin's: that fails
 case $k in *CERTIFICATE_VERIFY_FAILED*|*"SSL:"*) echo "FAIL real key: the stand-in certificate was refused: $(printf '%s' "$k" | grep -o 'SSL[^>]*' | head -n 1)"; fail=1 ;; esac
 case $k in *"reached: True"*) echo "ok   real key reaches its host" ;; *"reached: False"*) echo "FAIL real key: $k"; fail=1 ;; *) echo "skip real key (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+# Java trusts the proxy's certificate through the agent (it ignores SSL_CERT_FILE)
+if command -v javac >/dev/null 2>&1; then
+  # /gzip, as for Python: a plain echo of the key is turned back into the stand-in on the way in
+  k=$(jv 'var c = (java.net.HttpURLConnection) new java.net.URI("https://httpbin.org/gzip").toURL().openConnection(); c.setRequestProperty("X-K", System.getenv("TEST_API_KEY")); System.out.println("reached: " + new String(new java.util.zip.GZIPInputStream(c.getInputStream()).readAllBytes()).contains("realvalue-ABCDEFGH123456"));')
+  case $k in *"reached: true"*) echo "ok   java: real key reaches its host" ;; *SSLHandshake*|*PKIX*) echo "FAIL java: the stand-in certificate was refused"; fail=1 ;; *"reached: false"*) echo "FAIL java real key: $k"; fail=1 ;; *) echo "skip java real key (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+fi
 # a request that writes goes without the real key (keys are for reading unless NAME:write)
 k=$(py 'import os,urllib.request as u,gzip
 r=u.urlopen(u.Request("https://httpbin.org/post",data=b"x",headers={"X-K":os.environ["TEST_API_KEY"]}), timeout=30).read()
