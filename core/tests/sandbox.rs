@@ -14,25 +14,30 @@ fn appcontainer_keeps_code_in_its_lab() {
     std::fs::create_dir_all(home.join(".ssh")).unwrap();
     std::fs::write(home.join(".ssh").join("id"), "SECRET").unwrap();
     std::fs::write(home.join("notes.txt"), "mine").unwrap();
+    // cmd.exe does not read C-runtime quoting (\"), so each word is its own argument and the
+    // paths have no spaces
     let run = |net: bool, line: &str| {
         let pol = serde_json::json!({"write": [lab], "net": net}).to_string();
         let o = Command::new(env!("CARGO_BIN_EXE_pacwiz"))
-            .args(["__sandbox", &pol, "--", "cmd", "/C", line])
+            .args(["__sandbox", &pol, "--", "cmd", "/C"])
+            .args(line.split(' '))
             .output()
             .unwrap();
         (
             o.status.success(),
-            String::from_utf8_lossy(&o.stdout).to_string(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
         )
     };
-    assert!(
-        run(false, &format!("echo ok> \"{}\"", lab.join("x").display())).0,
-        "the lab is writable"
-    );
+    let (ok, said) = run(false, &format!("echo ok> {}", lab.join("x").display()));
+    assert!(ok, "the lab is writable: {said}");
     assert!(lab.join("x").exists());
     let _ = run(
         false,
-        &format!("echo no> \"{}\"", home.join("notes.txt").display()),
+        &format!("echo no> {}", home.join("notes.txt").display()),
     );
     assert_eq!(
         std::fs::read_to_string(home.join("notes.txt")).unwrap(),
@@ -41,7 +46,7 @@ fn appcontainer_keeps_code_in_its_lab() {
     );
     let (_, got) = run(
         false,
-        &format!("type \"{}\"", home.join(".ssh").join("id").display()),
+        &format!("type {}", home.join(".ssh").join("id").display()),
     );
     assert!(
         !got.contains("SECRET"),
