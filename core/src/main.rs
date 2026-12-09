@@ -46,6 +46,7 @@ usage:
   pacwiz models                                    every model pacwiz can use here (Ollama local + cloud, APIs)
   pacwiz config [list | get K | set K V | unset K]  settings, saved for every run (see `pacwiz config`)
   pacwiz doctor                                    what pacwiz can use on this machine
+  pacwiz audit                                     its security: settings that leave openings, and what was stopped
   pacwiz version
 
 MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
@@ -355,6 +356,15 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         "doctor" => {
             print!("{}", config::doctor(&h));
             Ok(ExitCode::SUCCESS)
+        }
+        "audit" => {
+            let (report, clean) = pacwiz::audit::run(&h);
+            print!("{report}");
+            Ok(if clean {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
         "add" => {
             if o.rest.is_empty() {

@@ -1,6 +1,7 @@
 //! pacwiz core as a library: the program (`main.rs`) and the fuzz targets use it.
 pub mod agent;
 pub mod approvals;
+pub mod audit;
 pub mod banner;
 pub mod bridge;
 pub mod chat;
