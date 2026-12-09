@@ -50,6 +50,15 @@ fn name_ok(n: &str) -> bool {
 }
 
 /// `pacwiz mcp [list | add NAME [-e K=V]... -- COMMAND ARGS... | rm NAME]`
+/// MCP servers pacwiz knows by name, with the command their projects publish:
+/// `pacwiz mcp add rea` is `pacwiz mcp add rea -- npx -y rea-agents mcp`.
+pub const KNOWN: [(&str, &[&str]); 2] = [
+    // REA, reverse engineering (github.com/morluto/rea, its mcp.json)
+    ("rea", &["npx", "-y", "rea-agents", "mcp"]),
+    // Sculta, 3D modelling (github.com/wrong-nebula/sculta, its README)
+    ("sculta", &["npx", "-y", "-p", "sculta-3d", "sculta-mcp"]),
+];
+
 pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
     let mut s = servers(home);
     match args.first().map(String::as_str) {
@@ -84,6 +93,25 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
             if !name_ok(name) {
                 return Err("a server name is letters, digits and _ (up to 24)".into());
             }
+            // a known server by name alone: its project's own published command
+            let known: Vec<String>;
+            let args: &[String] = if !args.iter().any(|a| a == "--") {
+                let (_, cmd) = KNOWN.iter().find(|(n, _)| n == name).ok_or_else(|| {
+                    format!(
+                        "mcp add NAME -- COMMAND ARGS..., or by name alone one of: {}",
+                        KNOWN.iter().map(|k| k.0).collect::<Vec<_>>().join(", ")
+                    )
+                })?;
+                known = args[..2]
+                    .iter()
+                    .cloned()
+                    .chain(std::iter::once("--".to_string()))
+                    .chain(cmd.iter().map(|c| c.to_string()))
+                    .collect();
+                &known
+            } else {
+                args
+            };
             let dd = args
                 .iter()
                 .position(|a| a == "--")
@@ -350,6 +378,24 @@ pub fn call(name: &str, args: &Value) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_server_is_added_by_name_alone() {
+        let h = std::env::temp_dir().join(format!("pacwiz-known-{}", std::process::id()));
+        std::fs::create_dir_all(&h).unwrap();
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        cli(&h, &a(&["add", "rea"])).unwrap();
+        let s = servers(&h);
+        assert_eq!(s["rea"]["command"], "npx");
+        assert_eq!(
+            s["rea"]["args"],
+            serde_json::json!(["-y", "rea-agents", "mcp"])
+        );
+        assert!(cli(&h, &a(&["add", "nosuch"]))
+            .unwrap_err()
+            .contains("rea, sculta"));
+        std::fs::remove_dir_all(&h).unwrap();
+    }
 
     #[test]
     fn names_and_the_config_file() {
