@@ -314,7 +314,12 @@ impl Letters {
                     continue;
                 }
                 let dev = format!("{}:", l as char);
-                let target = wide(OsStr::new(&format!("\\??\\{}", dir.display())));
+                // a device target takes backslashes only: R's tempdir() and the paths R hands
+                // on use forward slashes on Windows (C:\Users\x\Temp\RtmpA/working_dir\...)
+                let target = wide(OsStr::new(&format!(
+                    "\\??\\{}",
+                    dir.display().to_string().replace('/', "\\")
+                )));
                 if DefineDosDeviceW(
                     DDD_RAW_TARGET_PATH,
                     wide(OsStr::new(&dev)).as_ptr(),
