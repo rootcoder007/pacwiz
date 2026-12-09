@@ -20,7 +20,9 @@ for pair in \
   "integrations/codex/plugin.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
   "gemini-extension.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
   "integrations/vscode/package.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
-  "integrations/vscode/extension.js|s/.*\[\"serve\"], {}, \"\([^\"]*\)\"),$/\1/p"
+  "integrations/vscode/extension.js|s/.*\[\"serve\"], {}, \"\([^\"]*\)\"),$/\1/p" \
+  "packaging/community/t2/package/develop/pacwiz/pacwiz.desc|s/^\[V\] //p" \
+  "packaging/community/aur/PKGBUILD|s/^pkgver=//p"
 do
   f=${pair%%|*}
   v=$(get "$f" "${pair#*|}")
