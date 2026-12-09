@@ -118,13 +118,28 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
             "pypi" => {
                 let (py, user) = user_python();
                 // an environment made by uv has no pip inside: uv installs into it from outside
+                // present is not enough: the named packages go to their newest (their
+                // dependencies only as far as they need)
                 let mut c = if !user && on_path("uv") {
                     let mut c = Command::new("uv");
                     c.args(["pip", "install", "--python", &py]);
+                    for x in list {
+                        let n = x
+                            .split(|ch: char| "<>=!~[;@ ".contains(ch))
+                            .next()
+                            .unwrap_or(x);
+                        c.args(["--upgrade-package", n]);
+                    }
                     c
                 } else {
                     let mut c = Command::new(&py);
-                    c.args(["-m", "pip", "install", "--disable-pip-version-check"]);
+                    c.args([
+                        "-m",
+                        "pip",
+                        "install",
+                        "--upgrade",
+                        "--disable-pip-version-check",
+                    ]);
                     if user {
                         c.arg("--user");
                     }

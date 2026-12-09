@@ -669,10 +669,15 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
                     let mut c = if on_path("uv") {
                         let mut c = Command::new("uv");
                         c.args(["pip", "install", "--python"]).arg(py_exe(lab));
+                        // an earlier step's older copy is not kept: the named packages, newest
+                        for x in &py {
+                            let n = x.split(|ch: char| "<>=!~[;@ ".contains(ch)).next().unwrap_or(x);
+                            c.args(["--upgrade-package", n]);
+                        }
                         c
                     } else {
                         let mut c = Command::new(py_exe(lab));
-                        c.args(["-m", "pip", "install", "--disable-pip-version-check"]);
+                        c.args(["-m", "pip", "install", "--upgrade", "--disable-pip-version-check"]);
                         c
                     };
                     c.arg("--").args(&py).current_dir(&lab.dir);

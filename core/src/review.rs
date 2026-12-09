@@ -13,10 +13,9 @@ use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
 
-/// R code printing, one per line, the packages to install: the review tools, kept current in
-/// the review library itself (an old copy elsewhere is not used: srr 1.0 cannot read today's
-/// standards), and the package's dependencies (Depends, Imports, LinkingTo, Suggests) missing.
-fn need_code(dir: &str, cran: &str) -> String {
+/// R code printing, one per line, the packages to install: the review tools, and the package's
+/// dependencies (Depends, Imports, LinkingTo, Suggests) that are missing.
+fn need_code(dir: &str) -> String {
     format!(
         r#"d <- read.dcf(file.path({dir}, "DESCRIPTION"))
 f <- intersect(c("Depends", "Imports", "LinkingTo", "Suggests"), colnames(d))
@@ -24,16 +23,9 @@ p <- trimws(unlist(strsplit(d[1, f], ",")))
 p <- sub("[[:space:]]*\\(.*$", "", p)
 base <- rownames(utils::installed.packages(priority = "base"))
 p <- setdiff(p[nzchar(p)], c("R", base))
-tools <- c("goodpractice", "srr")
-own <- rownames(utils::installed.packages(lib.loc = .libPaths()[1]))
-old <- tryCatch(rownames(utils::old.packages(lib.loc = .libPaths()[1], repos = {cran})),
-                error = function(e) character())
-# the tools straight into this library: the shared installer skips a package found in any
-# library, and would leave an old srr of the user's in use
-fresh <- setdiff(tools, setdiff(own, old))
-if (length(fresh)) utils::install.packages(fresh, lib = .libPaths()[1], repos = {cran})
-for (t in tools) message(t, " ", utils::packageVersion(t, lib.loc = .libPaths()[1]))
-need <- setdiff(p, rownames(utils::installed.packages()))
+# the tools always: the installer puts in the newest when what is installed is older (srr
+# before 1.1 cannot read today's standards)
+need <- c("goodpractice", "srr", setdiff(p, rownames(utils::installed.packages())))
 if (length(need)) cat(unique(need), sep = "\n")
 "#
     )
@@ -89,8 +81,7 @@ pub fn review(dir: &Path) -> Result<Report, String> {
     let mut lab = Lab::open(crate::lab::home().join("labs").join("review"), true)
         .map_err(|e| format!("the review lab: {e}"))?;
     lab.timeout = Duration::from_secs(3600);
-    let cran = crate::lab::rq(&crate::lab::cran());
-    let need = lab.run_r("need", &need_code(&d, &cran), &json!({ "package": dir }));
+    let need = lab.run_r("need", &need_code(&d), &json!({ "package": dir }));
     if !need.ok() {
         return Err(format!("cannot read DESCRIPTION: {}", need.stderr.trim()));
     }
@@ -104,6 +95,16 @@ pub fn review(dir: &Path) -> Result<Report, String> {
     let mut text = String::new();
     if !pkgs.is_empty() {
         let o = lab.install(&pkgs);
+        // what was older than its newest version, and so installed again
+        for l in o
+            .stderr
+            .lines()
+            .chain(o.stdout.lines())
+            .filter(|l| l.starts_with("newer: "))
+        {
+            text += l;
+            text.push('\n');
+        }
         if !o.ok() {
             // a Suggests package from outside CRAN, say: the review can still run
             text += &format!(
@@ -191,10 +192,7 @@ mod tests {
 
     #[test]
     fn the_r_code_quotes_the_folder() {
-        let c = need_code(
-            &crate::lab::rq("/a b/it's"),
-            "\"https://cloud.r-project.org\"",
-        );
+        let c = need_code(&crate::lab::rq("/a b/it's"));
         assert!(c.contains(r#"file.path("/a b/it's", "DESCRIPTION")"#));
         assert!(review_code("\"/p\"", "\"/o\"").contains("goodpractice::gp(dir)"));
     }
