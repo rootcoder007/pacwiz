@@ -312,7 +312,9 @@ pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
         v.push((k.into(), String::new()));
     }
     v.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
-    let mut java = format!("-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}");
+    // IPv4: on macOS Java connects through IPv6 sockets (::ffff:127.0.0.1), which the sandbox's
+    // rule for the proxy port does not match
+    let mut java = format!("-Djava.net.preferIPv4Stack=true -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}");
     // Java answers a proxy's password request over HTTPS only from an Authenticator: the agent
     // installs one (and trusts the proxy's certificate), where a JDK can build it
     if let Some(a) = java_agent() {
@@ -496,9 +498,15 @@ fn head(c: &mut dyn Conn) -> io::Result<(String, Vec<u8>)> {
 }
 
 fn refuse(c: &mut dyn Conn, code: &str, why: &str) {
+    // a 407 names its scheme (RFC 9110): clients such as Java send a password only after one
+    let auth = if code.starts_with("407") {
+        "Proxy-Authenticate: Basic realm=\"pacwiz\"\r\n"
+    } else {
+        ""
+    };
     let _ = write!(
         c,
-        "HTTP/1.1 {code}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{why}",
+        "HTTP/1.1 {code}\r\n{auth}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{why}",
         why.len()
     );
 }
@@ -1092,7 +1100,7 @@ mod tests {
         let mut got = String::new();
         let _ = c.read_to_string(&mut got);
         assert!(
-            got.starts_with("HTTP/1.1 407"),
+            got.starts_with("HTTP/1.1 407") && got.contains("Proxy-Authenticate: Basic"),
             "the proxy did not answer 407"
         );
     }
