@@ -35,28 +35,35 @@ jobs:
         run: |
           sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - name: format, lint, test, build
+      - name: format, lint, build
         working-directory: core
         shell: bash
         run: |
           cargo fmt --check
           cargo clippy --release -- -D warnings
-          cargo test --release
           cargo build --release
+      # the binary goes up before the tests, so the client jobs of every system run even when a
+      # test on one system fails (they used to be skipped everywhere)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacwiz-${{ matrix.os }}
+          path: core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: test
+        working-directory: core
+        shell: bash
+        run: cargo test --release
       - name: sites and keys through the sandbox's proxy (real network)
         shell: bash
         run: sh core/tests/egress.sh core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: assume breach (code a fooled model runs goes for credentials, keys, files, network)
         shell: bash
         run: sh core/tests/breach.sh core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pacwiz-${{ matrix.os }}
-          path: core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
 
   clients:
     name: clients ${{ matrix.os }}
     needs: core
+    # run even when a core test failed somewhere: each system's binary was uploaded after it built
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -162,6 +169,8 @@ jobs:
   r-client:
     name: R client ${{ matrix.os }} R ${{ matrix.r }}
     needs: core
+    # run even when a core test failed somewhere: each system's binary was uploaded after it built
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
