@@ -36,7 +36,8 @@ jobs:
           persist-credentials: false
       - name: README translations
         # a note, not a failure: they are regenerated with docs/readme/translate.py
-        run: python3 -I docs/readme/translate.py --check || echo "::warning::README translations are behind README.md: run docs/readme/translate.py"
+        run: |
+          python3 -I docs/readme/translate.py --check || echo "::warning::README translations are behind README.md; run docs/readme/translate.py"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: the pacwiz program, so the R vignette shows real output
         working-directory: core
