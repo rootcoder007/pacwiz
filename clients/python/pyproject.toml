@@ -7,8 +7,8 @@ name = "pacwiz"
 version = "0.1.0"
 description = "Python client for the pacwiz program: an AI package manager and research agent"
 readme = "README.md"
-license = "BSD-3-Clause OR Apache-2.0"
-license-files = ["LICENSE-BSD", "LICENSE-APACHE"]
+license = "GPL-2.0-or-later"
+license-files = ["COPYING"]
 requires-python = ">=3.9"
 authors = [{ name = "Vansh Singh Ruhela" }]
 classifiers = [

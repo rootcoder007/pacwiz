@@ -2,7 +2,7 @@
     "version": "0.1.0",
     "description": "AI package manager and research agent",
     "homepage": "https://pacwiz.crimlab.dev",
-    "license": "BSD-3-Clause OR Apache-2.0",
+    "license": "GPL-2.0-or-later",
     "architecture": {
         "64bit": {
             "url": "https://github.com/rootcoder007/pacwiz/releases/download/v0.1.0/pacwiz-windows-x86_64.exe#/pacwiz.exe",

@@ -1,6 +1,6 @@
 # pacwiz clients
 
-Thin clients for the pacwiz program. Licensed under BSD-3-Clause OR Apache-2.0 (see `LICENSE-BSD`, `LICENSE-APACHE`); not published anywhere yet. Each starts
+Thin clients for the pacwiz program. Licensed under GPL-2.0-or-later (see `COPYING`); not published anywhere yet. Each starts
 `pacwiz serve` and talks MCP (JSON-RPC lines on stdin/stdout). No client links to the program,
 so there is no shared memory between languages. The program is found through `PACWIZ_CORE`,
 else `pacwiz` on `PATH`.
