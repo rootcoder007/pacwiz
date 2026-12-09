@@ -306,8 +306,11 @@ sha256_of <- function(f, which = Sys.which,
   if (native) {
     return(unname(get("sha256sum", asNamespace("tools"))(f)))
   }
+  # GNU tools put a backslash before the sum of a file whose name has one
+  # (every Windows path)
   first <- function(x) {
-    if (length(x)) sub("[[:space:]].*$", "", trimws(x[1])) else NA_character_
+    if (!length(x)) return(NA_character_)
+    sub("^\\\\", "", sub("[[:space:]].*$", "", trimws(x[1])))
   }
   # each tool by the path found, so a stand-in can take its place in tests
   s <- which("sha256sum")

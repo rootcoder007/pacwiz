@@ -55,6 +55,15 @@ if (.Platform$OS.type == "unix") {
   Sys.chmod(certutil, "755")
   only <- function(x) if (x == "certutil") certutil else ""
   stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01cd"))
+  # GNU sha256sum on a Windows path: a backslash before the sum
+  gnu <- file.path(tempdir(), "sha256sum")
+  writeLines(c("#!/bin/sh", "echo '\\ab01  C:\\\\x'"), gnu)
+  Sys.chmod(gnu, "755")
+  only <- function(x) if (x == "sha256sum") gnu else ""
+  stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01"))
+  # and a tool that prints nothing gives no sum
+  writeLines("#!/bin/sh", gnu)
+  stopifnot(is.na(ns$sha256_of(f, only, native = FALSE)))
 }
 if (nzchar(Sys.which("shasum"))) {
   only <- function(x) if (x == "shasum") Sys.which(x) else ""
@@ -85,6 +94,8 @@ writeLines(paste(ns$sha256_of(got), ns$asset()), paste0(got, ".sha256"))
 olddata <- Sys.getenv("R_USER_DATA_DIR", unset = NA)
 Sys.setenv(R_USER_DATA_DIR = file.path(tempdir(), "data"))
 options(pacwiz.releases = paste0("file://", normalizePath(mirror, "/")))
+# no "latest" release on the mirror: the dev build is taken
+stopifnot(grepl("/download/dev/x$", ns$core_url("latest", "x")))
 dest <- suppressMessages(install_core("1.2.3", ask = FALSE))
 stopifnot(startsWith(dest, file.path(tempdir(), "data")),
           identical(readLines(dest), "#!/bin/sh"))

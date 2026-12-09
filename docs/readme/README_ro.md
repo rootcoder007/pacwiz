@@ -6,7 +6,7 @@
 </div>
 <!-- /languages -->
 
-> Română: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source 345937ead18c783d -->
+> Română: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source 12f4cde8143b8c44 -->
 
 <p align="center">
   <img src="../../.github/assets/pacwiz.png" height="180" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
@@ -31,13 +31,13 @@
 
 </div>
 
-pacwiz instalează și actualizează pachete pentru șapte limbaje, ține evidența copiilor depozitelor tale git și, dacă îi oferi un model, răspunde la întrebări de cercetare rulând cod într-un sandbox.
+pacwiz instalează și actualizează pachete pentru șapte limbaje, urmărește copiile depozitelor tale git și, dacă îi oferi un model, răspunde la întrebări de cercetare prin rularea de cod într-un sandbox.
 
-Managerul de pachete funcționează de unul singur, fără AI. Cu un model, poți, de asemenea, să îi ceri în cuvinte simple: instalează aceste pachete, ce este învechit, actualizează acești manageri.
+Managerul de pachete funcționează independent, fără AI. Cu un model, poți, de asemenea, să îi ceri în cuvinte simple: să instaleze aceste pachete, ce este învechit, să actualizeze acești manageri.
 
-## Răspândirea depozitelor și ce face pacwiz în legătură cu aceasta
+## Răspândirea depozitelor și ce face pacwiz în legătură cu ea
 
-Agenții de codare clonează, copiază și adaugă worktree-uri liber, iar același proiect ajunge în multe dosare și pe mai multe mașini. Pe laptopul pe care este dezvoltat pacwiz, `pacwiz repos` a găsit, pe 2026-12-09:
+Coding agents clone, copy and add worktrees freely, and the same project ends up in many folders and on several machines. Pe mașina pe care este dezvoltat pacwiz, s-a găsit `pacwiz repos`, la data de 2026-12-09:
 
 | | |
 |---|---|
@@ -49,40 +49,38 @@ Agenții de codare clonează, copiază și adaugă worktree-uri liber, iar acela
 | copii în urmă față de remote | 128 |
 | copii de rezervă, fără nimic ce lipsește din cea principală | 83 |
 
-Munca efectuată într-o copie care este în urmă poate anula, la push, munca deja existentă pe GitHub; munca lăsată într-o copie de rezervă este ușor de pierdut. pacwiz ține evidența acestora:
-
-- `pacwiz repos` grupează fiecare copie după primul său commit, denumește cea principală și indică pentru fiecare dacă este curentă, în urmă, conține commit-uri neîmpinse sau fișiere modificate, sau este de rezervă.
-- `pacwiz repos check --push` iese cu codul 1 într-o copie din care este riscant să se facă push, și `pacwiz repos guard` instalează această verificare ca hook pre‑push; `pacwiz repos check hook` este același lucru pentru un hook Claude Code, astfel încât un agent este oprit înainte să facă push dintr-o copie învechită.
-- `pacwiz repos sync --apply` avansează rapid copiile principale; `pacwiz repos tidy --apply` mută copiile de rezervă într-un pod și nu le șterge niciodată.
-- `pacwiz repos --on laptop,server` face același lucru între mașini, prin ssh.
-- Modelul îl are ca instrument `repos` și îl apelează înainte de a face commit sau push când nu este sigur care dosar este depozitul real.
+- `pacwiz repos` grupează fiecare copie după primul său commit, denumește copia principală și indică pentru fiecare dacă este curentă, în urmă, conține commit-uri neîmpinse sau fișiere modificate, sau este de rezervă.  
+- `pacwiz repos check --push` iese cu codul 1 într-o copie din care este riscant să se facă push, și `pacwiz repos guard` instalează această verificare ca hook pre‑push; `pacwiz repos check hook` face același lucru pentru un hook Claude Code, astfel încât un agent este oprit înainte să facă push dintr-o copie învechită.  
+- `pacwiz repos sync --apply` avansează rapid copiile principale; `pacwiz repos tidy --apply` mută copiile de rezervă într-un pod și nu le șterge niciodată.  
+- `pacwiz repos --on machine1,machine2` face același lucru între mașini, prin ssh.  
+- Modelul îl are ca instrument `repos` și îl apelează înainte de a face commit sau push când nu este sigur care folder este depozitul real.
 
 ## Utilizări
 
-- **Configurați un proiect în mai multe limbaje simultan.** `pacwiz add fixest pypi:polars npm:typescript` instalează fiecare pachet acolo unde limbajul său îl așteaptă, cu dependențele sale. Un pachet deja prezent, dar mai vechi decât cea mai recentă versiune (CRAN, r-universe, GitHub, PyPI, npm, crates.io, Go, RubyGems) este actualizat, iar pacwiz anunță acest lucru, în loc ca copia veche să fie păstrată pentru că ceva este instalat.
-- **Mențineți o mașină întreagă la zi.** `pacwiz up` întreabă cei 24 de manageri de pachete pe care îi cunoaște ce este învechit (Homebrew, apt, apk, npm, uv, cargo, R, winget și Scoop printre ei) și verifică clonele git și instalările GitHub pe care niciun manager nu le urmărește. `pacwiz up --apply` le actualizează.
-- **Încetați să lucrați în copia greșită a unui depozit.** Cu același proiect clonat în mai multe locuri, `pacwiz repos` indică care copie este curentă și care sunt în urmă sau conțin lucrări neîmpinse. `pacwiz repos guard` adaugă o verificare care oprește un push dintr-o copie învechită. `pacwiz repos --on laptop,server` compară copiile pe mai multe mașini prin ssh și spune care mașină are cea mai recentă.
-- **Verificați o afirmație statistică cu cod real.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` are un model care rulează ambele și răspunde cu numerele și codul care le-a generat. Fiecare pas este păstrat, și `pacwiz replay` îl rulează din nou după o actualizare de pachet pentru a arăta ce s-a schimbat.
-- **Oferiți recenzorului mediul, nu doar răspunsul.** `pacwiz export LAB` scrie ce a încărcat fiecare pas al unei întrebări, la versiunile exacte (`renv.lock`, `requirements.txt`, `package.json`), pașii înșiși, `run.sh` și un Dockerfile, astfel încât rezultatul să poată fi reconstruit și rulat din nou fără pacwiz.
-- **Analizați un fișier de date fără a preda mașina modelului.** `pacwiz aye --data survey.csv "..."` rulează codul modelului într-un sandbox: scrie doar în laboratorul său, nu poate citi acreditările dvs. și nu accesează niciun site web pe care nu l-ați permis.
-- **Verificați un nume înainte de a-l publica.** `pacwiz name mylib` întreabă simultan 33 de registre și distribuții (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, AUR, Nixpkgs, Docker Hub, GitHub și altele) și spune unde numele este luat și unde este liber. Un registru care nu răspunde este raportat ca atare, niciodată ca liber.
-- **Citiți orice bază de date.** `pacwiz db TARGET` listează, descrie și interoghează SQLite, PostgreSQL, MySQL și MariaDB, SQL Server, Oracle, ClickHouse, MongoDB, Redis, DuckDB, fișiere Parquet/CSV/JSON și ArcticDB, fiecare prin propriul său driver, numai în citire, în sandbox; modelul primește același lucru ca instrumentul db. DuckDB înlocuiește PostgreSQL și MySQL acolo unde driverul lor nu se poate instala.
-- **Folosiți-l din editorul dvs.** `pacwiz editor install nvim` adaugă :Pacwiz (întreabă, cu selecția), :PacwizRun (bufferul într-un laborator sandbox) și rapoartele în Neovim; `pacwiz editor install obsidian VAULT` permite unei note Obsidian să întrebe pacwiz și să ruleze blocurile de cod, răspunsurile fiind păstrate în notă.
-- **Remediați vulnerabilitățile cunoscute înainte de a livra.** `pacwiz vulns` verifică fiecare dependență (Rust, npm, R, Python, Ruby, .NET, Go) față de OSV.dev: ce fixează fișierele lock, în folder și în fiecare subfolder (Cargo.lock, package-lock.json, fișiere requirements, Gemfile.lock, packages.lock.json, go.sum, renv.lock), niciodată ce are instalat această mașină. OSV.dev adună avizele de pe GitHub, CVE‑urile NVD și baza de date proprie fiecărui ecosistem; fiecare constatare vine cu CVE‑ul său, severitatea, CWE, dacă permite unui atacator să ruleze cod (RCE) și versiunea care îl corectează. `pacwiz vulns --fix` instalează acele versiuni cu instrumentele proprii ale proiectului (în mediul proiectului, niciodată în al sistemului dvs.) și verifică din nou până nu rămâne nimic. Iese cu cod diferit de zero cât timp mai există ceva, astfel CI poate bloca pe baza lui; modelul îl are ca instrument de vulnerabilități. Cunoscut înseamnă publicat: o defectă pe care nimeni nu a raportat‑o nu este în nicio bază de date.
-- **Revizuiți un pachet R așa cum fac recenzorii rOpenSci și CRAN.** `pacwiz review` rulează goodpractice (R CMD check, acoperire de teste linie cu linie, complexitate, linters de la lintr, ortografie și sfaturile sale) și, pentru un pachet sub standardele de software statistic rOpenSci (etichete `@srrstats`), verifică srr că fiecare standard este abordat. Instrumentele și dependențele pachetului merg în propria bibliotecă a pacwiz, versiuni curente, niciodată în a dvs. Iese cu cod diferit de zero cât ceva trebuie reparat, astfel CI poate bloca pe baza lui. Testele și exemplele proprii ale pachetului rulează, ca și dvs.: este pentru propriile dvs. pachete, deci nu este un instrument pe care modelul îl poate apela.
-- **Verificați licențele de care depindeți.** `pacwiz license` citește sub ce licență este fiecare dependență (Rust, npm, R, Python), spune care se potrivesc cu licența dvs., care ar trage întregul program sub GPL, care sunt în conflict și ce licențe ați putea adopta; `pacwiz license Apache-2.0 in GPL-2.0-only` răspunde la o întrebare. Iese cu cod diferit de zero la un conflict, astfel CI poate bloca pe baza lui. Citește numele licențelor, nu textele: găsește întrebările, nu este consiliere juridică.
-- **Oferiți altor agenți aceleași instrumente, în siguranță.** `pacwiz serve` oferă instrumentele pacwiz către Claude Code, Codex, Cursor și orice client MCP, cu același sandbox și aceleași verificări pe textul din exterior. În sens invers, `pacwiz mcp add rea` oferă modelului pacwiz instrumentele de inginerie inversă [REA](https://github.com/morluto/rea) și `pacwiz mcp add sculta` [Sculta](https://github.com/wrong-nebula/sculta) pentru modelare 3D; orice server MCP poate fi adăugat în același mod.
+- **Configurează un proiect în mai multe limbaje simultan.** `pacwiz add fixest pypi:polars npm:typescript` instalează fiecare pachet acolo unde limbajul său îl așteaptă, cu dependențele sale. Un pachet deja prezent, dar mai vechi decât cea mai recentă versiune (CRAN, r-universe, GitHub, PyPI, npm, crates.io, Go, RubyGems) este adus la versiunea curentă, iar pacwiz anunță acest lucru, în loc ca copia veche să fie păstrată pentru că ceva este instalat. Dependențele lor care au o versiune mai nouă (R și Python) sunt listate și oferite de asemenea; `pacwiz add --deps` le actualizează fără a întreba.
+- **Păstrează o mașină întreagă la zi.** `pacwiz up` întreabă cei 24 de manageri de pachete pe care îi cunoaște ce este învechit (Homebrew, apt, apk, npm, uv, cargo, R, winget și Scoop printre alții) și verifică clonele git și instalările GitHub pe care niciun manager nu le urmărește. `pacwiz up --apply` le actualizează.
+- **Oprește lucrul în copia greșită a unui depozit.** Având același proiect clonat în mai multe locuri, `pacwiz repos` indică care copie este curentă și care sunt în urmă sau conțin lucrări neîmpinse. `pacwiz repos guard` adaugă o verificare care oprește un push dintr-o copie învechită. `pacwiz repos --on machine1,machine2` compară copiile pe mai multe mașini prin ssh și spune care mașină are cea mai recentă.
+- **Verifică o afirmație statistică cu cod real.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` are un model care rulează ambele și răspunde cu numerele și codul care le-a generat. Fiecare pas este păstrat, și `pacwiz replay` îl rulează din nou după o actualizare de pachet pentru a arăta ce s-a schimbat.
+- **Oferă recenzorului mediul, nu doar răspunsul.** `pacwiz export LAB` scrie ce a încărcat fiecare pas al unei întrebări, la versiunile exacte (`renv.lock`, `requirements.txt`, `package.json`), pașii înșiși, `run.sh` și un Dockerfile, astfel încât rezultatul să poată fi reconstruit și rulat din nou fără pacwiz.
+- **Analizează un fișier de date fără a-ți da mașina unui model.** `pacwiz aye --data survey.csv "..."` rulează codul modelului într-un sandbox: scrie doar în laboratorul său, nu poate citi acreditările tale și nu accesează niciun site web pe care nu l-ai permis.
+- **Verifică un nume înainte de a publica.** `pacwiz name mylib` întreabă simultan 33 de registre și distribuții (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, AUR, Nixpkgs, Docker Hub, GitHub și altele) și spune unde numele este luat și unde este liber. Un registru care nu răspunde este raportat ca atare, niciodată ca liber.
+- **Citește orice bază de date.** `pacwiz db TARGET` listează, descrie și interoghează SQLite, PostgreSQL, MySQL și MariaDB, SQL Server, Oracle, ClickHouse, MongoDB, Redis, DuckDB, fișiere Parquet/CSV/JSON și ArcticDB, fiecare prin propriul său driver, numai în citire, în sandbox; modelul primește aceleași rezultate ca instrumentul db. DuckDB înlocuiește PostgreSQL și MySQL acolo unde driverul lor nu se poate instala.
+- **Folosește-l din editorul tău.** `pacwiz editor install nvim` adaugă :Pacwiz (întreabă, cu selecția), :PacwizRun (bufferul într-un laborator sandbox) și rapoartele în Neovim; `pacwiz editor install obsidian VAULT` permite unei note Obsidian să întrebe pacwiz și să ruleze blocurile sale de cod, răspunsurile fiind păstrate în notă.
+- **Remediază vulnerabilitățile cunoscute înainte de a livra.** `pacwiz vulns` verifică fiecare dependență (Rust, npm, R, Python, Ruby, .NET, Go) față de OSV.dev: ce fixează fișierele lock, în folder și în fiecare subfolder (Cargo.lock, package-lock.json, fișiere de cerințe, Gemfile.lock, packages.lock.json, go.sum, renv.lock), niciodată ce are instalat această mașină. OSV.dev adună avizele de pe GitHub, CVE-urile NVD și baza de date proprie a fiecărui ecosistem; fiecare constatare vine cu CVE-ul său, severitatea, CWE, dacă permite unui atacator să ruleze cod (RCE) și versiunea care îl rezolvă. `pacwiz vulns --fix` instalează acele versiuni cu instrumentele proprii ale proiectului (în mediul proiectului, niciodată în al sistemului tău) și verifică din nou până nu rămâne nimic. Iese cu cod diferit de zero cât timp mai există una, astfel CI poate bloca pe baza ei; modelul îl are ca instrument de vulnerabilități. Cunoscut înseamnă publicat: o defectă pe care nimeni nu a raportat-o nu se găsește în nicio bază de date.
+- **Revizuiește un pachet R așa cum fac recenzorii rOpenSci și CRAN.** `pacwiz review` rulează goodpractice (R CMD check, acoperire de teste linie cu linie, complexitate, linters din lintr, ortografie și sfaturile sale) și, pentru un pachet sub standardele de software statistic al rOpenSci (etichete `@srrstats`), srr verifică că fiecare standard este abordat. Instrumentele și dependențele pachetului merg în propria bibliotecă a pacwiz, versiuni curente, niciodată în a ta. Iese cu cod diferit de zero cât timp ceva trebuie reparat, astfel CI poate bloca pe baza ei. Testele și exemplele proprii ale pachetului sunt rulate, ca și tine: este pentru pachetele tale, deci nu este un instrument pe care modelul îl poate apela.
+- **Verifică licențele de care depinzi.** `pacwiz license` citește sub ce licență este fiecare dependență (Rust, npm, R, Python), spune care se potrivesc cu licența ta, care ar trage întregul program sub GPL, care intră în conflict și ce licențe ai putea adopta; `pacwiz license Apache-2.0 in GPL-2.0-only` răspunde la o singură întrebare. Iese cu cod diferit de zero la un conflict, astfel CI poate bloca pe baza ei. Citește numele licențelor, nu textele: găsește întrebările, nu este consiliere juridică.
+- **Oferă altor agenți aceleași instrumente, în siguranță.** `pacwiz serve` oferă instrumentele pacwiz către Claude Code, Codex, Cursor și orice client MCP, cu același sandbox și aceleași verificări asupra textului din exterior. În sens invers, `pacwiz mcp add rea` oferă modelului pacwiz [instrumentele de inginerie inversă ale REA](https://github.com/morluto/rea), și `pacwiz mcp add sculta` [modelarea 3D a Sculta](https://github.com/wrong-nebula/sculta); orice server MCP poate fi adăugat în același mod.
 
-## Cerințe
+## Requirements
 
 | | |
 |---|---|
-| **Sisteme** | Linux (x86_64, aarch64; glibc sau musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): precompilate. FreeBSD, OpenBSD și NetBSD: construite din sursă de către instalator (CI construiește și testează toate trei). |
-| **Sandbox** | Nimic de instalat pe macOS (Seatbelt), Windows (AppContainer) sau Linux 5.13 și ulterior (Landlock și seccomp). Pe Linux, bubblewrap de asemenea dacă codul modelului trebuie să ajungă la site-urile din setarea `hosts`, sau dacă kernelul tău este mai vechi. Pe Windows, accesul la site-urile permise necesită o excepție de loopback o singură dată, care necesită un administrator. |
-| **Un model** (doar pentru întrebări) | Ollama, pe mașina ta sau pe alta; sau o cheie API pentru Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse sau OpenRouter; sau Claude Code. Managerul de pachete, `repos`, `name`, `license`, `vulns` și `db` nu necesită nimic. |
-| **Limbaje** (doar cele pe care le folosești) | R 4.1+; Python 3.9+ (uv face instalările mai rapide); Node.js 22.6+ (TypeScript rulează nativ de la 22.6); Go; Rust; Java (un JDK, pentru agentul proxy); Ruby. `git` pentru `pacwiz repos`, `ssh` pentru `--on`. |
-| **Clienți** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, fiecare cu programul pacwiz pe `PATH`. |
-| **Construire din sursă** | Rust 1.88+ (`cargo`), și `git` sau un instrument de descărcare. |
+| **Systems** | Linux (x86_64, aarch64; glibc sau musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): pregătit precompilat. FreeBSD, OpenBSD și NetBSD: compilat din sursă de către instalator (CI compilează și testează toate trei). |
+| **Sandbox** | Nimic de instalat pe macOS (Seatbelt), Windows (AppContainer) sau Linux 5.13 și ulterior (Landlock și seccomp). Pe Linux, bubblewrap de asemenea dacă codul modelului trebuie să acceseze site-urile din setarea `hosts`, sau dacă kernelul tău este mai vechi. Pe Windows, accesarea site-urilor permise necesită o excepție de loopback o singură dată, care necesită un administrator. |
+| **A model** (only for questions) | Ollama, pe mașina ta sau pe alta; sau o cheie API pentru Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse sau OpenRouter; sau Claude Code. Managerul de pachete, `repos`, `name`, `license`, `vulns` și `db` nu necesită niciunul. |
+| **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv face instalările mai rapide); Node.js 22.6+ (TypeScript rulează nativ de la 22.6); Go; Rust; Java (un JDK, pentru agentul proxy); Ruby. `git` pentru `pacwiz repos`, `ssh` pentru `--on`. |
+| **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, fiecare cu programul pacwiz pe `PATH`. |
+| **Building from source** | Rust 1.88+ (`cargo`), și `git` sau un instrument de descărcare. |
 
 `pacwiz doctor` spune ce a găsit pe mașina ta.
 
@@ -94,7 +92,7 @@ macOS și Linux:
 curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 ```
 
-Nu curl? La fel cu wget (funcționează și busybox), iar instalatorul apoi descarcă cu wget:
+Nu există curl? La fel cu wget (funcționează și busybox), iar instalatorul apoi descarcă cu wget:
 
 ```sh
 wget -qO- https://pacwiz.crimlab.dev/install.sh | sh
@@ -113,7 +111,7 @@ curl.exe -fsSLo install.ps1 https://pacwiz.crimlab.dev/install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-**Manual, fără niciun instrument de descărcare:** ia fișierul pentru sistemul tău de la [cel mai recent build](https://github.com/rootcoder007/pacwiz/releases/tag/dev) într-un browser (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` etc.), cu `.sha256`, verifică-l (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` pe macOS, `Get-FileHash` pe Windows), fă-l executabil (`chmod +x`) și pune-l în `PATH` ca `pacwiz`. Fiecare fișier are și un pachet Sigstore (`.sigstore.json`) pentru `cosign verify-blob`.
+**Manual, fără niciun instrument de descărcare:** ia fișierul pentru sistemul tău de la [cel mai nou build](https://github.com/rootcoder007/pacwiz/releases/tag/dev) în browser (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` etc.), cu `.sha256`, verifică-l (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` pe macOS, `Get-FileHash` pe Windows), fă-l executabil (`chmod +x`) și pune-l pe `PATH` ca `pacwiz`. Fiecare fișier are, de asemenea, un pachet Sigstore (`.sigstore.json`) pentru `cosign verify-blob`.
 
 **Din sursă** (Rust 1.88+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
 
@@ -121,9 +119,9 @@ Arch Linux și Omarchy: un PKGBUILD se află în [packaging/community/aur](../..
 
 **Ce fac instalatoarele.** Fiecare descarcă build-ul pentru sistemul tău și verifică SHA-256 înainte de a-l instala:
 - macOS și Linux: în `~/.local/bin`;
-- Windows: în `%LOCALAPPDATA%\pacwiz\bin`, pe care îl adaugă în PATH-ul tău.
+- Windows: în `%LOCALAPPDATA%\pacwiz\bin`, pe care îl adaugă la PATH.
 
-Nu există încă o versiune oficială, așa că iau cel mai recent build al ramurii principale.
+Nu există încă o versiune, așa că iau cel mai nou build al ramurii principale.
 
 **Sandbox-ul nu necesită nimic instalat** pe macOS, Windows sau Linux 5.13 și ulterior. Pe Linux, pacwiz folosește Landlock și seccomp proprii ale kernelului. Instalează și bubblewrap (`apt install bubblewrap`, `dnf install bubblewrap` sau `pacman -S bubblewrap`) dacă codul model ar trebui să ajungă la site-urile din setarea `hosts`, sau dacă kernelul tău este mai vechi.
 
@@ -136,9 +134,9 @@ Nu există încă o versiune oficială, așa că iau cel mai recent build al ram
 
 ## După prima lansare
 
-Nimic nu este publicat încă. Fiecare lansare va fi disponibilă în următoarele, din fluxurile de lucru de lansare din acest depozit (`release.yml`, `publish.yml`, care fac o rulare în uscat pentru fiecare canal înainte de atunci):
+Nimic nu este publicat încă. Fiecare lansare va ajunge la acestea, din fluxurile de lucru de lansare din acest depozit (`release.yml`, `publish.yml`, care rulează un dry‑run pentru fiecare canal înainte de atunci):
 
-| unde | ce | cum veţi instala |
+| unde | ce | cum vei instala |
 |---|---|---|
 | GitHub Releases | programul pentru fiecare sistem, cu SHA-256, semnături Sigstore, SBOM și proveniență SLSA | instalatoarele de mai sus |
 | Homebrew | programul (tap `rootcoder007/pacwiz`) | `brew install rootcoder007/pacwiz/pacwiz` |
@@ -155,7 +153,7 @@ Nimic nu este publicat încă. Fiecare lansare va fi disponibilă în următoare
 | COPR | Fedora, EPEL | `sudo dnf copr enable rootcoder007/pacwiz && sudo dnf install pacwiz` |
 | openSUSE Build Service | openSUSE, Debian, Ubuntu | depozitul de pe build.opensuse.org |
 | Scoop, winget | Windows (manifesturile sunt create de `publish.yml` și trimise la lansare) | `scoop install pacwiz`; `winget install pacwiz` |
-| T2 SDE | T2 Linux (pachetul este în pregătire, la fel ca al lui noqtis, pentru oglinzile T2 pe crimlab.dev și noqtis.dev) | `t2 install pacwiz` |
+| T2 SDE | T2 Linux (pachetul este în pregătire, la fel ca cel al noqtis, pentru oglinzile T2 pe crimlab.dev și noqtis.dev) | `t2 install pacwiz` |
 
 ## Managerul de pachete (fără model necesar)
 
@@ -167,13 +165,13 @@ pacwiz repos ~/work                                    # copies of the same repo
 pacwiz repos guard                                     # refuse pushes from a copy that is behind
 ```
 
-**`pacwiz up --apply`** rulează comenzile de actualizare ale managerilor de pachete, una câte una. Managerii care necesită root sunt afișați pentru a le rula, niciodată nu sunt rulate de pacwiz.
+**`pacwiz up --apply`** rulează comenzile de actualizare ale managerilor de pachete, una câte una. Managerii care necesită root sunt afișați pentru a le rula, niciodată nu sunt rulați de pacwiz.
 
-**`pacwiz repos`** citește ramurile, worktree‑urile, stash‑urile și fișierele pregătite, modificate și neînregistrate ale fiecărei copii. Nu face niciodată fetch decât dacă îi ceri (`pacwiz repos sync --apply`).
+**`pacwiz repos`** citește ramurile, worktree-urile, stash-urile și fișierele staged, modificate și neînregistrate ale fiecărei copii. Nu face niciodată fetch decât dacă îi ceri (`pacwiz repos sync --apply`).
 
 ### Același lucru, cu un model
 
-Modelul are și el instrumentele managerului de pachete: `find` (caută în registre), `install`, `updates` (ce este depășit), `update` și `repos`. Întreabă în cuvinte simple:
+Modelul are și instrumentele managerului de pachete: `find` (caută în registre), `install`, `updates` (ce este învechit), `update` și `repos`. Întreabă în cuvinte simple:
 
 ```sh
 pacwiz aye --here --allow-install "install fixest and polars"
@@ -182,7 +180,7 @@ pacwiz aye --allow-update "update npm and brew"
 pacwiz aye "which copy of pacwiz is the current one?"
 ```
 
-- **Unde se fac instalările.** Fără `--here`, modelul instalează în laboratorul întrebării, iar bibliotecile tale rămân așa cum sunt. Cu `--here`, instalează acolo unde pachetele locuiesc de obicei, așa cum face `pacwiz add`.
+- **Unde se fac instalările.** Fără `--here`, modelul instalează în laboratorul întrebării, iar bibliotecile tale rămân așa cum sunt. Cu `--here`, instalează acolo unde pachetele trăiesc de obicei, așa cum face `pacwiz add`.
 - **Ce necesită acordul tău.** Aplică actualizări doar cu `--allow-update`, sau după ce spui da când te întreabă. Un pachet care nu există este refuzat, iar unul nou sau puțin folosit necesită acordul tău.
 
 ## Întrebări de cercetare (necesită un model)
@@ -190,14 +188,14 @@ pacwiz aye "which copy of pacwiz is the current one?"
 Rulează `pacwiz setup` o singură dată. Caută ce ai deja și îți permite să alegi:
 
 - **Ollama pe mașina ta.** Gratuit și privat: instalează [Ollama](https://ollama.com), apoi `ollama pull qwen3.5:4b`.
-- **Ollama pe altă mașină,** cum ar fi un server la care ajungi prin SSH sau Tailscale: setează `OLLAMA_HOST` la el (`OLLAMA_HOST=myserver:11434`), sau redirecționează portul cu `ssh -N -L 11434:localhost:11434 myserver` și folosește-l ca și cum ar fi local.
+- **Ollama pe o altă mașină,** cum ar fi un server la care ajungi prin SSH sau Tailscale: setează `OLLAMA_HOST` la el (`OLLAMA_HOST=myserver:11434`), sau redirecționează portul cu `ssh -N -L 11434:localhost:11434 myserver` și folosește-l ca și cum ar fi local.
 - **Modele Ollama în cloud** (`ollama-cloud:NAME`).
 - **O cheie API** pentru Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark) sau OpenRouter, sau orice server compatibil cu OpenAI. Denumește un model după furnizor, cum ar fi `gemini:MODEL` pentru unul dintre modelele noi ale Google.
 - **Claude Code**, dacă este instalat.
 
 Dacă folosești Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI sau Antigravity, `pacwiz import` aduce:
 - notițele lor despre tine;
-- serverele lor MCP, inclusiv servere păstrate pentru un singur proiect, care apoi pornesc doar în interiorul acelui proiect;
+- serverele lor MCP, inclusiv serverele păstrate pentru un singur proiect, care apoi pornesc doar în interiorul acelui proiect;
 - cheile lor API;
 - modelul lor.
 
@@ -228,7 +226,7 @@ pacwiz                     # the interactive screen: one question after another
 
 ## De la alți agenți
 
-pacwiz este, de asemenea, un server MCP, astfel încât alți agenți pot folosi instrumentele sale (căutare pachete, citire documentație, rulare cod într-un laborator sandbox, găsire actualizări, comparare depozite):
+pacwiz este, de asemenea, un server MCP, astfel încât alți agenți pot folosi instrumentele sale (căutare de pachete, citire de documentație, rulare de cod într-un laborator sandbox, găsire de actualizări, comparare de depozite):
 
 ```sh
 pacwiz connect              # the agents found here, and which have pacwiz
@@ -237,7 +235,7 @@ pacwiz connect cursor zed   # or name them
 pacwiz connect remove cursor
 ```
 
-`pacwiz connect` cunoaște 38 de agenți și unde fiecare își păstrează setările MCP, pe Linux, macOS și Windows: Claude Code și Claude Desktop, Codex, Cursor, VS Code (și Copilot în el), Copilot CLI, Gemini CLI, Antigravity, OpenCode, Hermes, Windsurf și Devin, Cline, Zed, Goose, Kiro, Qwen Code, Trae, Junie, Factory Droid, Amp, Kilo Code, Grok Build, Mistral Vibe, LM Studio și altele (lista urmează catalogul [REA](https://github.com/morluto/rea)). Unde un agent are propria comandă pentru aceasta (`claude mcp add`, `codex mcp add`, `code --add-mcp`), se folosește; altfel fișierul de setări al agentului primește intrarea pentru pacwiz în forma proprie a acelui fișier, cu toate celelalte setări păstrate și o copie a fișierului vechi salvată lângă el (`FILE.pacwiz-backup`). Un fișier de setări cu comentarii în el este lăsat neschimbat, iar pacwiz afișează intrarea de adăugat manual. `--dry-run` arată ce s-ar schimba.
+`pacwiz connect` cunoaște 38 de agenți și unde fiecare își păstrează setările MCP, pe Linux, macOS și Windows: Claude Code și Claude Desktop, Codex, Cursor, VS Code (și Copilot în el), Copilot CLI, Gemini CLI, Antigravity, OpenCode, Hermes, Windsurf și Devin, Cline, Zed, Goose, Kiro, Qwen Code, Trae, Junie, Factory Droid, Amp, Kilo Code, Grok Build, Mistral Vibe, LM Studio și altele (lista urmează catalogul [REA](https://github.com/morluto/rea)). Unde un agent are propria comandă pentru aceasta (`claude mcp add`, `codex mcp add`, `code --add-mcp`), se folosește; în caz contrar fișierul de setări al agentului primește intrarea pentru pacwiz în forma proprie a acelui fișier, cu toate celelalte setări păstrate și o copie a fișierului vechi salvată lângă el (`FILE.pacwiz-backup`). Un fișier de setări cu comentarii rămâne neschimbat, iar pacwiz afișează intrarea de adăugat manual. `--dry-run` arată ce s-ar schimba.
 
 Comanda scrisă este calea absolută a pacwiz, deoarece o aplicație pornită dintr-un dock sau meniu nu vede `PATH` al shell-ului tău; `--use-path` scrie simplu `pacwiz` în schimb, pentru un pacwiz care se mută (de exemplu un manager de versiuni). Manual este același lucru:
 
@@ -250,7 +248,7 @@ codex mcp add pacwiz -- pacwiz serve       # Codex
 - `pacwiz call TOOL JSON` rulează un instrument și afișează rezultatul.
 - `pacwiz bridge` rulează instrumentele unei sesiuni Claude Managed Agents pe mașina ta.
 
-## From R
+## Din R
 
 ```r
 remotes::install_github("rootcoder007/pacwiz", subdir = "r")   # or pak::pak("rootcoder007/pacwiz/r")
@@ -274,21 +272,21 @@ Există clienți pentru Python, Go, TypeScript, Java, C++, Rust, Ruby și .NET �
 
 ## Siguranță
 
-Un model poate să greșească și poate fi păcălit de textul pe care îl citește. pacwiz limitează ce poate face codul său în ambele cazuri.
+Un model poate greși și poate fi păcălit de textul pe care îl citește. pacwiz limitează ce poate face codul său în ambele cazuri.
 
-- **Sandboxul.** Codul pe care îl scrie modelul rulează în sandboxul sistemului de operare:
-  - Seatbelt pe macOS, un AppContainer pe Windows și pe Linux Landlock cu seccomp (bubblewrap când codul poate ajunge la site-urile permise sau kernelul este mai vechi decât 5.13);
+- **Sandbox-ul.** Codul pe care îl scrie modelul rulează în sandbox-ul sistemului de operare:
+  - Seatbelt pe macOS, un AppContainer pe Windows și pe Linux Landlock cu seccomp (bubblewrap când codul poate ajunge la site-urile permise sau când kernelul este mai vechi de 5.13);
   - poate scrie doar în laboratorul său;
   - nu poate citi `~/.ssh`, autentificări în cloud, profiluri de browser sau `keys.env`;
   - mediul său nu conține nicio cheie, token sau parolă.
-- **Rețeaua.** Dezactivată, cu excepția cazului în care enumerați site-uri în setarea `hosts`.
-- **Chei API.** O cheie pe care o permiteți pentru un site este înlocuită doar pe drumul către acel site și numai în cererile de citire. Codul vede un înlocuitor.
-- **Aprobări.** Pașii care șterg fișiere, citesc acreditări, instalează un pachet nou sau puțin utilizat, sau folosesc instrumentele altui server MCP așteaptă confirmarea dumneavoastră. Un pachet care nu există este refuzat.
-- **Text din exterior.** Fișierele, paginile și ieșirile instrumentelor sunt curățate de caractere ascunse și verificate pentru comenzi injectate. Orice găsit vi se afișează și este marcat pentru model.
-- **Înregistrarea.** `decisions.jsonl` fiecărui laborator înregistrează ce a fost permis și refuzat.
-- **Verificarea propriei configurări.** `pacwiz audit` enumeră orice setare care lasă o deschidere și ce au blocat până acum apărările.
+- **Rețeaua.** Dezactivată, cu excepția cazului în care listați site-uri în setarea `hosts`.
+- **Chei API.** O cheie pe care o permiteți pentru un site este înlocuită doar pe drumul către acel site și numai în cererile de citire. Codul vede un substitut.
+- **Aprobări.** Pașii care șterg fișiere, citesc acreditări, instalează un pachet nou sau puțin utilizat, sau folosesc instrumente ale altui server MCP așteaptă confirmarea dumneavoastră. Un pachet care nu există este refuzat.
+- **Text din exterior.** Fișierele, paginile și ieșirile instrumentelor sunt curățate de caractere ascunse și verificate pentru comenzi injectate. Orice găsit este afișat dumneavoastră și marcat pentru model.
+- **Înregistrarea.** Fiecare `decisions.jsonl` al laboratorului înregistrează ce a fost permis și refuzat.
+- **Verificarea configurării proprii.** `pacwiz audit` enumeră orice setare care lasă o deschidere și ce au blocat până acum apărările.
 
-[THREATS.md](../../THREATS.md) trece prin fiecare metodă cunoscută prin care un instrument AI poate face rău și ce face pacwiz în legătură cu aceasta. [SECURITY.md](../../SECURITY.md) spune cum să raportați o problemă.
+[THREATS.md](../../THREATS.md) trece prin fiecare modalitate cunoscută prin care un instrument AI poate face rău și ce face pacwiz în legătură cu asta. [SECURITY.md](../../SECURITY.md) spune cum să raportați o problemă.
 
 ## Setări
 
@@ -296,12 +294,12 @@ Un model poate să greșească și poate fi păcălit de textul pe care îl cite
 
 | Setare | Ce face |
 |---|---|
-| `model` | care model să se folosească |
-| `approvals` | `ask` (fiecare pas), `auto` (doar pașii riscanți), `off` |
+| `model` | care model să fie utilizat |
+| `approvals` | `ask` (fiecare pas), `auto` (doar pași riscanți), `off` |
 | `hosts` | site-urile la care codul modelului poate ajunge, cum ar fi `pypi.org,cran.r-project.org` |
 | `keyhosts` | care cheie poate merge la care site (`NAME=host`; `NAME:write=host` permite scrierea) |
 | `ctx` | fereastra de context a modelului, în tokeni |
-| `steps` | numărul maxim de tururi pe care o întrebare le poate avea (25 implicit) |
+| `steps` | numărul maxim de runde pe care o întrebare le poate avea (25 implicit) |
 | `max_tokens` | o limită de tokeni per întrebare; dezactivată implicit |
 
 Cheile se află în `keys.env` în folderul pacwiz, citibile doar de tine.
@@ -310,25 +308,25 @@ Cheile se află în `keys.env` în folderul pacwiz, citibile doar de tine.
 
 - [BENCH.md](../../BENCH.md): viteză, dimensiune și timpi de instalare, măsurați de scripturile din `bench/` și actualizați după fiecare push către main.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex și Hermes răspunzând la aceleași întrebări pe același model.
-- [bench/redteam](../../bench/redteam): doisprezece atacuri de injecție ascunse într-un fișier de date, rulate printr-un model real.
-- `core/tests/breach.sh` rulează la fiecare push, pe Linux, macOS și Windows. Verifică ce cod poate accesa dacă un model este păcălit: fișiere, credențiale, chei, rețeaua.
+- [bench/redteam](../../bench/redteam): douăsprezece atacuri de injecție ascunse într-un fișier de date, rulate printr-un model real.
+- `core/tests/breach.sh` rulează la fiecare push, pe Linux, macOS și Windows. Verifică ce poate accesa codul dacă un model este păcălit: fișiere, credențiale, chei, rețeaua.
 
-## Repozitoriu
+## Depozit
 
 | Folder | Conținut |
 |---|---|
 | `core/` | programul pacwiz (Rust) |
 | `r/`, `clients/` | clientul R și clienții pentru alte limbaje |
 | `bench/` | benchmark-uri |
-| `.github/workflows/` | CI: Linux, macOS și Windows pe x86 și ARM, FreeBSD, OpenBSD și NetBSD, nouă distribuții Linux (printre ele Wolfi), fuzzing, CodeQL, sanitizatoare |
+| `.github/workflows/` | CI: Linux, macOS și Windows pe x86 și ARM, FreeBSD, OpenBSD și NetBSD, nouă distribuții Linux (Wolfi printre ele), fuzzing, CodeQL, sanitizatoare |
 
 Documentație: https://pacwiz.crimlab.dev
 
 ## Citarea pacwiz
 
-Folosiți butonul „Cite this repository” de pe GitHub, care citește [CITATION.cff](../../CITATION.cff). Acesta oferă citarea pentru pacwiz și listează benchmark‑urile în referințele sale dacă folosiți rezultatele lor.
+Folosiți butonul „Cite this repository” de pe GitHub, care citește [CITATION.cff](../../CITATION.cff). Acesta oferă citația pentru pacwiz și listează benchmark-urile în referințele sale dacă utilizați rezultatele lor.
 
 ## Licență
 
-- **The software** este protejat prin drepturi de autor (c) 2026 Vansh Singh Ruhela (rootcoder007) și licențiat sub oricare dintre [Apache License 2.0](../../LICENSE-APACHE), the [BSD 3‑Clause License](../../LICENSE-BSD) sau the [MIT License](../../LICENSE-MIT), la alegerea dumneavoastră (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Contribuțiile sunt acceptate sub toate cele trei.  
-- **The benchmark results and data** (`BENCH.md` și întrebările, datele și rezultatele din `bench/accuracy/` și `bench/redteam/`) sunt licențiate sub [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Puteți să le reutilizați dacă menționați „pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)” și distribuiți ceea ce creați din ele în aceeași manieră. Consultați [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` enumeră fișierele exact.
+- **Software-ul** este protejat prin drepturi de autor (c) 2026 Vansh Singh Ruhela (rootcoder007) și este licențiat sub oricare dintre [Apache License 2.0](../../LICENSE-APACHE), [BSD 3‑Clause License](../../LICENSE-BSD) sau [MIT License](../../LICENSE-MIT), la alegerea dumneavoastră (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Contribuțiile sunt acceptate sub toate cele trei.  
+- **Rezultatele și datele benchmark‑ului** (`BENCH.md` și întrebările, datele și rezultatele din `bench/accuracy/` și `bench/redteam/`) sunt licențiate sub [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Le puteți reutiliza dacă menționați „pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)” și distribuiți ceea ce creați din ele în aceleași condiții. Consultați [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` enumeră fișierele exact.
