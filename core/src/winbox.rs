@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE, PSID};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID,
-    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, ProgressInvokeNever, SetEntriesInAclW,
+    TreeSetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
+    SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -41,8 +41,10 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const NAME: &str = "pacwiz.sandbox";
-const GENERIC_ALL: u32 = 0x1000_0000;
-const READ_EXECUTE: u32 = 0x8000_0000 | 0x2000_0000; // GENERIC_READ | GENERIC_EXECUTE
+// specific file rights, not GENERIC_*: what folders that already exist get must not depend on
+// how generic bits are mapped when the grant is copied down to them
+const GENERIC_ALL: u32 = 0x001F_01FF; // FILE_ALL_ACCESS
+const READ_EXECUTE: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
 const INTERNET_CLIENT: &str = "S-1-15-3-1";
 const SE_GROUP_ENABLED: u32 = 4;
 
@@ -95,6 +97,24 @@ fn container_sid() -> Result<PSID, String> {
 
 /// Give the container `mask` on `path` and everything under it.
 fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
+    let book = crate::lab::home().join("sandbox-grants.txt");
+    let line = format!("{mask:x} {}", path.display());
+    let done = std::fs::read_to_string(&book).unwrap_or_default();
+    if done.lines().any(|l| l == line) {
+        return Ok(());
+    }
+    // a file deep in a big tree (Temp) may refuse the change: say so and go on, not recorded,
+    // so the next start tries again; the program then meets a plain "access denied" if it matters
+    if let Err(e) = grant_tree(path, sid, mask) {
+        eprintln!("  note: sandbox access for {e}");
+        return Ok(());
+    }
+    let _ = std::fs::create_dir_all(crate::lab::home());
+    let _ = std::fs::write(&book, format!("{done}{line}\n"));
+    Ok(())
+}
+
+fn grant_tree(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
     let p = wide(path.as_os_str());
     // SAFETY: pointers come from the calls themselves and are freed with LocalFree once
     unsafe {
@@ -137,13 +157,19 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
                 path.display()
             ));
         }
-        let e = SetNamedSecurityInfoW(
-            p.as_ptr() as *mut u16,
+        // the whole tree: SetNamedSecurityInfoW left folders that already existed (R's library,
+        // the lab's lib) without the grant, so code in the container could not read them
+        let e = TreeSetNamedSecurityInfoW(
+            p.as_ptr(),
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
             null_mut(),
             null_mut(),
             new,
+            null(),
+            TREE_SEC_INFO_SET,
+            None,
+            ProgressInvokeNever,
             null(),
         );
         LocalFree(new as _);
@@ -271,6 +297,14 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
     for e in std::iter::once(exe.clone()).chain(venv_base(&exe)) {
         if let Some(d) = install_dir(&e) {
             grant(&d, sid, READ_EXECUTE)?;
+        }
+    }
+    // R package libraries kept outside R's own folder (R_LIBS, R_LIBS_USER, R_LIBS_SITE)
+    for v in ["R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"] {
+        for d in std::env::split_paths(&std::env::var_os(v).unwrap_or_default()) {
+            if d.is_dir() && !writes.iter().any(|w| d.starts_with(w)) {
+                grant(&d, sid, READ_EXECUTE)?;
+            }
         }
     }
     // network only through the internetClient capability
