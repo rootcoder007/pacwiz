@@ -1456,7 +1456,7 @@ mod tests {
         let a = ask(format!("CONNECT ok.example:443 HTTP/1.1\r\n{}\r\n", auth()));
         assert!(
             a.starts_with("HTTP/1.1 502") && a.contains("cannot reach ok.example"),
-            "{a}"
+            "an unreachable site gets a 502 that names it"
         );
         *TEST_UP.lock().unwrap() = None;
         // the socket needs no password (it sits in a folder only this user can enter)
@@ -1468,7 +1468,7 @@ mod tests {
                 .unwrap();
             let mut got = String::new();
             let _ = a.read_to_string(&mut got);
-            assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+            assert!(got.starts_with("HTTP/1.1 403"), "{got:?}");
             t.join().unwrap();
         }
     }
@@ -1565,11 +1565,11 @@ mod tests {
         let seen = rx.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(
             seen.contains(&format!("Bearer {key}")) && !seen.contains(stand),
-            "the site gets the key: {seen}"
+            "the site gets the key: {seen:?}"
         );
         assert!(
             got.ends_with(&format!("echo {stand}")) && !got.contains(key),
-            "the code sees the stand-in: {got}"
+            "the code sees the stand-in: {got:?}"
         );
         c.conn.send_close_notify();
         let _ = c.flush();
