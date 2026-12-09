@@ -312,11 +312,63 @@ pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
         v.push((k.into(), String::new()));
     }
     v.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
-    v.push((
-        "JAVA_TOOL_OPTIONS".into(),
-        format!("-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}"),
-    ));
+    let mut java = format!("-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}");
+    // Java answers a proxy's password request over HTTPS only from an Authenticator: the agent
+    // installs one (and trusts the proxy's certificate), where a JDK can build it
+    if let Some(a) = java_agent() {
+        let a = a.display().to_string();
+        java += &if a.contains(' ') {
+            format!(" \"-javaagent:{a}\"")
+        } else {
+            format!(" -javaagent:{a}")
+        };
+    }
+    v.push(("JAVA_TOOL_OPTIONS".into(), java));
     v
+}
+
+const AGENT: &str = include_str!("../java/PacwizAgent.java");
+
+/// pacwiz's Java agent, built once with the JDK's javac and jar into the pacwiz folder (named by
+/// its source, so a new pacwiz builds a new one). None without a JDK: Java then runs as before.
+pub fn java_agent() -> Option<std::path::PathBuf> {
+    static A: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    A.get_or_init(|| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(AGENT, &mut h);
+        let dir = crate::lab::home().join("java");
+        let jar = dir.join(format!(
+            "pacwiz-agent-{:016x}.jar",
+            std::hash::Hasher::finish(&h)
+        ));
+        if jar.is_file() {
+            return Some(jar);
+        }
+        if !crate::prov::on_path("javac") || !crate::prov::on_path("jar") {
+            return None;
+        }
+        let work = dir.join(format!("build-{}", std::process::id()));
+        std::fs::create_dir_all(work.join("classes")).ok()?;
+        std::fs::write(work.join("PacwizAgent.java"), AGENT).ok()?;
+        std::fs::write(work.join("manifest.txt"), "Premain-Class: PacwizAgent\n").ok()?;
+        let ok = |c: &mut std::process::Command| c.output().is_ok_and(|o| o.status.success());
+        // the oldest target this javac still builds, so any Java on the machine can load it
+        let built = ["8", "11", "17"].iter().any(|r| {
+            ok(std::process::Command::new("javac")
+                .args(["--release", r, "-nowarn", "-d"])
+                .arg(work.join("classes"))
+                .arg(work.join("PacwizAgent.java")))
+        }) && ok(std::process::Command::new("jar")
+            .arg("cfm")
+            .arg(&jar)
+            .arg(work.join("manifest.txt"))
+            .arg("-C")
+            .arg(work.join("classes"))
+            .arg("."));
+        let _ = std::fs::remove_dir_all(&work);
+        built.then_some(jar)
+    })
+    .clone()
 }
 
 /// Remove the proxy folders (and the bare sockets of older versions) of pacwiz runs that have
@@ -406,6 +458,7 @@ pub fn env(port: u16) -> Vec<(String, String)> {
     if let Some(Some(ca)) = start().ok().map(|p| p.ca.as_ref()) {
         let ca = ca.display().to_string();
         for k in [
+            "PACWIZ_PROXY_CA",
             "SSL_CERT_FILE",
             "CURL_CA_BUNDLE",
             "REQUESTS_CA_BUNDLE",
@@ -956,6 +1009,22 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_java_agent_builds_where_a_jdk_is() {
+        if !crate::prov::on_path("javac") || !crate::prov::on_path("jar") {
+            eprintln!("no JDK here: skipped");
+            return;
+        }
+        let a = java_agent().expect("the agent builds with a JDK");
+        assert!(a.is_file() && a.extension().is_some_and(|e| e == "jar"));
+        let v = proxy_vars(1234);
+        let j = &v.iter().find(|(k, _)| k == "JAVA_TOOL_OPTIONS").unwrap().1;
+        assert!(
+            j.contains("-Dhttps.proxyPort=1234") && j.contains("-javaagent:"),
+            "{j}"
+        );
+    }
 
     #[test]
     fn an_allowed_host_is_reachable_on_web_ports_only_unless_named() {

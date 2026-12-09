@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["package-manager", "agent", "llm", "sandbox", "reproducibility"]
 categories = ["command-line-utilities", "development-tools", "science"]
 # the crate is the program: its source, its tests, and the README and licence copied in at publish
-include = ["src/**", "editors/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "COPYING"]
+include = ["src/**", "editors/**", "java/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "COPYING"]
 
 [dependencies]
 # rustls with ring, as the egress proxy uses: ureq's own rustls feature brings aws-lc, a C library
