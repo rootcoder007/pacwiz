@@ -152,11 +152,15 @@ def wilcoxon(a, b):
     return math.erfc(max(z, 0) / math.sqrt(2))
 
 
+def _read(p):
+    with open(p) as f:
+        return f.read()
+
+
 def _rapl():
-    p = "/sys/class/powercap/intel-rapl:0/energy_uj"
     try:
-        return int(open(p).read())
-    except OSError:
+        return int(_read("/sys/class/powercap/intel-rapl:0/energy_uj"))
+    except (OSError, ValueError):
         return None
 
 
@@ -217,15 +221,16 @@ def machine():
     m = {"os": f"{platform.system()} {platform.release()}", "arch": platform.machine(),
          "logical CPUs": os.cpu_count(), "python": platform.python_version()}
     try:
-        info = open("/proc/cpuinfo").read()
+        info = _read("/proc/cpuinfo")
         m["cpu"] = next((l.split(":", 1)[1].strip() for l in info.splitlines() if l.startswith("model name")), "?")
-        mem = open("/proc/meminfo").read().split("\n")[0].split()[1]
+        mem = _read("/proc/meminfo").split("\n")[0].split()[1]
         m["memory"] = f"{int(mem) / 1048576:.1f} GiB"
         gov = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
         if os.path.exists(gov):
-            m["frequency governor"] = open(gov).read().strip()
-    except OSError:
-        pass
+            m["frequency governor"] = _read(gov).strip()
+    except OSError as e:
+        # not Linux, or /proc not readable: the machine is described without these
+        m["cpu details"] = f"not readable ({e.strerror})"
     if sys.platform == "darwin":
         for k, key in [("cpu", "machdep.cpu.brand_string"), ("memory", "hw.memsize")]:
             v = subprocess.run(["sysctl", "-n", key], capture_output=True, text=True).stdout.strip()

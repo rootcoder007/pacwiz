@@ -91,15 +91,15 @@ def compare(res, pairs):
 m = stats.machine()
 L += ["## Against other tools (bench/tools.py, bench/stats.py)", "",
       f"Measured {time.strftime('%Y-%m-%d')} on: " + "; ".join(f"{k} {v}" for k, v in m.items()) + ".", "",
-      "**Method.** Each case runs n times, the cases interleaved round by round in a shuffled order, so "
-      "drift in the machine falls on all of them alike. Wall time is measured around the process; CPU time "
-      "(user + system) and peak memory (max RSS) come from the kernel's accounting of that process alone "
-      "(wait4); energy from RAPL where the CPU lets this user read it. Medians carry a bootstrap 95% "
-      "interval (4000 resamples, fixed seed). Two cases are compared by the ratio of their medians (with a "
-      "bootstrap 95% interval), a two-sided Mann-Whitney test (exact for small samples), Holm-corrected "
-      "across a table, and Cliff's delta (-1: every run of the first faster than every run of the second). "
-      "Peak memory includes some 14 MiB the launcher holds before the program starts: compare cases, "
-      "not the absolute small numbers.", ""]
+      ("**Method.** Each case runs n times, the cases interleaved round by round in a shuffled order, so "
+       "drift in the machine falls on all of them alike. Wall time is measured around the process; CPU time "
+       "(user + system) and peak memory (max RSS) come from the kernel's accounting of that process alone "
+       "(wait4); energy from RAPL where the CPU lets this user read it. Medians carry a bootstrap 95% "
+       "interval (4000 resamples, fixed seed). Two cases are compared by the ratio of their medians (with a "
+       "bootstrap 95% interval), a two-sided Mann-Whitney test (exact for small samples), Holm-corrected "
+       "across a table, and Cliff's delta (-1: every run of the first faster than every run of the second). "
+       "Peak memory includes some 14 MiB the launcher holds before the program starts: compare cases, "
+       "not the absolute small numbers."), ""]
 
 # 1. sandbox start-up
 home = tmp()
