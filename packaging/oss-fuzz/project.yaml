@@ -1,7 +1,7 @@
 homepage: "https://pacwiz.crimlab.dev"
 language: rust
-# the address OSS-Fuzz sends crash reports to: one tied to a Google account (to be filled in)
-primary_contact: "CONTACT@EXAMPLE"
+# the address OSS-Fuzz sends crash reports to (a Google account)
+primary_contact: "vsruhela@proton.me"
 main_repo: "https://github.com/rootcoder007/pacwiz"
 file_github_issue: true
 sanitizers:
