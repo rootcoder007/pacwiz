@@ -167,7 +167,13 @@ fn resolve(prog: &OsStr) -> PathBuf {
         .map(str::to_lowercase)
         .collect();
     for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-        for e in std::iter::once(String::new()).chain(exts.iter().cloned()) {
+        // the bare name only when it already ends in one of PATHEXT: Windows cannot start an
+        // extensionless file (Rtools puts a shell script called cmd before System32's cmd.exe)
+        let bare = p
+            .extension()
+            .is_some_and(|x| exts.contains(&format!(".{}", x.to_string_lossy().to_lowercase())));
+        let first = bare.then(String::new);
+        for e in first.into_iter().chain(exts.iter().cloned()) {
             let mut n = OsString::from(prog);
             n.push(&e);
             let f = d.join(&n);
