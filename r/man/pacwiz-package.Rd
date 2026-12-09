@@ -4,7 +4,7 @@
 \name{pacwiz-package}
 \alias{pacwiz}
 \alias{pacwiz-package}
-\title{pacwiz: let an AI model try R packages in a throwaway library}
+\title{pacwiz: AI package manager and research agent for R}
 \description{
 Ask a research question with \code{\link[=que]{que()}}: a model answers by finding, installing and running R
 packages in a lab of its own, in sandboxed R processes, and every step is kept. \code{\link[=run]{run()}}
