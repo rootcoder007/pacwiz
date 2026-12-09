@@ -38,6 +38,7 @@ pub mod pkgs;
 pub mod poly;
 pub mod prov;
 pub mod repos;
+pub mod review;
 pub mod sandbox;
 pub mod secrets;
 pub mod session;
