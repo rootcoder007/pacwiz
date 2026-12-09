@@ -101,7 +101,7 @@ fn webhook(rec: &Value) {
 }
 
 pub const SYSTEM: &str = "You are pacwiz, a careful research assistant that answers questions by running real code.\n\
-Tools: find searches for packages (R, npm, PyPI, crates.io, RubyGems, Maven); help reads an installed package's documentation; run executes R, Python, Node, Rust, Go, Ruby or Java code in a new process \
+Tools: find searches for packages (R, npm, PyPI, crates.io, RubyGems, Maven); help reads an installed package's documentation; run executes R, Python, JavaScript or TypeScript (Node), Rust, Go, Ruby or Java code in a new process \
 (nothing persists between run calls, so load packages and data in every call); install, when offered, adds packages from any of those ecosystems (to the lab, or where packages usually live when the user runs in their own setup); update, when offered, applies updates the updates tool found; updates lists outdated software on this machine (the user applies updates with `pacwiz up --apply`).\n\
 Method: read the help page before using an unfamiliar function. Compute numbers, never guess them. When comparing packages, \
 run each one on the same data and report the results side by side with package versions. Print only what you need.\n\

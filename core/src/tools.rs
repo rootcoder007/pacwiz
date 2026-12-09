@@ -14,10 +14,10 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "schema": obj(json!({"query": {"type": "string", "description": "topic words, e.g. 'fixed effects panel regression', or a PyPI name"}, "ecosystem": {"type": "string", "enum": ["r", "npm", "pypi", "crates", "gems", "maven"]}}), &["query"])}),
         json!({"name": "help",
                "description": "Read documentation of an installed package. lang r (default): with only pkg, version, title and exported functions; with topic, the help page. python: pydoc of the module (or module.topic). node: the package README. go: go doc of the package (or package.Symbol). rust, ruby, java: where their documentation lives.",
-               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node", "go", "rust", "ruby", "java"]}}), &["pkg"])}),
+               "schema": obj(json!({"pkg": {"type": "string"}, "topic": {"type": "string", "description": "function or help topic; omit for the package overview"}, "lang": {"type": "string", "enum": ["r", "python", "node", "typescript", "go", "rust", "ruby", "java"]}}), &["pkg"])}),
         json!({"name": "run",
                "description": "Run code in a new process and return printed output, warnings and errors. lang r (default), python (the lab's own environment), node (an ES module with the lab's node_modules), rust (src/main.rs of the lab's cargo project), go (main.go of the lab's module), ruby, or java (a class Main, or statements that become its main method). Nothing persists between calls: load packages and data in every call. Print only what you need. The code has no network, except the sites the user listed (the hosts setting) or allowed: use data from installed packages or local files, and if you need a download, call permission with what=host and the site.",
-               "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "rust", "go", "ruby", "java"]}}), &["code"])}),
+               "schema": obj(json!({"code": {"type": "string"}, "lang": {"type": "string", "enum": ["r", "python", "node", "typescript", "rust", "go", "ruby", "java"]}}), &["code"])}),
     ];
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from pacwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
@@ -152,7 +152,7 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         "help"
             if matches!(
                 s("lang").as_str(),
-                "python" | "node" | "go" | "rust" | "ruby" | "java"
+                "python" | "node" | "typescript" | "go" | "rust" | "ruby" | "java"
             ) =>
         {
             let o = crate::poly::help(lab, &s("lang"), &s("pkg"), &s("topic"));
