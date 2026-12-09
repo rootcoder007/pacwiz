@@ -59,7 +59,7 @@ fn no(q: &str) -> bool {
 }
 
 /// The choices, in menu order: (label, what it needs).
-pub const CHOICES: [(&str, &str); 9] = [
+pub const CHOICES: [(&str, &str); 11] = [
     (
         "Ollama on this machine",
         "free and private; a few GB of disk",
@@ -76,6 +76,8 @@ pub const CHOICES: [(&str, &str); 9] = [
         "Gemini models; a key from Google AI Studio",
     ),
     ("DeepSeek", "DeepSeek models; an API key"),
+    ("xAI Grok", "Grok models; a key from console.x.ai"),
+    ("Meta Muse", "Muse Spark; a key from dev.meta.ai"),
     ("Claude Code", "uses your Claude Code sign-in"),
     (
         "Another server",
@@ -201,7 +203,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
     for (i, (what, needs)) in CHOICES.iter().enumerate() {
         eprintln!("  {}  {what:<24} {needs}", i + 1);
     }
-    let Some(c) = choice(&line("  1-9, or Enter to keep", "")) else {
+    let Some(c) = choice(&line("  1-11, or Enter to keep", "")) else {
         return Ok(());
     };
     match c {
@@ -243,6 +245,14 @@ fn pick_model(home: &Path) -> Result<(), String> {
             save(home, "model", "deepseek")
         }
         7 => {
+            key(home, "XAI_API_KEY", "https://console.x.ai")?;
+            save(home, "model", "grok")
+        }
+        8 => {
+            key(home, "MODEL_API_KEY", "https://dev.meta.ai")?;
+            save(home, "model", "muse")
+        }
+        9 => {
             if !on_path("claude") {
                 eprintln!("  Claude Code is not installed: https://docs.claude.com/en/docs/claude-code/setup");
                 return Ok(());
@@ -344,8 +354,8 @@ mod tests {
     #[test]
     fn menu_answers() {
         assert_eq!(choice("1"), Some(0));
-        assert_eq!(choice(" 9 "), Some(8));
-        for a in ["", "0", "10", "x", "-1"] {
+        assert_eq!(choice(" 11 "), Some(10));
+        for a in ["", "0", "12", "x", "-1"] {
             assert_eq!(choice(a), None, "{a:?}");
         }
     }
