@@ -20,7 +20,7 @@ class Conformance(unittest.TestCase):
 
     def test_tools(self) -> None:
         with Pacwiz() as j:
-            self.assertEqual(j.tools(), ["find", "help", "run", "names", "licenses", "skill", "updates", "repos", "remember", "permission"])
+            self.assertEqual(j.tools(), ["find", "help", "run", "names", "db", "licenses", "skill", "updates", "repos", "remember", "permission"])
             r = j.run("cat(6 * 7)")
             self.assertEqual((r.text, r.is_error), ("42", False))
             e = j.run("stop('boom')")

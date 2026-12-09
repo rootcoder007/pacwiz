@@ -17,6 +17,7 @@ pub mod bridge;
 pub mod chat;
 pub mod config;
 pub mod ctx;
+pub mod db;
 pub mod editor;
 pub mod egress;
 pub mod export;

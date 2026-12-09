@@ -35,6 +35,8 @@ usage:
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz license [DIR] [--as EXPR] [--json]         the licences of a project's dependencies, whether each goes
                                                    with the project's, and which licences it could take
+  pacwiz db TARGET [ACTION [ARG]]                  read a database: SQLite, DuckDB, PostgreSQL, MySQL, Parquet/CSV, ArcticDB
+                                                   (list, schema TABLE, query SQL, symbols LIB, read LIB/SYMBOL)
   pacwiz editor install nvim [DIR]                 the Neovim plugin (:Pacwiz, :PacwizRun, ...)
   pacwiz editor install obsidian VAULT              the Obsidian plugin (ask about a note, run its code blocks)
   pacwiz license DEP in PROJECT                     can code under DEP go into a PROJECT-licensed program?
@@ -536,6 +538,30 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         "export" => {
             println!("{}", pacwiz::export::cli(&h, &o.rest)?);
             Ok(ExitCode::SUCCESS)
+        }
+        "db" => {
+            let (t, a) = (o.rest.first().ok_or("pacwiz db TARGET [list | schema TABLE | query SQL | symbols LIB | read LIB/SYMBOL]")?, o.rest.get(1).map(String::as_str).unwrap_or("list"));
+            let arg = o.rest.get(2..).map(|r| r.join(" ")).unwrap_or_default();
+            // a path is the user's: the lab runs elsewhere, so it gets the full path
+            let target = if std::path::Path::new(t).exists() {
+                std::fs::canonicalize(t)
+                    .map_err(|e| e.to_string())?
+                    .display()
+                    .to_string()
+            } else {
+                t.clone()
+            };
+            // one lab for every pacwiz db: each driver is installed once, not on every call
+            let mut lab =
+                lab::Lab::open(h.join("labs").join("db"), true).map_err(|e| e.to_string())?;
+            lab.allow_net |= o.net;
+            let (text, bad) = pacwiz::db::ask(&mut lab, &target, a, &arg);
+            println!("{}", text.trim_end());
+            Ok(if bad {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
         }
         "editor" | "editors" => {
             println!("{}", pacwiz::editor::cli(&o.rest)?);
