@@ -31,4 +31,9 @@ k=$(py 'import os,urllib.request as u,gzip
 r=u.urlopen(u.Request("https://httpbin.org/gzip",headers={"X-K":os.environ["TEST_API_KEY"]}), timeout=30).read()
 print("reached:", b"realvalue-ABCDEFGH123456" in gzip.decompress(r))')
 case $k in *"reached: True"*) echo "ok   real key reaches its host" ;; *"reached: False"*) echo "FAIL real key: $k"; fail=1 ;; *) echo "skip real key (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+# a request that writes goes without the real key (keys are for reading unless NAME:write)
+k=$(py 'import os,urllib.request as u,gzip
+r=u.urlopen(u.Request("https://httpbin.org/post",data=b"x",headers={"X-K":os.environ["TEST_API_KEY"]}), timeout=30).read()
+print("posted:", b"realvalue-ABCDEFGH123456" in r)')
+case $k in *"posted: False"*) echo "ok   a write gets no key" ;; *"posted: True"*) echo "FAIL a write got the key: $k"; fail=1 ;; *) echo "skip write check (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
 exit $fail

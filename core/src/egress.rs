@@ -8,6 +8,9 @@
 //! else. Windows: the same once an administrator lets the sandbox reach loopback (win_loopback).
 //!
 //! `keyhosts` names keys from keys.env and the hosts each may go to (NAME=host,host;NAME2=host).
+//! A key goes only into requests that read (GET, HEAD, OPTIONS): once a request on a connection
+//! writes (POST, PUT, PATCH, DELETE), keys stop being put in on it, so a fooled model cannot use
+//! your key to send data out. `NAME:write=host` lets that key write too.
 //! Code gets a stand-in of the same length in $NAME. For those hosts only, the proxy ends TLS
 //! itself (with a certificate from a CA made for this run, which the sandbox is told to trust),
 //! puts the real key in where the stand-in is, and puts the stand-in back in what comes back.
@@ -33,10 +36,13 @@ pub struct Route {
     pub key: String,
     pub stand: String,
     pub hosts: Vec<String>,
+    /// may go into requests that write (`NAME:write=` in keyhosts)
+    pub write: bool,
 }
 
 static EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BLOCKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WITHHELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn norm(h: &str) -> String {
     h.trim()
@@ -69,6 +75,10 @@ pub fn parse_routes(spec: &str, keys: &[(String, String)]) -> Vec<Route> {
     spec.split(';')
         .filter_map(|r| r.split_once('='))
         .filter_map(|(n, hs)| {
+            let (n, write) = match n.trim().strip_suffix(":write") {
+                Some(n) => (n, true),
+                None => (n, false),
+            };
             let name = n.trim().to_string();
             let key = keys.iter().find(|(k, _)| *k == name)?.1.clone();
             let hosts = split(hs);
@@ -77,6 +87,7 @@ pub fn parse_routes(spec: &str, keys: &[(String, String)]) -> Vec<Route> {
                 name,
                 key,
                 hosts,
+                write,
             })
         })
         .collect()
@@ -104,7 +115,11 @@ pub fn routes() -> &'static [Route] {
         }
         let keys = crate::secrets::read(&crate::lab::home()).unwrap_or_default();
         let r = parse_routes(&spec, &keys);
-        for n in spec.split(';').filter_map(|r| r.split_once('=')).map(|r| r.0.trim()) {
+        for n in spec
+            .split(';')
+            .filter_map(|r| r.split_once('='))
+            .map(|r| r.0.trim().trim_end_matches(":write"))
+        {
             if !r.iter().any(|x| x.name == n) {
                 eprintln!("  note: keyhosts names {n}, which keys.env does not hold (or it is under 12 characters); it is not sent anywhere");
             }
@@ -139,6 +154,14 @@ pub fn port_ok(host: &str, port: u16) -> bool {
 /// The user said yes to this host for the rest of the session.
 pub fn allow(host: &str) {
     EXTRA.lock().unwrap().push(norm(host));
+}
+
+/// Requests that wrote and so went without a key, since the last call.
+pub fn take_withheld() -> Vec<String> {
+    let mut w = WITHHELD.lock().unwrap();
+    let mut out: Vec<String> = w.drain(..).collect();
+    out.dedup();
+    out
 }
 
 /// Hosts refused since the last call.
@@ -534,11 +557,15 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
             return;
         }
     };
-    let pairs: Vec<(Vec<u8>, Vec<u8>)> = routes()
+    let mine: Vec<&Route> = routes()
         .iter()
         .filter(|r| r.hosts.iter().any(|p| matches(&host, p)))
+        .collect();
+    let pairs: Vec<(Vec<u8>, Vec<u8>)> = mine
+        .iter()
         .map(|r| (r.stand.clone().into_bytes(), r.key.clone().into_bytes()))
         .collect();
+    let ro: Vec<bool> = mine.iter().map(|r| !r.write).collect();
     if method.eq_ignore_ascii_case("CONNECT") {
         if c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
             .is_err()
@@ -548,9 +575,9 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
         if pairs.is_empty() {
             let mut up = up;
             if up.write_all(&rest).is_ok() {
-                splice(c, Box::new(up), vec![], vec![]);
+                splice(c, Box::new(up), Swap::new(vec![]), vec![]);
             }
-        } else if let Err(e) = mitm(c, up, &host, &pairs) {
+        } else if let Err(e) = mitm(c, up, &host, &pairs, &ro) {
             eprintln!("  pacwiz proxy: {host}: {e}");
         }
     } else {
@@ -564,28 +591,23 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
             .collect();
         let mut first = format!("{method} {path} {ver}\r\n{body}").into_bytes();
         first.extend_from_slice(&rest);
-        let mut s = Swap::new(pairs.clone());
+        let mut s = Swap::guarded(pairs.clone(), ro, &host);
         let mut out = s.feed(&first);
         out.extend(s.flush());
         let mut up = up;
         if up.write_all(&out).is_ok() {
             let down = pairs.iter().map(|(a, b)| (b.clone(), a.clone())).collect();
-            splice(c, Box::new(up), pairs, down);
+            splice(c, Box::new(up), s, down);
         }
     }
 }
 
 /// Copy both ways until both sides are done; `up` swaps apply client to server, `down` back.
-fn splice(
-    c: Box<dyn Conn>,
-    s: Box<dyn Conn>,
-    up: Vec<(Vec<u8>, Vec<u8>)>,
-    down: Vec<(Vec<u8>, Vec<u8>)>,
-) {
+fn splice(c: Box<dyn Conn>, s: Box<dyn Conn>, up: Swap, down: Vec<(Vec<u8>, Vec<u8>)>) {
     let (Ok(c2), Ok(s2)) = (c.dup(), s.dup()) else {
         return;
     };
-    let t = std::thread::spawn(move || pipe(c, s, Swap::new(up)));
+    let t = std::thread::spawn(move || pipe(c, s, up));
     pipe(s2, c2, Swap::new(down));
     let _ = t.join();
 }
@@ -631,19 +653,67 @@ fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
 pub struct Swap {
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
     held: Vec<u8>,
+    /// per pair: a read-only key, dropped once a request that writes starts
+    ro: Vec<bool>,
+    /// the last bytes seen, so a request line split across reads is still found
+    tail: Vec<u8>,
+    seen: bool,
+    host: String,
 }
+
+/// Methods that write. A request starts at the beginning of the stream or after a line end.
+const WRITES: [&[u8]; 4] = [b"POST ", b"PUT ", b"PATCH ", b"DELETE "];
 
 impl Swap {
     pub fn new(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Swap {
+        Swap::guarded(pairs, vec![], "")
+    }
+
+    /// Client to server: read-only keys (`ro`) are no longer put in once a request writes.
+    pub fn guarded(pairs: Vec<(Vec<u8>, Vec<u8>)>, ro: Vec<bool>, host: &str) -> Swap {
         Swap {
             pairs,
             held: vec![],
+            ro,
+            tail: vec![],
+            seen: false,
+            host: host.to_string(),
         }
     }
 
+    /// Does a request that writes start in `look` (the tail of earlier bytes, then new ones)?
+    fn writes(&self, look: &[u8]) -> bool {
+        let starts = |r: &[u8]| WRITES.iter().any(|m| r.starts_with(m));
+        (!self.seen && starts(look))
+            || look
+                .iter()
+                .enumerate()
+                .any(|(i, &b)| b == b'\n' && starts(&look[i + 1..]))
+    }
+
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        if self.ro.iter().any(|&r| r) {
+            let mut look = std::mem::take(&mut self.tail);
+            look.extend_from_slice(data);
+            if self.writes(&look) {
+                // keep only the keys allowed to write; the rest go out as stand-ins
+                let keep: Vec<_> = self
+                    .pairs
+                    .drain(..)
+                    .zip(self.ro.drain(..))
+                    .filter(|(_, ro)| !ro)
+                    .collect();
+                (self.pairs, self.ro) = keep.into_iter().unzip();
+                WITHHELD.lock().unwrap().push(self.host.clone());
+            }
+            self.seen = true;
+            let n = look.len().saturating_sub(8);
+            self.tail = look.split_off(n);
+        }
         if self.pairs.is_empty() {
-            return data.to_vec();
+            let mut out = std::mem::take(&mut self.held);
+            out.extend_from_slice(data);
+            return out;
         }
         let mut buf = std::mem::take(&mut self.held);
         buf.extend_from_slice(data);
@@ -731,6 +801,7 @@ fn mitm(
     up: TcpStream,
     host: &str,
     pairs: &[(Vec<u8>, Vec<u8>)],
+    ro: &[bool],
 ) -> Result<(), String> {
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
     let ca = ca()?;
@@ -764,7 +835,7 @@ fn mitm(
     up.set_read_timeout(tick).map_err(|e| e.to_string())?;
     let mut a = rustls::StreamOwned::new(cs, c);
     let mut b = rustls::StreamOwned::new(ss, up);
-    let mut to_server = Swap::new(pairs.to_vec());
+    let mut to_server = Swap::guarded(pairs.to_vec(), ro.to_vec(), host);
     let mut to_code = Swap::new(pairs.iter().map(|(s, k)| (k.clone(), s.clone())).collect());
     let mut idle = Instant::now();
     let (mut a_done, mut b_done) = (false, false);
@@ -846,7 +917,7 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
             let sock = sock.clone();
             std::thread::spawn(move || {
                 if let Ok(u) = UnixStream::connect(&sock) {
-                    splice(Box::new(c), Box::new(u), vec![], vec![]);
+                    splice(Box::new(c), Box::new(u), Swap::new(vec![]), vec![]);
                 }
             });
         }
@@ -902,6 +973,51 @@ mod tests {
         let mut got = String::new();
         let _ = c.read_to_string(&mut got);
         assert!(got.starts_with("HTTP/1.1 407"), "{got}");
+    }
+
+    #[test]
+    fn keys_go_only_into_requests_that_read() {
+        let pair = || vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())];
+        let run = |chunks: &[&[u8]], ro: bool| {
+            let mut s = Swap::guarded(pair(), vec![ro], "api.example");
+            let mut out = vec![];
+            for c in chunks {
+                out.extend(s.feed(c));
+            }
+            out.extend(s.flush());
+            String::from_utf8(out).unwrap()
+        };
+        // a read gets the key
+        assert!(run(
+            &[b"GET /x HTTP/1.1\r\nAuthorization: pacwiz0123\r\n\r\n"],
+            true
+        )
+        .contains("SECRETKEY9"));
+        // a write does not, from its first byte
+        let w = run(
+            &[b"POST /x HTTP/1.1\r\nAuthorization: pacwiz0123\r\n\r\nbody"],
+            true,
+        );
+        assert!(!w.contains("SECRETKEY9") && w.contains("pacwiz0123"));
+        // a read, then a write on the same connection, the method split across two reads
+        let gw = run(
+            &[
+                b"GET / HTTP/1.1\r\nA: pacwiz0123\r\n\r\n",
+                b"GET /b HTTP/1.1\r\n\r\nPA",
+                b"TCH /c HTTP/1.1\r\nA: pacwiz0123\r\n\r\n",
+            ],
+            true,
+        );
+        assert_eq!(gw.matches("SECRETKEY9").count(), 1, "{gw}");
+        // a key allowed to write keeps going in
+        assert!(
+            run(&[b"DELETE /x HTTP/1.1\r\nA: pacwiz0123\r\n\r\n"], false).contains("SECRETKEY9")
+        );
+        assert!(take_withheld().contains(&"api.example".to_string()));
+        let keys = vec![("K".to_string(), "abcdefghijklmnop".to_string())];
+        let r = parse_routes("K:write=a.example", &keys);
+        assert!(r.len() == 1 && r[0].write && r[0].name == "K");
+        assert!(!parse_routes("K=a.example", &keys)[0].write);
     }
 
     #[test]

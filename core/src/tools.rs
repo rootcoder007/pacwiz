@@ -74,6 +74,19 @@ pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         }
         text.push_str(&format!("\n[pacwiz: blocked {}: not among the sites this code may reach. If one is needed, call permission with what=host and that host, and say why.]", blocked.join(", ")));
     }
+    let held = crate::egress::take_withheld();
+    if !held.is_empty() {
+        for h in &held {
+            crate::approvals::log(
+                lab,
+                &format!("put a key into a request that writes, to {h}"),
+                false,
+                "keyhosts",
+                "keys go only into requests that read; NAME:write in keyhosts allows writing",
+            );
+        }
+        text.push_str(&format!("\n[pacwiz: a request that writes (POST, PUT, PATCH or DELETE) to {} went without the real key: keys are for reading. If the question needs to write there, tell the user; they can allow it with NAME:write in the keyhosts setting.]", held.join(", ")));
+    }
     if name == "run" && !lab.allow_net && crate::approvals::no_network(&text) {
         text.push_str("\n[pacwiz: this code has no network. If the question needs a download, call permission with what=host and the site (or what=net for any site), and say why.]");
     }
