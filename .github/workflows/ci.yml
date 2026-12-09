@@ -9,6 +9,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   core:
     name: core ${{ matrix.os }}
@@ -18,9 +21,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: r-lib/actions/setup-r@v2
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
       - name: bubblewrap, for the sandbox test (it skips itself where user namespaces are blocked)
@@ -41,7 +46,7 @@ jobs:
       - name: sites and keys through the sandbox's proxy (real network)
         shell: bash
         run: sh core/tests/egress.sh core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pacwiz-${{ matrix.os }}
           path: core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -57,20 +62,22 @@ jobs:
     env:
       PACWIZ_MOCK: ${{ github.workspace }}/mock.json
     steps:
-      - uses: actions/checkout@v4
-      - uses: r-lib/actions/setup-r@v2
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           check-latest: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pacwiz-${{ matrix.os }}
           path: bin
@@ -94,7 +101,7 @@ jobs:
         working-directory: clients/ts
         shell: bash
         run: npm install --no-audit --no-fund && npm run check && npm test
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
       - name: python
@@ -124,23 +131,27 @@ jobs:
             $cxx -std=c++$std -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror -O1 -g $san test.cpp -o t
             ./t
           done; done
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - name: c++ (MSVC; C++17, 20, latest)
         if: runner.os == 'Windows'
         working-directory: clients/cpp
-        shell: cmd
+        shell: pwsh
         run: |
-          for %%s in (c++17 c++20 c++latest) do (
-            cl /nologo /EHsc /W4 /WX /utf-8 /D_CRT_SECURE_NO_WARNINGS /std:%%s test.cpp /Fe:t.exe || exit /b 1
-            t.exe || exit /b 1
-          )
+          foreach ($s in 'c++17', 'c++20', 'c++latest') {
+            cl /nologo /EHsc /W4 /WX /utf-8 /D_CRT_SECURE_NO_WARNINGS /std:$s test.cpp /Fe:t.exe
+            if ($LASTEXITCODE) { exit 1 }
+            ./t.exe
+            if ($LASTEXITCODE) { exit 1 }
+          }
 
   musl:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: x86_64-unknown-linux-musl
       - run: sudo apt-get install -y musl-tools && cd core && cargo build --release --target x86_64-unknown-linux-musl
@@ -158,16 +169,18 @@ jobs:
           - { os: macos-latest, r: release }
           - { os: windows-latest, r: release }
     steps:
-      - uses: actions/checkout@v4
-      - uses: r-lib/actions/setup-r@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           r-version: ${{ matrix.r }}
           use-public-rspm: true
-      - uses: r-lib/actions/setup-r-dependencies@v2
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           working-directory: r
           extra-packages: any::rcmdcheck
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pacwiz-${{ matrix.os }}
           path: bin
