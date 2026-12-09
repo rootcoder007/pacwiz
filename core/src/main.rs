@@ -50,9 +50,9 @@ usage:
   pacwiz audit                                     its security: settings that leave openings, and what was stopped
   pacwiz version
 
-MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | anthropic[:name] | claude[:name] | compat:name | mock
+MODEL: ollama[:name] | ollama-cloud[:name] | openai[:name] | openrouter[:name] | gemini[:name] | deepseek[:name] | anthropic[:name] | claude[:name] | compat:name | mock
        default: PACWIZ_MODEL, else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY,
-       Claude Code on PATH, a local Ollama model
+       GEMINI_API_KEY, DEEPSEEK_API_KEY, Claude Code on PATH, a local Ollama model
 settings: `pacwiz config` lists them, each with its environment variable (PACWIZ_HOME: where labs live)";
 
 fn lab_path(arg: &str) -> PathBuf {
@@ -626,6 +626,8 @@ fn models() -> String {
             have("OPENROUTER_API_KEY"),
             "OPENROUTER_API_KEY",
         ),
+        ("gemini", have("GEMINI_API_KEY"), "GEMINI_API_KEY"),
+        ("deepseek", have("DEEPSEEK_API_KEY"), "DEEPSEEK_API_KEY"),
         ("ollama-cloud", have("OLLAMA_API_KEY"), "OLLAMA_API_KEY"),
         ("claude", prov::on_path("claude"), "Claude Code on PATH"),
     ] {

@@ -1,6 +1,6 @@
 //! Model providers. Each keeps its own message format, so nothing (thinking blocks, ids) is lost in conversion.
 //! ollama    = Ollama native /api/chat: local models, cloud models via the local server, or ollama.com directly
-//! compat    = any OpenAI-compatible /chat/completions server (OpenAI, OpenRouter, vLLM, LM Studio, Groq)
+//! compat    = any OpenAI-compatible /chat/completions server (OpenAI, OpenRouter, Gemini, DeepSeek, vLLM, LM Studio, Groq)
 //! anthropic = Anthropic Messages API (raw HTTP; no official Rust SDK)
 //! claude    = Claude Code CLI, which drives pacwiz through MCP (handled in agent.rs)
 //! mock      = scripted replies for tests and CI
@@ -110,6 +110,9 @@ impl Prov {
             "ollama-cloud" => Prov::mk(Kind::Ollama, "ollama-cloud", "https://ollama.com", Some(need("OLLAMA_API_KEY")?), if m.is_empty() { "gpt-oss:120b" } else { m }),
             "openai" => Prov::mk(Kind::Compat, "openai", &env("OPENAI_BASE_URL").unwrap_or("https://api.openai.com/v1".into()), Some(need("OPENAI_API_KEY")?), if m.is_empty() { "gpt-5" } else { m }),
             "openrouter" => Prov::mk(Kind::Compat, "openrouter", "https://openrouter.ai/api/v1", Some(need("OPENROUTER_API_KEY")?), if m.is_empty() { "openrouter/auto" } else { m }),
+            // both speak OpenAI's /chat/completions (ai.google.dev/gemini-api/docs/openai, api-docs.deepseek.com)
+            "gemini" => Prov::mk(Kind::Compat, "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", Some(need("GEMINI_API_KEY")?), if m.is_empty() { "gemini-flash-latest" } else { m }),
+            "deepseek" => Prov::mk(Kind::Compat, "deepseek", "https://api.deepseek.com", Some(need("DEEPSEEK_API_KEY")?), if m.is_empty() { "deepseek-flash" } else { m }),
             "compat" => Prov::mk(Kind::Compat, "compat", &need("PACWIZ_BASE_URL")?, env("PACWIZ_API_KEY"), m),
             "anthropic" => {
                 let key = env("ANTHROPIC_API_KEY").or_else(|| env("ANTHROPIC_AUTH_TOKEN").map(|t| format!("Bearer {t}")));
@@ -144,6 +147,12 @@ impl Prov {
         if env("OPENROUTER_API_KEY").is_some() {
             return Prov::parse(Some("openrouter"));
         }
+        if env("GEMINI_API_KEY").is_some() {
+            return Prov::parse(Some("gemini"));
+        }
+        if env("DEEPSEEK_API_KEY").is_some() {
+            return Prov::parse(Some("deepseek"));
+        }
         if on_path("claude") {
             return Prov::parse(Some("claude"));
         }
@@ -151,7 +160,7 @@ impl Prov {
             return Prov::parse(Some(&format!("ollama:{n}")));
         }
         Err("no model found. Do one of: install Ollama (https://ollama.com) and run `ollama pull qwen3.5:4b`; \
-             or set ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY; or install Claude Code."
+             or set ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY or DEEPSEEK_API_KEY; or install Claude Code."
             .into())
     }
 
