@@ -1,6 +1,6 @@
 // pacwiz.hpp: C++ client for the pacwiz program. One header, C++17 or later (also C++20, C++23),
 // standard library plus the OS process API. Starts `pacwiz serve` and talks MCP (JSON-RPC lines).
-// Licence: all rights reserved (see LICENSE).
+// Licence: MPL-2.0 (see LICENSE).
 #ifndef PACWIZ_HPP
 #define PACWIZ_HPP
 

@@ -199,5 +199,5 @@ Documentation: https://pacwiz.crimlab.dev
 
 ## Licence
 
-- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007), all rights reserved: see [LICENSE](LICENSE).
+- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/) (MPL-2.0): see [LICENSE](LICENSE). You may use it in any project, open or closed, commercial or not; changes to pacwiz's own files are shared under MPL-2.0.
 - **The benchmark results and data** (`BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You may reuse them if you credit "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" and share what you make from them alike. See [bench/LICENSE.md](bench/LICENSE.md); `REUSE.toml` lists the files exactly.

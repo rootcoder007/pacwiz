@@ -7,7 +7,7 @@ name = "pacwiz"
 version = "0.1.0"
 description = "Python client for the pacwiz program: an AI package manager and research agent"
 readme = "README.md"
-license = "LicenseRef-Proprietary"
+license = "MPL-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "Vansh Singh Ruhela" }]
