@@ -1,0 +1,89 @@
+---
+title: "Getting started with pacwiz"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with pacwiz}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+have <- nzchar(Sys.which("pacwiz")) || nzchar(Sys.getenv("PACWIZ_CORE"))
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = have)
+if (have) Sys.setenv(PACWIZ_HOME = file.path(tempdir(), "pacwiz-vignette"))
+```
+
+pacwiz lets a language model answer a research question by running R code, in a lab of its
+own, and keeps every step so the answer can be checked and run again.
+
+## The program
+
+The R package talks to the pacwiz program. Download it once:
+
+```{r, eval = FALSE}
+pacwiz::install_core()
+```
+
+It asks first, and checks the download against its published checksum.
+
+## A model
+
+`que()` needs a model. Any of these works; run `pacwiz setup` in a terminal to choose, or pass
+`model =`:
+
+- Ollama on your machine (free and private): install Ollama, then `ollama pull qwen3.5:4b`.
+- Ollama on another machine: set `OLLAMA_HOST=myserver:11434`.
+- An API key in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+  `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY`.
+- Claude Code, if it is installed and signed in.
+
+## Run code
+
+`run()` needs no model. It runs your code in a new R process and keeps it in a lab:
+
+```{r}
+library(pacwiz)
+r <- run("fit <- lm(mpg ~ wt, data = mtcars)\nprint(round(coef(fit), 3))")
+r
+r$ok
+```
+
+An error is reported, not thrown:
+
+```{r}
+e <- run("stop('this model does not converge')")
+e$ok
+```
+
+## Ask a question
+
+```{r, eval = FALSE}
+a <- que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
+a
+```
+
+The model writes R code, runs it, reads the output and answers. The printed line under the
+answer gives the model, the number of steps, tokens, seconds and the lab id.
+
+To let it install packages, into the lab's own library and never yours:
+
+```{r, eval = FALSE}
+que("Which CRAN package fits a negative binomial mixed model? Fit one to a simulated data set.",
+    install = TRUE)
+```
+
+Code the model writes runs in the operating system's sandbox: it writes only to its lab,
+cannot read your credentials, and reaches no website unless you allow it.
+
+## Labs, and running them again
+
+```{r}
+labs()
+```
+
+`replay()` runs every step of a lab again and says what changed, for example after a package
+update:
+
+```{r, eval = FALSE}
+replay(a$lab)
+```

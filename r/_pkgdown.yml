@@ -1,0 +1,12 @@
+url: https://pacwiz.crimlab.dev/api/r/
+template:
+  bootstrap: 5
+reference:
+  - title: Ask and run
+    contents: [que, run]
+  - title: What was kept
+    contents: [labs, replay]
+  - title: The program
+    contents: [install_core]
+  - title: Package
+    contents: [pacwiz-package]

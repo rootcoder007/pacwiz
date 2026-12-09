@@ -8,12 +8,17 @@ Description: Asks a large language model a research question and lets it
     find, install and run R packages in a throwaway library, in separate
     R processes, keeping a record of every step that can be replayed later.
     Works with local models through 'Ollama' and with hosted models from
-    'Anthropic', 'OpenAI' and 'OpenRouter', and with 'Claude Code'. Needs the
+    'Anthropic', 'OpenAI', 'Google Gemini', 'DeepSeek' and 'OpenRouter', and with
+    'Claude Code'. Needs the
     'pacwiz' program, which install_core() downloads after asking.
 License: MPL-2.0
 Encoding: UTF-8
 Depends: R (>= 4.1)
 Imports: jsonlite, tools
+Suggests: knitr, rmarkdown
+VignetteBuilder: knitr
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 8.0.0
 SystemRequirements: pacwiz program (install_core() downloads it)
-URL: https://github.com/rootcoder007/pacwiz
+URL: https://github.com/rootcoder007/pacwiz, https://pacwiz.crimlab.dev/api/r/
 BugReports: https://github.com/rootcoder007/pacwiz/issues
