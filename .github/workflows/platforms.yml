@@ -79,7 +79,7 @@ jobs:
           - { name: alpine, image: "alpine:latest", setup: "apk add -q python3 curl" }
           - { name: opensuse, image: "opensuse/tumbleweed", setup: "zypper -n -q in python3 curl" }
           - { name: void, image: "ghcr.io/void-linux/void-glibc-full:latest", setup: "xbps-install -Syu xbps >/dev/null && xbps-install -Sy python3 curl >/dev/null" }
-          - { name: wolfi, image: "cgr.dev/chainguard/wolfi-base:latest", setup: "apk add -q python-3.13 curl" }
+          - { name: wolfi, image: "cgr.dev/chainguard/wolfi-base:latest", setup: "echo https://packages.wolfi.dev/os > /etc/apk/repositories && apk add -q python-3.13 curl" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
