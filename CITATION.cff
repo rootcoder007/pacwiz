@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use pacwiz, please cite it as below. If you use its benchmark results or data, please also cite the benchmarks (listed under references)."
-title: pacwiz
+title: "pacwiz: AI Package Manager and Research Agent"
 type: software
-abstract: "An AI package manager and research agent: installs and updates packages for R, Python, Node, Rust, Go, Ruby and Java, keeps track of the copies of your git repositories, and, with a model, answers research questions by running code in a sandbox."
+abstract: "An AI package manager and research agent: it installs and updates packages for R, Python, Node, Rust, Go, Ruby and Java, keeps track of the copies of your git repositories, and, with a model, answers research questions by running code in a sandbox."
 authors:
   - given-names: Vansh Singh
     family-names: Ruhela
