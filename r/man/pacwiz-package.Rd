@@ -6,7 +6,7 @@
 \alias{pacwiz-package}
 \title{pacwiz: AI package manager and research agent for R}
 \description{
-Ask a research question with \code{\link[=que]{que()}}: a model answers by finding, installing and running R
+Ask a research question with \code{\link[=aye]{aye()}}: a model answers by finding, installing and running R
 packages in a lab of its own, in sandboxed R processes, and every step is kept. \code{\link[=run]{run()}}
 runs your own code in a lab, \code{\link[=labs]{labs()}} lists the labs and \code{\link[=replay]{replay()}} runs one again to see
 what changed. \code{\link[=install_core]{install_core()}} downloads the pacwiz program the package talks to.
@@ -26,7 +26,7 @@ read from the environment or from pacwiz's own \code{keys.env} (set them with \v
 \describe{
 \item{\code{options(pacwiz.core)}, \code{PACWIZ_CORE}}{the path of the pacwiz program.}
 \item{\code{PACWIZ_HOME}}{where labs and settings are kept.}
-\item{\code{PACWIZ_MODEL}}{the model, as in \code{\link[=que]{que()}}'s \code{model}.}
+\item{\code{PACWIZ_MODEL}}{the model, as in \code{\link[=aye]{aye()}}'s \code{model}.}
 \item{\code{options(pacwiz.allow_download)}}{let \code{\link[=install_core]{install_core()}} download without asking.}
 }
 }

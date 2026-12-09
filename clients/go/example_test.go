@@ -40,8 +40,8 @@ func ExampleClient_Install() {
 }
 
 // Ask a model; "" lets pacwiz choose it.
-func ExampleQue() {
-	a, err := pacwiz.Que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?", "", false)
+func ExampleAye() {
+	a, err := pacwiz.Aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?", "", false)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -16,7 +16,7 @@ public class ConformanceTest {
 
     public static void main(String[] a) throws Exception {
         try (Pacwiz j = new Pacwiz(false)) {
-            check(j.tools().equals(List.of("find", "help", "run", "skill", "updates", "repos", "remember", "permission")), "tools " + j.tools());
+            check(j.tools().equals(List.of("find", "help", "run", "names", "skill", "updates", "repos", "remember", "permission")), "tools " + j.tools());
             Pacwiz.Result r = j.run("cat(6 * 7)");
             check(!r.isError && r.text.equals("42"), "run -> 42: " + r);
             r = j.run("stop('boom')");
@@ -25,10 +25,10 @@ public class ConformanceTest {
             r = j.run("cat('é ✓ \"q\" \\\\ \\n')");
             check(r.text.equals("é ✓ \"q\" \\"), "unicode and escapes: " + r.text);
         }
-        // que with the scripted model; PACWIZ_MOCK must point at a script (set by the caller)
+        // aye with the scripted model; PACWIZ_MOCK must point at a script (set by the caller)
         if (System.getenv("PACWIZ_MOCK") != null) {
-            Map<?, ?> ans = Pacwiz.que("x", "mock", false);
-            check("done".equals(ans.get("answer")) && ((Double) ans.get("steps")) == 2.0, "que mock " + ans);
+            Map<?, ?> ans = Pacwiz.aye("x", "mock", false);
+            check("done".equals(ans.get("answer")) && ((Double) ans.get("steps")) == 2.0, "aye mock " + ans);
         }
     }
 }

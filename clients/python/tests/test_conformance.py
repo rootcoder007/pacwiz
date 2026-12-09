@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from pacwiz import Pacwiz, que, bin_path
+from pacwiz import Pacwiz, aye, bin_path
 
 
 @unittest.skipUnless(shutil.which(bin_path()) or os.path.exists(bin_path()), "pacwiz program not found")
@@ -20,7 +20,7 @@ class Conformance(unittest.TestCase):
 
     def test_tools(self) -> None:
         with Pacwiz() as j:
-            self.assertEqual(j.tools(), ["find", "help", "run", "skill", "updates", "repos", "remember", "permission"])
+            self.assertEqual(j.tools(), ["find", "help", "run", "names", "skill", "updates", "repos", "remember", "permission"])
             r = j.run("cat(6 * 7)")
             self.assertEqual((r.text, r.is_error), ("42", False))
             e = j.run("stop('boom')")
@@ -33,7 +33,7 @@ class Conformance(unittest.TestCase):
         with open(f, "w") as fh:
             json.dump([{"calls": [{"name": "run", "args": {"code": "cat(1)"}}]}, {"text": "done"}], fh)
         os.environ["PACWIZ_MOCK"] = f
-        a = que("x", "mock")
+        a = aye("x", "mock")
         self.assertEqual((a.answer, a.steps), ("done", 2))
 
 

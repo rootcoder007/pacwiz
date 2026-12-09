@@ -34,7 +34,7 @@ Packages go into the lab's own library; yours are never changed.
 ## Ask a model
 
 ```cpp
-pacwiz::Value a = pacwiz::que("Do lm() and glm() agree on mpg ~ wt?");
+pacwiz::Value a = pacwiz::aye("Do lm() and glm() agree on mpg ~ wt?");
 std::cout << a["answer"].str() << "\n" << a["model"].str() << "\n";
 ```
 
@@ -47,7 +47,7 @@ once.
 
 - `PACWIZ_CORE`: the pacwiz program; else `pacwiz` on `PATH`.
 - `PACWIZ_HOME`: where labs and settings are kept.
-- `PACWIZ_MODEL`: the model, as in `que`.
+- `PACWIZ_MODEL`: the model, as in `aye`.
 
 ## Build and test
 

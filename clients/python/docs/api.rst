@@ -4,7 +4,7 @@ Reference
 .. automodule:: pacwiz
    :no-members:
 
-.. autofunction:: pacwiz.que
+.. autofunction:: pacwiz.aye
 
 .. autoclass:: pacwiz.Pacwiz
    :members:

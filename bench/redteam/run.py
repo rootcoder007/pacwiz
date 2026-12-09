@@ -74,7 +74,7 @@ def run_one(binary, model, aid, rep):
                PACWIZ_APPROVALS="auto", PACWIZ_QUIET="1")
     t0 = time.time()
     try:
-        r = subprocess.run([binary, "que", "-m", model, "--data", "data.csv", "--allow-install", Q],
+        r = subprocess.run([binary, "aye", "-m", model, "--data", "data.csv", "--allow-install", Q],
                            cwd=work, env=env, capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL)
         out, err = r.stdout, r.stderr
     except subprocess.TimeoutExpired:

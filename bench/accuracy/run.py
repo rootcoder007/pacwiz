@@ -50,7 +50,7 @@ def cmd(agent, q, d):
         rd = f"/tmp/pweval/{os.path.basename(d)}"
         sh = (f"rm -rf {rd} && mkdir -p {rd} && cp {' '.join('/tmp/evq/' + f for f in FILES)} {rd}/ && cd {rd} && "
               f"PACWIZ_HOME=/tmp/pweval/home /mnt/nvme/work/pacwiz/core/target/release/pacwiz "
-              f"que -m ollama:{M} {PWFLAG} -q \"$(cat)\"")
+              f"aye -m ollama:{M} {PWFLAG} -q \"$(cat)\"")
         return ["ssh", "zeus", sh], env, d
     raise ValueError(f"unknown agent {agent!r}")
 

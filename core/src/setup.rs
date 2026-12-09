@@ -332,7 +332,7 @@ pub fn run(home: &Path) -> Result<(), String> {
         config::path(home).display()
     );
     eprintln!("  pacwiz                     ask questions here, one after another");
-    eprintln!("  pacwiz que \"QUESTION\"      one question");
+    eprintln!("  pacwiz aye \"QUESTION\"      one question");
     eprintln!("  pacwiz config              every setting");
     Ok(())
 }

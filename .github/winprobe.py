@@ -18,8 +18,8 @@ mock.write_text('[{"calls":[{"name":"run","args":{"code":"cat(median(mtcars$mpg)
 env = dict(os.environ, PACWIZ_HOME=home, PACWIZ_MOCK=str(mock))
 ok = True
 
-r = subprocess.run([B, "que", "-m", "mock", "--json", "median mpg?"], capture_output=True, text=True, env=env)
-print("que exit", r.returncode, "|", r.stdout[-300:], "|", r.stderr[-400:])
+r = subprocess.run([B, "aye", "-m", "mock", "--json", "median mpg?"], capture_output=True, text=True, env=env)
+print("aye exit", r.returncode, "|", r.stdout[-300:], "|", r.stderr[-400:])
 lab = json.loads(r.stdout).get("lab", "") if r.stdout.strip().startswith("{") else ""
 if not lab:
     labs = sorted(Path(home.replace("\\", "/")).glob("labs/*"))

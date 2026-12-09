@@ -66,31 +66,31 @@ call_core <- function(args, input = NULL) {
 #'   Claude Code, then a local Ollama model.
 #' @param install `TRUE` lets the model install packages into the lab's own library.
 #' @param steps The most model turns before it must answer.
-#' @return A list of class `pacwiz_que`: `answer`, `model`, `lab` (its id), `steps`,
+#' @return A list of class `pacwiz_aye`: `answer`, `model`, `lab` (its id), `steps`,
 #'   `tokens_in`, `tokens_out`, `cost` (when the provider reports it) and `secs`. Printing
 #'   shows the answer and one line of figures.
 #' @seealso [run()] to run code without a model, [labs()] and [replay()] for what was kept.
 #' @examples
 #' \dontrun{
 #' # needs a model: an API key, Claude Code or Ollama
-#' que("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
-#' que("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
-#' que("Median of mtcars$mpg?", model = "ollama:qwen3.5:4b", steps = 5)
+#' aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt on mtcars?")
+#' aye("Which CRAN package fits a negative binomial mixed model?", install = TRUE)
+#' aye("Median of mtcars$mpg?", model = "ollama:qwen3.5:4b", steps = 5)
 #' }
 #' @export
-que <- function(question, model = NULL, install = FALSE, steps = 25L) {
+aye <- function(question, model = NULL, install = FALSE, steps = 25L) {
   stopifnot(is.character(question), length(question) == 1L, nzchar(question))
-  args <- c("que", "--json", "-q", "--steps", as.character(as.integer(steps)))
+  args <- c("aye", "--json", "-q", "--steps", as.character(as.integer(steps)))
   if (!is.null(model)) args <- c(args, "-m", model)
   if (isTRUE(install)) args <- c(args, "--allow-install")
   r <- call_core(c(args, question))
   if (r$status != 0L) stop(r$stderr, call. = FALSE)
   res <- jsonlite::fromJSON(r$stdout)
-  structure(res, class = "pacwiz_que")
+  structure(res, class = "pacwiz_aye")
 }
 
 #' @export
-print.pacwiz_que <- function(x, ...) {
+print.pacwiz_aye <- function(x, ...) {
   cat(x$answer, "\n\n", sep = "")
   cat(sprintf("[%s | %d steps | %s tokens in, %s out | %.1f s | lab %s]\n",
               x$model, x$steps, x$tokens_in, x$tokens_out, x$secs, x$lab))
@@ -107,7 +107,7 @@ print.pacwiz_que <- function(x, ...) {
 #' @return A list of class `pacwiz_run`: `ok` (`TRUE` when the code finished without an
 #'   error), `output` (what it printed) and `messages` (messages, warnings and errors).
 #'   Printing shows the output, and the messages as a message.
-#' @seealso [que()] to let a model write the code.
+#' @seealso [aye()] to let a model write the code.
 #' @examplesIf nzchar(Sys.which("pacwiz"))
 #' r <- run("x <- 6 * 7\nprint(x)")
 #' r$ok
@@ -155,11 +155,11 @@ labs <- function() {
 #' Runs every step of a lab again, in order, with the same code, and reports each output that
 #' changed: a check that the answer still holds, for example after a package update.
 #'
-#' @param lab A lab id from [labs()] (or the `lab` of a [que()] result), or a lab folder.
+#' @param lab A lab id from [labs()] (or the `lab` of a [aye()] result), or a lab folder.
 #' @return Invisibly, `TRUE` when every output was the same. The report is printed.
 #' @examples
 #' \dontrun{
-#' a <- que("Median of mtcars$mpg?")
+#' a <- aye("Median of mtcars$mpg?")
 #' replay(a$lab)
 #' }
 #' @export

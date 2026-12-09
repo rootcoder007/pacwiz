@@ -182,7 +182,7 @@ public final class Pacwiz implements AutoCloseable {
     /**
      * Asks a model a research question; it answers by running code.
      *
-     * <p>Runs {@code pacwiz que --json}: the model writes and runs code in a new lab, in the
+     * <p>Runs {@code pacwiz aye --json}: the model writes and runs code in a new lab, in the
      * operating system's sandbox, and every step is kept there.
      *
      * @param question the question, in plain words
@@ -196,15 +196,15 @@ public final class Pacwiz implements AutoCloseable {
      *     {@code tokens_in}, {@code tokens_out}, {@code cost_usd} and {@code secs}
      * @throws IOException when pacwiz fails, for example with no model available
      */
-    public static Map<?, ?> que(String question, String model, boolean allowInstall) throws IOException {
-        List<String> cmd = new ArrayList<>(List.of(bin(), "que", "--json", "-q"));
+    public static Map<?, ?> aye(String question, String model, boolean allowInstall) throws IOException {
+        List<String> cmd = new ArrayList<>(List.of(bin(), "aye", "--json", "-q"));
         if (model != null) cmd.addAll(List.of("-m", model));
         if (allowInstall) cmd.add("--allow-install");
         cmd.add(question);
         Process p = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         String s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         try {
-            if (p.waitFor() != 0) throw new IOException("pacwiz que failed");
+            if (p.waitFor() != 0) throw new IOException("pacwiz aye failed");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException(e);

@@ -10,7 +10,7 @@ Depends only on serde_json; needs the `pacwiz` program on `PATH` (or `PACWIZ_COR
 ```rust
 let mut j = pacwiz::Client::start(false)?;
 println!("{}", j.run("summary(lm(mpg ~ wt, mtcars))")?.text);
-let a = pacwiz::que("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
+let a = pacwiz::aye("Do lm() and glm() agree on mpg ~ wt?", None, false)?;
 println!("{}", a["answer"]);
 ```
 
