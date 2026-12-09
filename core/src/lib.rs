@@ -46,5 +46,6 @@ pub mod sys;
 pub mod tasks;
 pub mod tools;
 pub mod up;
+pub mod vulns;
 #[cfg(windows)]
 pub mod winbox;

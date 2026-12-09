@@ -35,6 +35,8 @@ usage:
   pacwiz name NAME... [--json]                     is a name free? asks 33 registries and distributions at once
   pacwiz license [DIR] [--as EXPR] [--json]         the licences of a project's dependencies, whether each goes
                                                    with the project's, and which licences it could take
+  pacwiz vulns [DIR] [--fix] [--json]              known vulnerabilities in the dependencies (OSV.dev): CVE,
+                                                   severity, CWE, RCE, the fixed version; --fix installs it
   pacwiz db TARGET [ACTION [ARG]]                  read a database: SQLite, DuckDB, PostgreSQL, MySQL, Parquet/CSV, ArcticDB
                                                    (list, schema TABLE, query SQL, symbols LIB, read LIB/SYMBOL)
   pacwiz editor install nvim [DIR]                 the Neovim plugin (:Pacwiz, :PacwizRun, ...)
@@ -136,7 +138,7 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             ),
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
-            "--apply" => o.apply = true,
+            "--apply" | "--fix" => o.apply = true,
             "--here" => o.here = true,
             "--net" => o.net = true,
             "-c" | "--continue" => o.cont = true,
@@ -538,6 +540,23 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         "export" => {
             println!("{}", pacwiz::export::cli(&h, &o.rest)?);
             Ok(ExitCode::SUCCESS)
+        }
+        "vulns" | "cve" | "cves" => {
+            let mut a = o.rest.clone();
+            if o.json {
+                a.push("--json".into());
+            }
+            if o.apply {
+                a.push("--fix".into());
+            }
+            let (t, bad) = pacwiz::vulns::cli(&a)?;
+            println!("{}", t.trim_end());
+            // a known vulnerability fails, so CI can gate on it
+            Ok(if bad {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
         }
         "db" => {
             let (t, a) = (o.rest.first().ok_or("pacwiz db TARGET [list | schema TABLE | query SQL | symbols LIB | read LIB/SYMBOL]")?, o.rest.get(1).map(String::as_str).unwrap_or("list"));

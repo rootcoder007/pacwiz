@@ -33,6 +33,9 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
                "as": {"type": "string", "description": "check against this licence instead of the project's own, e.g. \"MIT OR Apache-2.0\""},
                "dep": {"type": "string", "description": "a licence (SPDX, or as R or PyPI write it), with project"},
                "project": {"type": "string"}}), &[])}));
+    v.push(json!({"name": "vulns",
+           "description": "Known vulnerabilities in a project's dependencies (Rust, npm, R, Python, Go), from OSV.dev (GitHub's advisories, the NVD's CVEs, RustSec, PyPA, the Go database): each advisory with its CVE, severity, CWE, whether it lets an attacker run code (RCE), and the lowest version that fixes it with the command that installs it. Read-only: to apply a fix, run its command with run (or tell the user `pacwiz vulns --fix`).",
+           "schema": obj(json!({"path": {"type": "string", "description": "the project folder; omit for the current folder"}}), &[])}));
     v.push(json!({"name": "skill",
            "description": "Read a skill: written know-how for a kind of task (from pacwiz, Claude Code or Hermes skill folders). The list of skills is in your instructions.",
            "schema": obj(json!({"name": {"type": "string"}}), &["name"])}));
@@ -163,6 +166,13 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(a) => (crate::names::report(&s("name"), &a, 0.0), false),
             Err(e) => (e, true),
         },
+        "vulns" => {
+            let p = s("path");
+            match crate::vulns::cli(&if p.is_empty() { vec![] } else { vec![p] }) {
+                Ok((t, _)) => (t, false),
+                Err(e) => (e, true),
+            }
+        }
         "db" => crate::db::ask(lab, &s("target"), &s("action"), &s("arg")),
         "licenses" => {
             let mut a = vec![];
@@ -394,9 +404,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 11);
-        assert_eq!(defs(true, false).len(), 12);
-        assert_eq!(defs(true, true).len(), 13);
+        assert_eq!(defs(false, false).len(), 12);
+        assert_eq!(defs(true, false).len(), 13);
+        assert_eq!(defs(true, true).len(), 14);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }
