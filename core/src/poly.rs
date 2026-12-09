@@ -1441,4 +1441,77 @@ mod tests {
         assert!(!lab.dir.join("log.jsonl").exists());
         let _ = fs::remove_dir_all(h);
     }
+
+    #[test]
+    fn the_edges_of_new_and_little_used() {
+        let today = days("2026-12-09").unwrap();
+        let pypi = |d: &str| json!({"releases": {"1.0": [{"upload_time_iso_8601": d}]}});
+        // 30 days old is no longer new; 29 is
+        assert!(judge("pypi", &pypi("2026-11-09T00:00:00Z"), today).is_none());
+        assert!(judge("pypi", &pypi("2026-11-10T00:00:00Z"), today)
+            .unwrap()
+            .contains("29 days"));
+        // 500 downloads a week is enough for npm; 1000 in all for crates and gems
+        assert!(judge("npm", &json!({"downloads": 500}), today).is_none());
+        assert!(judge("npm", &json!({"downloads": 499}), today).is_some());
+        let cr = |n: u64| json!({"crate": {"created_at": "2018-01-01T00:00:00Z", "downloads": n}});
+        assert!(judge("crates", &cr(1000), today).is_none());
+        assert!(judge("crates", &cr(999), today).is_some());
+        assert!(judge("gem", &json!({"downloads": 1000}), today).is_none());
+        assert!(judge("other", &json!({"downloads": 1}), today).is_none());
+        // the months on each side of the leap day, and dates that are not dates
+        assert_eq!(days("2000-02-29"), Some(11016));
+        assert_eq!(days("2000-02-28"), Some(11015));
+        assert_eq!(days("2024-03-01"), Some(19783));
+        assert_eq!(days("2024-12-31"), Some(20088));
+        assert_eq!(days("not a date"), None);
+        let now = now_days();
+        assert!(now > days("2026-01-01").unwrap() && now < days("2200-01-01").unwrap());
+    }
+
+    #[test]
+    fn small_helpers() {
+        assert_eq!(
+            registry_url("npm:@scope/pkg").unwrap().1,
+            "https://api.npmjs.org/downloads/point/last-week/@scope/pkg"
+        );
+        assert_eq!(
+            registry_url("npm:left-pad@1").unwrap().1,
+            "https://api.npmjs.org/downloads/point/last-week/left-pad"
+        );
+        assert_eq!(
+            registry_url("crates:serde@1").unwrap(),
+            ("crates", "https://crates.io/api/v1/crates/serde".into())
+        );
+        assert_eq!(
+            registry_url("gem:rails:7").unwrap(),
+            ("gem", "https://rubygems.org/api/v1/gems/rails.json".into())
+        );
+        assert!(valid_npm("lodash@4.17") && !valid_npm("lodash@1..2") && !valid_npm("lodash@"));
+        assert_eq!(fail("why".into()).stderr, "why");
+        assert_eq!(fail("why".into()).status, 2);
+        let mut c = Command::new("printf");
+        c.arg("  a  \n\n b\n");
+        assert_eq!(lines_of(c), ["a", "b"]);
+        let mut c = Command::new("sh");
+        c.args([
+            "-c",
+            "i=0; while [ $i -lt 70 ]; do echo $i; i=$((i+1)); done",
+        ]);
+        assert_eq!(lines_of(c).len(), 60, "at most 60 lines");
+        assert!(lines_of(Command::new("pacwiz-no-such-program")).is_empty());
+        let d = std::env::temp_dir().join(format!("pacwiz-jars-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("lib")).unwrap();
+        for f in ["b.jar", "a.jar", "x.txt"] {
+            fs::write(d.join("lib").join(f), "").unwrap();
+        }
+        assert_eq!(java_jars(&d), ["a.jar", "b.jar"]);
+        let _ = fs::remove_dir_all(&d);
+        // nothing to look up: CRAN, Go and Maven are not asked
+        assert_eq!(
+            vet(&["fixest".into(), "go:github.com/a/b".into()]),
+            (vec![], vec![])
+        );
+    }
 }
