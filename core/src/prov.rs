@@ -119,6 +119,16 @@ impl Prov {
                 let key = env("MODEL_API_KEY").or_else(|| env("META_API_KEY")).ok_or("muse needs MODEL_API_KEY (or META_API_KEY) set: a key from dev.meta.ai")?;
                 Prov::mk(Kind::Compat, "muse", "https://api.meta.ai/v1", Some(key), if m.is_empty() { "muse-spark-1.3" } else { m })
             }
+            // Amazon Bedrock's OpenAI-compatible endpoint, with a Bedrock API key; by default Amazon's
+            // open-weight Ergo through its global inference profile (the bare model ID is refused)
+            "bedrock" | "ergo" | "amazon" => {
+                let region = env("AWS_REGION").or_else(|| env("AWS_DEFAULT_REGION")).unwrap_or("us-east-1".into());
+                if !region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+                    return Err(format!("AWS_REGION {region:?} is not a region name"));
+                }
+                let key = env("AWS_BEARER_TOKEN_BEDROCK").ok_or("bedrock needs AWS_BEARER_TOKEN_BEDROCK set: a Bedrock API key from the AWS console")?;
+                Prov::mk(Kind::Compat, "bedrock", &format!("https://bedrock-runtime.{region}.amazonaws.com/openai/v1"), Some(key), if m.is_empty() { "global.amazon.ergo-1.0" } else { m })
+            }
             "compat" => Prov::mk(Kind::Compat, "compat", &need("PACWIZ_BASE_URL")?, env("PACWIZ_API_KEY"), m),
             "anthropic" => {
                 let key = env("ANTHROPIC_API_KEY").or_else(|| env("ANTHROPIC_AUTH_TOKEN").map(|t| format!("Bearer {t}")));
@@ -138,7 +148,7 @@ impl Prov {
                 pv.mock = v.as_array().cloned().ok_or("PACWIZ_MOCK must hold a JSON array")?;
                 pv
             }
-            _ => return Err(format!("unknown provider {p:?}: use ollama, ollama-cloud, openai, openrouter, anthropic, claude, compat or mock")),
+            _ => return Err(format!("unknown provider {p:?}: use ollama, ollama-cloud, openai, openrouter, gemini, deepseek, grok, muse, bedrock (ergo), anthropic, claude, compat or mock")),
         })
     }
 
@@ -167,6 +177,9 @@ impl Prov {
             .is_some()
         {
             return Prov::parse(Some("muse"));
+        }
+        if env("AWS_BEARER_TOKEN_BEDROCK").is_some() {
+            return Prov::parse(Some("bedrock"));
         }
         if on_path("claude") {
             return Prov::parse(Some("claude"));

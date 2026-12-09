@@ -14,7 +14,13 @@ for pair in \
   "r/DESCRIPTION|s/^Version: *//p" \
   "clients/ruby/lib/pacwiz.rb|s/^  VERSION = \"\(.*\)\"/\1/p" \
   "clients/dotnet/Pacwiz/Pacwiz.csproj|s/^ *<Version>\(.*\)<\/Version>/\1/p" \
-  "CITATION.cff|s/^version: *//p"
+  "CITATION.cff|s/^version: *//p" \
+  "integrations/claude/.claude-plugin/plugin.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
+  ".claude-plugin/marketplace.json|s/^      \"version\": \"\(.*\)\"$/\1/p" \
+  "integrations/codex/plugin.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
+  "gemini-extension.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
+  "integrations/vscode/package.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
+  "integrations/vscode/extension.js|s/.*\[\"serve\"], {}, \"\([^\"]*\)\"),$/\1/p"
 do
   f=${pair%%|*}
   v=$(get "$f" "${pair#*|}")

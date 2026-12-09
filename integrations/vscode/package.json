@@ -1,0 +1,50 @@
+{
+  "name": "pacwiz",
+  "displayName": "pacwiz",
+  "description": "pacwiz's tools for Copilot and other agents in VS Code: packages in seven languages, a sandboxed lab to run code, licences and known vulnerabilities.",
+  "version": "0.1.0",
+  "publisher": "rootcoder007",
+  "license": "Apache-2.0 OR BSD-3-Clause OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rootcoder007/pacwiz"
+  },
+  "homepage": "https://pacwiz.crimlab.dev",
+  "bugs": {
+    "url": "https://github.com/rootcoder007/pacwiz/issues"
+  },
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "mcp",
+    "package manager",
+    "sandbox",
+    "R",
+    "Python"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "pacwiz",
+        "label": "pacwiz"
+      }
+    ],
+    "configuration": {
+      "title": "pacwiz",
+      "properties": {
+        "pacwiz.path": {
+          "type": "string",
+          "default": "",
+          "description": "The pacwiz program. Empty: `pacwiz` from PATH."
+        }
+      }
+    }
+  }
+}
