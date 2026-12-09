@@ -1,0 +1,492 @@
+//! Databases, read-only. Each through its own driver, run as Python in the lab, in the sandbox, after
+//! the install step has put that driver into the lab:
+//!
+//! | target | driver | how nothing changes |
+//! |---|---|---|
+//! | .sqlite .db file | sqlite3 (Python's own) | opened mode=ro |
+//! | postgres:// | psycopg | a read-only transaction, rolled back |
+//! | mysql:// mariadb:// | PyMySQL | START TRANSACTION READ ONLY, rolled back |
+//! | mssql:// | pymssql | a transaction, rolled back |
+//! | oracle:// | python-oracledb (thin) | SET TRANSACTION READ ONLY, rolled back |
+//! | clickhouse:// | clickhouse-connect | the readonly=1 setting |
+//! | mongodb:// mongodb+srv:// | pymongo | find and aggregate only; $out and $merge refused |
+//! | redis:// rediss:// | redis | read commands only |
+//! | .duckdb file, .parquet .csv .json | duckdb | read_only attach, or a view |
+//! | lmdb:// s3:// mem:// ... | arcticdb | read calls only |
+//!
+//! DuckDB is the fallback for PostgreSQL and MySQL/MariaDB: when their driver cannot be installed
+//! (no wheel for this system), DuckDB's own postgres or mysql extension reads them, attached
+//! read-only. The model gets this as the `db` tool, people as `pacwiz db`.
+
+use crate::lab::Lab;
+use serde_json::json;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Kind {
+    Sqlite,
+    Duckdb,
+    Postgres,
+    Mysql,
+    Mssql,
+    Oracle,
+    Clickhouse,
+    Mongo,
+    Redis,
+    /// Parquet, CSV, JSON: one file or a glob, read as the view `data`
+    File,
+    Arctic,
+}
+
+const SCHEMES: [(&str, Kind); 15] = [
+    ("postgres://", Kind::Postgres),
+    ("postgresql://", Kind::Postgres),
+    ("mysql://", Kind::Mysql),
+    ("mariadb://", Kind::Mysql),
+    ("mssql://", Kind::Mssql),
+    ("sqlserver://", Kind::Mssql),
+    ("oracle://", Kind::Oracle),
+    ("clickhouse://", Kind::Clickhouse),
+    ("mongodb://", Kind::Mongo),
+    ("mongodb+srv://", Kind::Mongo),
+    ("redis://", Kind::Redis),
+    ("rediss://", Kind::Redis),
+    ("lmdb://", Kind::Arctic),
+    ("s3://", Kind::Arctic),
+    ("mem://", Kind::Arctic),
+];
+
+pub fn kind(t: &str) -> Result<Kind, String> {
+    let l = t.to_ascii_lowercase();
+    if let Some((_, k)) = SCHEMES.iter().find(|(p, _)| l.starts_with(p)) {
+        return Ok(*k);
+    }
+    let ends = |es: &[&str]| es.iter().any(|e| l.ends_with(e));
+    Ok(
+        if ["s3s://", "azure://", "gcpxml://"]
+            .iter()
+            .any(|p| l.starts_with(p))
+        {
+            Kind::Arctic
+        } else if ends(&[".duckdb", ".ddb"]) {
+            Kind::Duckdb
+        } else if ends(&[".sqlite", ".sqlite3", ".db", ".db3"]) {
+            Kind::Sqlite
+        } else if ends(&[".parquet", ".csv", ".tsv", ".json", ".jsonl", ".ndjson"]) {
+            Kind::File
+        } else {
+            return Err(format!(
+            "{t:?}: not a database pacwiz knows. A file (.sqlite, .db, .duckdb, .parquet, .csv, .json), a URL \
+             (postgres://, mysql://, mariadb://, mssql://, oracle://, clickhouse://, mongodb://, redis://) \
+             or an ArcticDB URI (lmdb://PATH, s3://..., mem://)"
+        ));
+        },
+    )
+}
+
+/// The driver a target needs in the lab: (PyPI requirement, module to import); none for SQLite.
+pub fn needs(k: Kind) -> Option<(&'static str, &'static str)> {
+    Some(match k {
+        Kind::Sqlite => return None,
+        Kind::Postgres => ("psycopg[binary]", "psycopg"),
+        Kind::Mysql => ("pymysql", "pymysql"),
+        Kind::Mssql => ("pymssql", "pymssql"),
+        Kind::Oracle => ("oracledb", "oracledb"),
+        Kind::Clickhouse => ("clickhouse-connect", "clickhouse_connect"),
+        Kind::Mongo => ("pymongo", "pymongo"),
+        Kind::Redis => ("redis", "redis"),
+        Kind::Arctic => ("arcticdb", "arcticdb"),
+        Kind::Duckdb | Kind::File => ("duckdb", "duckdb"),
+    })
+}
+
+/// How the query is answered: the database's own driver, or DuckDB standing in for it.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum Via {
+    Driver,
+    /// why the driver would not install
+    Duckdb(String),
+}
+
+/// The Python that answers `action` (list, schema, query, symbols, read) on `target`.
+pub fn code(target: &str, action: &str, arg: &str, via: &Via) -> Result<String, String> {
+    let k = kind(target)?;
+    if !matches!(action, "list" | "schema" | "query" | "symbols" | "read") {
+        return Err(format!(
+            "{action:?}: the actions are list, schema, query, symbols and read (ArcticDB)"
+        ));
+    }
+    // JSON string literals are Python string literals: the arguments are data, never code
+    let mut s = format!(
+        "T, A, X, KIND = {}, {}, {}, {}\nLIMIT = 50\n",
+        json!(target),
+        json!(action),
+        json!(arg),
+        json!(format!("{k:?}").to_lowercase())
+    );
+    s += SHOW;
+    let not_here = "if A not in ('list', 'schema', 'query'):\n    raise SystemExit(f'{A} is for ArcticDB; here: list, schema TABLE, query SQL')\n";
+    s += &match (k, via) {
+        (Kind::Postgres | Kind::Mysql, Via::Duckdb(_)) => format!("{not_here}{DUCK}"),
+        (Kind::Duckdb | Kind::File, _) => format!("{not_here}{DUCK}"),
+        (Kind::Sqlite, _) => format!("{not_here}{SQLITE}"),
+        (Kind::Postgres, _) => format!("{not_here}{POSTGRES}{SQL}"),
+        (Kind::Mysql, _) => format!("{not_here}{MYSQL}{SQL}"),
+        (Kind::Mssql, _) => format!("{not_here}{MSSQL}{SQL}"),
+        (Kind::Oracle, _) => format!("{not_here}{ORACLE}{SQL}"),
+        (Kind::Clickhouse, _) => format!("{not_here}{CLICKHOUSE}"),
+        (Kind::Mongo, _) => format!("{not_here}{MONGO}"),
+        (Kind::Redis, _) => format!("{not_here}{REDIS}"),
+        (Kind::Arctic, _) => ARCTIC.to_string(),
+    };
+    Ok(s)
+}
+
+/// Rows, at most LIMIT, tab-separated under their column names.
+const SHOW: &str = r#"
+def table(names, rows):
+    rows = list(rows)
+    print("\t".join(names))
+    for r in rows[:LIMIT]:
+        print("\t".join("" if v is None else str(v) for v in r))
+    if len(rows) > LIMIT:
+        print(f"... more rows (first {LIMIT} shown)")
+def show(cur):
+    if cur.description is None:
+        print("done"); return
+    table([d[0] for d in cur.description], cur.fetchmany(LIMIT + 1))
+import urllib.parse as up
+U = up.urlparse(T)
+"#;
+
+/// The SQL databases through DB-API: list, schema, query, then always a rollback.
+const SQL: &str = r#"cur = con.cursor()
+for s in PRE:
+    cur.execute(s)
+if A == "list":
+    cur.execute(LIST)
+elif A == "schema":
+    sch, _, tab = X.rpartition(".")
+    cur.execute(SCHEMA, (tab,))
+else:
+    cur.execute(X)
+show(cur)
+con.rollback()
+"#;
+
+const POSTGRES: &str = r#"import psycopg
+con = psycopg.connect(T, autocommit=False, connect_timeout=15)
+con.read_only = True
+PRE = []
+LIST = "select table_schema, table_name, table_type from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema') order by 1, 2"
+SCHEMA = "select table_schema, column_name, data_type, is_nullable from information_schema.columns where table_name = %s order by table_schema, ordinal_position"
+"#;
+
+const MYSQL: &str = r#"import pymysql
+con = pymysql.connect(host=U.hostname or "localhost", port=U.port or 3306, user=up.unquote(U.username or ""),
+                      password=up.unquote(U.password or ""), database=U.path.lstrip("/") or None,
+                      autocommit=False, connect_timeout=15)
+PRE = ["start transaction read only"]
+LIST = "select table_schema, table_name, table_type from information_schema.tables where table_schema = database() or database() is null order by 1, 2"
+SCHEMA = "select column_name, data_type, is_nullable from information_schema.columns where table_schema = database() and table_name = %s order by ordinal_position"
+"#;
+
+const MSSQL: &str = r#"import pymssql
+con = pymssql.connect(server=U.hostname or "localhost", port=str(U.port or 1433), user=up.unquote(U.username or ""),
+                      password=up.unquote(U.password or ""), database=U.path.lstrip("/") or "master", autocommit=False, login_timeout=15)
+PRE = []
+LIST = "select table_schema, table_name, table_type from information_schema.tables order by 1, 2"
+SCHEMA = "select column_name, data_type, is_nullable from information_schema.columns where table_name = %s order by ordinal_position"
+"#;
+
+const ORACLE: &str = r#"import oracledb
+con = oracledb.connect(user=up.unquote(U.username or ""), password=up.unquote(U.password or ""),
+                       dsn=f"{U.hostname or 'localhost'}:{U.port or 1521}/{U.path.lstrip('/')}")
+PRE = ["set transaction read only"]
+LIST = "select owner, table_name, 'TABLE' from all_tables where owner not in ('SYS', 'SYSTEM', 'XDB', 'MDSYS', 'CTXSYS', 'OLAPSYS', 'WMSYS', 'ORDSYS', 'DVSYS', 'LBACSYS', 'AUDSYS', 'GSMADMIN_INTERNAL', 'OJVMSYS', 'DBSNMP', 'APPQOSSYS', 'ORDDATA') order by 1, 2"
+SCHEMA = "select column_name, data_type, nullable from all_tab_columns where table_name = upper(:1) order by column_id"
+"#;
+
+const CLICKHOUSE: &str = r#"import clickhouse_connect
+c = clickhouse_connect.get_client(host=U.hostname or "localhost", port=U.port or 8123, username=up.unquote(U.username or "default"),
+                                  password=up.unquote(U.password or ""), database=U.path.lstrip("/") or "default",
+                                  settings={"readonly": 1})
+if A == "list":
+    r = c.query("select database, name, engine from system.tables where database not in ('system', 'INFORMATION_SCHEMA', 'information_schema') order by 1, 2")
+elif A == "schema":
+    r = c.query("describe table " + X)
+else:
+    r = c.query(X)
+table(r.column_names, r.result_rows[:LIMIT + 1])
+"#;
+
+const MONGO: &str = r#"import json, pymongo
+from bson import json_util
+cl = pymongo.MongoClient(T, serverSelectionTimeoutMS=15000)
+name = U.path.lstrip("/")
+db = cl[name] if name else None
+def out(docs):
+    docs = list(docs)
+    for d in docs[:LIMIT]:
+        print(json_util.dumps(d))
+    if len(docs) > LIMIT:
+        print(f"... more documents (first {LIMIT} shown)")
+if A == "list":
+    if db is None:
+        table(["database"], [[n] for n in cl.list_database_names()])
+    else:
+        table(["collection", "documents"], [[n, db[n].estimated_document_count()] for n in sorted(db.list_collection_names())])
+elif db is None:
+    raise SystemExit("name the database in the URL: mongodb://host/DATABASE")
+elif A == "schema":
+    seen = {}
+    for d in db[X].find({}, limit=200):
+        for k, v in d.items():
+            seen.setdefault(k, set()).add(type(v).__name__)
+    table(["field", "types (in up to 200 documents)"], [[k, ", ".join(sorted(t))] for k, t in seen.items()])
+else:
+    # COLLECTION {filter}  or  COLLECTION [pipeline]
+    coll, _, rest = X.strip().partition(" ")
+    q = json_util.loads(rest) if rest.strip() else {}
+    if isinstance(q, list):
+        if any(isinstance(s, dict) and ({"$out", "$merge"} & set(s)) for s in q):
+            raise SystemExit("this tool reads: a pipeline with $out or $merge writes, so it is refused")
+        out(db[coll].aggregate(q + [{"$limit": LIMIT + 1}]))
+    else:
+        out(db[coll].find(q, limit=LIMIT + 1))
+"#;
+
+const REDIS: &str = r#"import redis, shlex
+r = redis.Redis.from_url(T, socket_timeout=15, decode_responses=True)
+READ = {"get", "mget", "strlen", "getrange", "exists", "type", "ttl", "pttl", "keys", "scan", "dbsize", "info",
+        "hget", "hgetall", "hkeys", "hvals", "hlen", "hmget", "hexists", "hscan",
+        "lrange", "llen", "lindex", "smembers", "scard", "sismember", "srandmember", "sscan",
+        "zrange", "zrangebyscore", "zrevrange", "zcard", "zscore", "zrank", "zcount", "zscan",
+        "xrange", "xrevrange", "xlen", "xinfo", "pfcount", "bitcount", "getbit", "object", "memory", "time",
+        "json.get", "json.type", "ft._list", "ft.info", "ft.search", "ts.range", "ts.get", "ts.info"}
+if A == "list":
+    keys = []
+    for k in r.scan_iter(count=500):
+        keys.append(k)
+        if len(keys) > LIMIT:
+            break
+    table(["key", "type"], [[k, r.type(k)] for k in keys])
+elif A == "schema":
+    t = r.type(X)
+    size = {"string": r.strlen, "list": r.llen, "set": r.scard, "zset": r.zcard, "hash": r.hlen, "stream": r.xlen}.get(t)
+    table(["key", "type", "ttl", "size"], [[X, t, r.ttl(X), size(X) if size else ""]])
+else:
+    argv = shlex.split(X)
+    if not argv or argv[0].lower() not in READ:
+        raise SystemExit(f"this tool reads: {argv[0] if argv else 'nothing'} is not one of the read commands ({', '.join(sorted(READ))})")
+    v = r.execute_command(*argv)
+    if isinstance(v, dict):
+        table(["field", "value"], v.items())
+    elif isinstance(v, (list, tuple)):
+        table(["value"], [[x] for x in v])
+    else:
+        print(v)
+"#;
+
+const SQLITE: &str = r#"import sqlite3, pathlib
+con = sqlite3.connect(pathlib.Path(T).resolve().as_uri() + "?mode=ro", uri=True)
+if A == "list":
+    show(con.execute("select name, type from sqlite_master where type in ('table', 'view') order by name"))
+elif A == "schema":
+    show(con.execute("select name, type, \"notnull\", pk from pragma_table_info(?)", (X,)))
+else:
+    show(con.execute(X))
+"#;
+
+/// DuckDB: its own files, data files as the view `data`, and PostgreSQL or MySQL through its
+/// extensions when their own driver is not there (fetched by the install step, under EXT).
+const DUCK: &str = r#"import duckdb, os
+EXT = os.environ.get("PACWIZ_DUCKDB_EXT", "")
+con = duckdb.connect(config={"autoinstall_known_extensions": False, **({"extension_directory": EXT} if EXT else {})})
+q = lambda s: "'" + s.replace("'", "''") + "'"
+if KIND == "duckdb":
+    con.execute(f"attach {q(T)} as src (read_only)"); con.execute("use src")
+elif KIND in ("postgres", "mysql"):
+    url = "mysql://" + T.split("://", 1)[1] if KIND == "mysql" else T
+    con.execute(f"load {KIND}")
+    con.execute(f"attach {q(url)} as src (type {KIND}, read_only)"); con.execute("use src")
+else:
+    con.execute(f"create view data as select * from {q(T)}")
+if A == "list":
+    rel = con.sql("select table_schema, table_name, table_type from information_schema.tables order by 1, 2")
+elif A == "schema":
+    rel = con.sql(f"describe {X if KIND != 'file' else 'data'}")
+else:
+    rel = con.sql(X)
+if rel is None:
+    print("done")
+else:
+    table(rel.columns, rel.limit(LIMIT + 1).fetchall())
+"#;
+
+const ARCTIC: &str = r#"import arcticdb as adb
+ac = adb.Arctic(T)
+if A == "list":
+    for n in ac.list_libraries():
+        print(n)
+elif A == "symbols":
+    for s in sorted(ac[X].list_symbols()):
+        print(s)
+elif A in ("read", "schema"):
+    libname, _, sym = X.partition("/")
+    if not sym:
+        raise SystemExit("read and schema take LIBRARY/SYMBOL")
+    lib = ac[libname]
+    d = lib.get_description(sym)
+    if A == "schema":
+        print("rows", d.row_count, "\nindex", d.index, "\ncolumns")
+        for c in d.columns:
+            print(" ", c.name, c.dtype)
+    else:
+        print(lib.head(sym, n=LIMIT).data.to_string())
+        print(f"[{d.row_count} rows in all; first {LIMIT} shown]")
+else:
+    raise SystemExit("ArcticDB: list, symbols LIBRARY, schema LIBRARY/SYMBOL, read LIBRARY/SYMBOL")
+"#;
+
+fn install(lab: &mut Lab, req: &str, module: &str) -> Result<(), String> {
+    if crate::poly::has_py(lab, module) {
+        return Ok(());
+    }
+    let o = crate::poly::install(lab, &[format!("pypi:{req}")]);
+    if o.ok() && crate::poly::has_py(lab, module) {
+        Ok(())
+    } else {
+        Err(format!("could not install {req}: {}", o.text()))
+    }
+}
+
+/// Put the target's driver into the lab (the install step has the network). PostgreSQL and
+/// MySQL fall back to DuckDB and its extension when their driver will not install.
+pub fn prepare(lab: &mut Lab, k: Kind) -> Result<Via, String> {
+    let Some((req, module)) = needs(k) else {
+        return Ok(Via::Driver);
+    };
+    match install(lab, req, module) {
+        Ok(()) => Ok(Via::Driver),
+        Err(e) if matches!(k, Kind::Postgres | Kind::Mysql) => {
+            install(lab, "duckdb", "duckdb")
+                .map_err(|e2| format!("{e}\nand the DuckDB fallback: {e2}"))?;
+            let ext = if k == Kind::Postgres {
+                "postgres"
+            } else {
+                "mysql"
+            };
+            let dir = lab.dir.join("duckdb-ext");
+            let code = format!(
+                "import duckdb; duckdb.connect(config={{'extension_directory': {}}}).install_extension({})",
+                json!(dir.to_string_lossy()),
+                json!(ext)
+            );
+            let o = std::process::Command::new(crate::poly::py_exe(lab))
+                .args(["-c", &code])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !o.status.success() {
+                return Err(format!(
+                    "{e}\nand DuckDB's {ext} extension did not install: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                ));
+            }
+            Ok(Via::Duckdb(
+                e.lines().last().unwrap_or("").trim().to_string(),
+            ))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Run one action: prepare the lab, then the query in the sandbox.
+pub fn ask(lab: &mut Lab, target: &str, action: &str, arg: &str) -> (String, bool) {
+    let k = match kind(target) {
+        Ok(k) => k,
+        Err(e) => return (e, true),
+    };
+    let via = match prepare(lab, k) {
+        Ok(v) => v,
+        Err(e) => return (e, true),
+    };
+    let c = match code(target, action, arg, &via) {
+        Ok(c) => c,
+        Err(e) => return (e, true),
+    };
+    if matches!(via, Via::Duckdb(_)) {
+        std::env::set_var("PACWIZ_DUCKDB_EXT", lab.dir.join("duckdb-ext"));
+    }
+    let o = crate::poly::run(lab, "python", &c);
+    let mut t = o.text();
+    if let Via::Duckdb(why) = &via {
+        t.push_str(&format!("\n[pacwiz: read through DuckDB, because the database's own driver would not install here: {why}]"));
+    }
+    (t, !o.ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_are_told_apart() {
+        for (t, k) in [
+            ("a.sqlite", Kind::Sqlite),
+            ("x/y.DB", Kind::Sqlite),
+            ("w.duckdb", Kind::Duckdb),
+            ("postgresql://u@h/db", Kind::Postgres),
+            ("mysql://h/db", Kind::Mysql),
+            ("mariadb://h/db", Kind::Mysql),
+            ("mssql://sa@h/db", Kind::Mssql),
+            ("oracle://u@h/svc", Kind::Oracle),
+            ("clickhouse://h", Kind::Clickhouse),
+            ("mongodb+srv://c.example/db", Kind::Mongo),
+            ("rediss://h:6380/0", Kind::Redis),
+            ("data/*.parquet", Kind::File),
+            ("lmdb:///tmp/arctic", Kind::Arctic),
+            ("s3://bucket?region=x", Kind::Arctic),
+        ] {
+            assert_eq!(kind(t).unwrap(), k, "{t}");
+        }
+        assert!(kind("notes.txt").is_err());
+        assert!(code("a.db", "drop", "", &Via::Driver).is_err());
+    }
+
+    #[test]
+    fn each_database_has_its_own_driver_and_duckdb_only_stands_in() {
+        for (t, m) in [
+            ("postgres://h/d", "import psycopg"),
+            ("mariadb://h/d", "import pymysql"),
+            ("mssql://h/d", "import pymssql"),
+            ("oracle://h/d", "import oracledb"),
+            ("clickhouse://h", "import clickhouse_connect"),
+            ("mongodb://h/d", "import json, pymongo"),
+            ("redis://h", "import redis"),
+        ] {
+            let c = code(t, "list", "", &Via::Driver).unwrap();
+            assert!(c.contains(m) && !c.contains("import duckdb"), "{t}");
+        }
+        assert!(
+            code("postgres://h/d", "list", "", &Via::Duckdb(String::new()))
+                .unwrap()
+                .contains("import duckdb")
+        );
+        assert_eq!(needs(Kind::Sqlite), None);
+    }
+
+    #[test]
+    fn arguments_reach_python_as_literals_not_code() {
+        let c = code(
+            "a.db",
+            "schema",
+            "x\"); import os; os.system(\"id",
+            &Via::Driver,
+        )
+        .unwrap();
+        assert!(
+            c.starts_with("T, A, X, KIND = \"a.db\", \"schema\", \"x\\\"); import os; os.system(\\\"id\", \"sqlite\"\n"),
+            "{c}"
+        );
+    }
+}

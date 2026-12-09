@@ -216,6 +216,8 @@ fn one(s: &str) -> String {
         "BSL-1.0"
     } else if m("artistic-2.0") || m("artistic license 2.0") {
         "Artistic-2.0"
+    } else if l.contains("business source") || m("busl-1.1") || m("bsl-1.1") {
+        "BUSL-1.1"
     } else if m("unlicensed") || m("proprietary") || l.contains("other/proprietary") {
         "LicenseRef-Proprietary"
     } else {
@@ -323,6 +325,9 @@ pub fn pair(dep: &str, proj: &str) -> Verdict {
                 )),
             }
         }
+        Kind::NonFree if d == "BUSL-1.1" => Verdict::Note(
+            "BUSL-1.1: source-available; each version becomes its Change License (often Apache-2.0) at its Change Date, and its Additional Use Grant says what is allowed before".into(),
+        ),
         Kind::NonFree => Verdict::Conflict(format!("{d} is not an open-source licence: read its terms")),
         Kind::Unknown => Verdict::Unknown(if d == "unknown" { "no licence recorded".into() } else { format!("'{d}' is not a licence pacwiz knows: read it") }),
     }
@@ -816,6 +821,11 @@ mod tests {
             Verdict::Note(_)
         ));
         assert!(matches!(check("SSPL-1.0", "MIT"), Verdict::Conflict(_)));
+        // ArcticDB's: source-available until each version's change date, then Apache-2.0
+        assert!(matches!(
+            check("Business Source License 1.1", "MIT"),
+            Verdict::Note(_)
+        ));
         assert!(matches!(
             check("LGPL-3.0-only", "GPL-2.0-only"),
             Verdict::Conflict(_)

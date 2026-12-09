@@ -22,6 +22,11 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
     v.push(json!({"name": "names",
            "description": "Is a name free for a new library or program? Asks 33 registries and distributions at once (crates.io, PyPI, npm, CRAN, Bioconductor, r-universe, RubyGems, Maven Central, NuGet, Hex, pub.dev, Hackage, conda-forge, Homebrew, Debian, Fedora, Arch, the AUR, Alpine, Nixpkgs, Snap, Scoop, Chocolatey, vcpkg, Docker Hub, GitHub and more) and says where it is taken, where it is free, and which gave no answer.",
            "schema": obj(json!({"name": {"type": "string", "description": "the name to check: letters, digits, . - _"}}), &["name"])}));
+    v.push(json!({"name": "db",
+           "description": "Read a database, read-only: SQLite (.sqlite, .db), DuckDB (.duckdb), PostgreSQL and MySQL (postgres://, mysql:// URLs), Parquet, CSV and JSON files (one file or a glob, as the view data), and ArcticDB (lmdb://PATH, s3://..., mem://). Actions: list (tables, or ArcticDB libraries), schema TABLE (ArcticDB: LIBRARY/SYMBOL), query SQL (at most 50 rows shown), symbols LIBRARY and read LIBRARY/SYMBOL (ArcticDB). Each uses its own driver (sqlite3, psycopg, PyMySQL, duckdb for DuckDB and data files, arcticdb), which pacwiz puts into the lab first. A remote database needs the network on for the session (the database protocols do not go through the web proxy). To change data, write code with run.",
+           "schema": obj(json!({"target": {"type": "string", "description": "a file path, URL or ArcticDB URI"},
+               "action": {"type": "string", "enum": ["list", "schema", "query", "symbols", "read"]},
+               "arg": {"type": "string", "description": "the table, SQL, library or LIBRARY/SYMBOL"}}), &["target", "action"])}));
     v.push(json!({"name": "licenses",
            "description": "Licences of a project's dependencies (Rust, npm, R, Python, as their package managers record them), whether each goes with the project's own licence (fine, a note, copyleft, a conflict, unknown), and which common licences the project could take. With dep and project instead, one question: can code under dep go into a project under project? Reads licence names, not texts: say so when you answer, and that it is not legal advice.",
            "schema": obj(json!({"path": {"type": "string", "description": "the project folder; omit for the current folder"},
@@ -158,6 +163,7 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Ok(a) => (crate::names::report(&s("name"), &a, 0.0), false),
             Err(e) => (e, true),
         },
+        "db" => crate::db::ask(lab, &s("target"), &s("action"), &s("arg")),
         "licenses" => {
             let mut a = vec![];
             if !s("dep").is_empty() {
@@ -388,9 +394,9 @@ mod tests {
 
     #[test]
     fn install_offered_only_when_allowed() {
-        assert_eq!(defs(false, false).len(), 10);
-        assert_eq!(defs(true, false).len(), 11);
-        assert_eq!(defs(true, true).len(), 12);
+        assert_eq!(defs(false, false).len(), 11);
+        assert_eq!(defs(true, false).len(), 12);
+        assert_eq!(defs(true, true).len(), 13);
         for d in defs(true, true) {
             assert!(d["schema"]["required"].is_array());
         }

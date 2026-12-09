@@ -33,6 +33,18 @@ fn fail(m: String) -> Out {
 pub fn valid_pypi(s: &str) -> bool {
     let cut = s.find(['=', '>', '<', '~', '!']).unwrap_or(s.len());
     let (name, ver) = s.split_at(cut);
+    // extras: name[extra,extra] (psycopg[binary], requests[socks])
+    let (name, extras_ok) = match name.split_once('[') {
+        Some((n, e)) => (
+            n,
+            e.strip_suffix(']').is_some_and(|e| {
+                !e.is_empty()
+                    && e.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b",._-".contains(&c))
+            }),
+        ),
+        None => (name, true),
+    };
     let name_ok = !name.is_empty()
         && name.len() <= 100
         && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -48,7 +60,7 @@ pub fn valid_pypi(s: &str) -> bool {
             && ver[2..]
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b".*+-".contains(&c)));
-    name_ok && ver_ok
+    name_ok && extras_ok && ver_ok
 }
 
 /// npm package: name or @scope/name, lowercase, with an optional @version or tag. No URLs or paths.
@@ -231,7 +243,18 @@ fn py_dir(lab: &Lab) -> PathBuf {
     lab.dir.join("py")
 }
 
-fn py_exe(lab: &Lab) -> PathBuf {
+/// Is this Python module importable in the lab's environment?
+pub fn has_py(lab: &Lab, module: &str) -> bool {
+    py_exe(lab).exists()
+        && Command::new(py_exe(lab))
+            .args(["-c", &format!("import {module}")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+pub fn py_exe(lab: &Lab) -> PathBuf {
     if cfg!(windows) {
         py_dir(lab).join("Scripts").join("python.exe")
     } else {
@@ -1227,6 +1250,26 @@ pub fn find(eco: &str, q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pypi_extras_are_requirements() {
+        for ok in [
+            "psycopg[binary]",
+            "requests[socks,security]>=2.31",
+            "a_b[x-y.z]==1.0",
+        ] {
+            assert!(valid_pypi(ok), "{ok}");
+        }
+        for bad in [
+            "psycopg[binary",
+            "psycopg[]",
+            "x[a b]",
+            "x[$(id)]",
+            "[binary]",
+        ] {
+            assert!(!valid_pypi(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn unusual_packages_are_named() {
