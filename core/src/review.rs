@@ -28,8 +28,12 @@ tools <- c("goodpractice", "srr")
 own <- rownames(utils::installed.packages(lib.loc = .libPaths()[1]))
 old <- tryCatch(rownames(utils::old.packages(lib.loc = .libPaths()[1], repos = {cran})),
                 error = function(e) character())
-need <- c(setdiff(tools, setdiff(own, old)),
-          setdiff(p, rownames(utils::installed.packages())))
+# the tools straight into this library: the shared installer skips a package found in any
+# library, and would leave an old srr of the user's in use
+fresh <- setdiff(tools, setdiff(own, old))
+if (length(fresh)) utils::install.packages(fresh, lib = .libPaths()[1], repos = {cran})
+for (t in tools) message(t, " ", utils::packageVersion(t, lib.loc = .libPaths()[1]))
+need <- setdiff(p, rownames(utils::installed.packages()))
 if (length(need)) cat(unique(need), sep = "\n")
 "#
     )
