@@ -18,6 +18,8 @@ fn osv_eco(eco: &str) -> Option<&'static str> {
         "PyPI" => "PyPI",
         "R" => "CRAN",
         "Go" => "Go",
+        "RubyGems" => "RubyGems",
+        "NuGet" => "NuGet",
         _ => return None,
     })
 }
@@ -276,6 +278,12 @@ pub type Found = (Vec<Dep>, Vec<Vuln>, Vec<String>);
 pub fn scan(dir: &Path) -> Result<Found, String> {
     let (mut ds, mut why) = deps(dir);
     ds.extend(go_deps(dir));
+    // what the lockfiles here and below pin; for an ecosystem they cover, that replaces what is
+    // installed (and a lockfile in a subfolder is found as Dependabot finds it)
+    let locks = lock_deps(dir);
+    let covered: std::collections::BTreeSet<&str> = locks.iter().map(|d| d.eco).collect();
+    ds.retain(|d| !covered.contains(d.eco));
+    ds.extend(locks);
     ds.retain(|d| osv_eco(d.eco).is_some() && !d.version.is_empty());
     let a = agent();
     let mut ids: Vec<(usize, String)> = vec![];
@@ -385,12 +393,13 @@ pub fn text(ds: &[Dep], vs: &[Vuln], why: &[String], dir: &Path) -> String {
     s.push('\n');
     for v in vs {
         s += &format!(
-            "\n{}{} {} {} {}  {}{}\n    {}\n",
+            "\n{}{} {} {} {}{}  {}{}\n    {}\n",
             if v.rce { "RCE " } else { "" },
             v.severity,
             v.dep.eco,
             v.dep.name,
             v.dep.version,
+            from(v, dir),
             v.id,
             if v.cves.is_empty() {
                 String::new()
@@ -404,6 +413,7 @@ pub fn text(ds: &[Dep], vs: &[Vuln], why: &[String], dir: &Path) -> String {
         }
         s += &match (&v.fixed, fix_command(v, dir)) {
             (Some(f), Some(c)) => format!("    fixed in {f}: {}\n", c.join(" ")),
+            (Some(f), None) if !from(v, dir).is_empty() => format!("    fixed in {f}: raise the pin{} and regenerate the lockfile\n", from(v, dir)),
             (Some(f), None) => format!("    fixed in {f}: no project environment here (.venv) for pacwiz to install it into; update it with your own tool\n"),
             _ => "    no fixed version yet: replace the package, or keep the vulnerable code path out of reach\n".into(),
         };
@@ -415,6 +425,30 @@ pub fn text(ds: &[Dep], vs: &[Vuln], why: &[String], dir: &Path) -> String {
         s += "\nNo known vulnerability. Known means published: OSV.dev gathers GitHub's advisories, the NVD's CVEs and the ecosystems' own databases; a flaw nobody has reported is not in them.\n";
     }
     s
+}
+
+/// " (in LOCKFILE)" for a dependency read from a lockfile.
+fn from(v: &Vuln, dir: &Path) -> String {
+    const LOCKS: [&str; 6] = [
+        "Cargo.lock",
+        "package-lock.json",
+        "Gemfile.lock",
+        "packages.lock.json",
+        "go.sum",
+        "renv.lock",
+    ];
+    match &v.dep.file {
+        Some(f)
+            if f.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                LOCKS.contains(&n.as_ref())
+                    || (n.starts_with("requirements") && n.ends_with(".txt"))
+            }) =>
+        {
+            format!(" (in {})", f.strip_prefix(dir).unwrap_or(f).display())
+        }
+        _ => String::new(),
+    }
 }
 
 pub fn to_json(ds: &[Dep], vs: &[Vuln], why: &[String], dir: &Path) -> Value {
@@ -503,6 +537,152 @@ pub fn cli(args: &[String]) -> Result<(String, bool), String> {
     ))
 }
 
+/// Folders a lockfile search skips: build output, installed copies, version control.
+const SKIP: [&str; 8] = [
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+    "vendor",
+    "renv",
+    "__pycache__",
+];
+
+/// Every dependency pinned in the lockfiles under `root` (and its folders, as Dependabot reads
+/// them): Cargo.lock, package-lock.json, requirements*.txt, Gemfile.lock, packages.lock.json,
+/// go.sum and renv.lock. What a project pins, not what this machine happens to have installed.
+/// ponytail: `file` carries the lockfile a dependency came from (vulns has no use for the
+/// licence file it holds elsewhere).
+pub fn lock_deps(root: &Path) -> Vec<Dep> {
+    let mut out = vec![];
+    let mut stack = vec![(root.to_path_buf(), 0)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let n = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                if depth < 8
+                    && !SKIP.contains(&n.as_str())
+                    && !e.file_type().is_ok_and(|t| t.is_symlink())
+                {
+                    stack.push((p, depth + 1));
+                }
+                continue;
+            }
+            let Ok(t) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            let mut add = |eco: &'static str, name: &str, version: &str| {
+                if !name.is_empty() && !version.is_empty() {
+                    out.push(Dep {
+                        eco,
+                        name: name.into(),
+                        version: version.into(),
+                        license: String::new(),
+                        file: Some(p.clone()),
+                    });
+                }
+            };
+            match n.as_str() {
+                "Cargo.lock" => {
+                    for b in t.split("[[package]]") {
+                        let f = |k: &str| {
+                            b.lines()
+                                .find_map(|l| l.strip_prefix(k))
+                                .map(|v| v.trim().trim_matches('"').to_string())
+                                .unwrap_or_default()
+                        };
+                        // registry crates only: the project's own have no source
+                        if f("source = ").starts_with("registry+") {
+                            add("crates", &f("name = "), &f("version = "));
+                        }
+                    }
+                }
+                "package-lock.json" => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                    for (k, x) in v["packages"].as_object().into_iter().flatten() {
+                        if let Some(name) = k
+                            .rsplit("node_modules/")
+                            .next()
+                            .filter(|_| k.contains("node_modules/"))
+                        {
+                            if x["link"].as_bool() != Some(true) {
+                                add("npm", name, x["version"].as_str().unwrap_or(""));
+                            }
+                        }
+                    }
+                }
+                "Gemfile.lock" => {
+                    let mut on = false;
+                    for l in t.lines() {
+                        if l.trim_end() == "  specs:" {
+                            on = true;
+                        } else if !l.starts_with("  ") {
+                            on = false;
+                        } else if on && l.starts_with("    ") && !l.starts_with("     ") {
+                            if let Some((name, rest)) = l.trim().split_once(" (") {
+                                // "nokogiri (1.16.0-x86_64-linux)": the version without its platform
+                                let ver = rest.trim_end_matches(')');
+                                let ver = ver.split('-').next().unwrap_or(ver);
+                                add("RubyGems", name, ver);
+                            }
+                        }
+                    }
+                }
+                "packages.lock.json" => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                    for (_, fw) in v["dependencies"].as_object().into_iter().flatten() {
+                        for (name, x) in fw.as_object().into_iter().flatten() {
+                            if x["type"].as_str() != Some("Project") {
+                                add("NuGet", name, x["resolved"].as_str().unwrap_or(""));
+                            }
+                        }
+                    }
+                }
+                "go.sum" => {
+                    for l in t.lines() {
+                        let mut w = l.split_whitespace();
+                        if let (Some(m), Some(v)) = (w.next(), w.next()) {
+                            if !v.ends_with("/go.mod") {
+                                add("Go", m, v);
+                            }
+                        }
+                    }
+                }
+                "renv.lock" => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                    for (name, x) in v["Packages"].as_object().into_iter().flatten() {
+                        add("R", name, x["Version"].as_str().unwrap_or(""));
+                    }
+                }
+                _ if n.starts_with("requirements") && n.ends_with(".txt") => {
+                    for l in t.lines() {
+                        let l = l
+                            .split(['#', ';'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_end_matches('\\')
+                            .trim();
+                        if let Some((name, ver)) = l.split_once("==") {
+                            let name = name.split('[').next().unwrap_or(name).trim();
+                            add("PyPI", name, ver.trim());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.sort_by(|a, b| (a.eco, &a.name, &a.version).cmp(&(b.eco, &b.name, &b.version)));
+    out.dedup_by(|a, b| a.eco == b.eco && a.name == b.name && a.version == b.version);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +744,40 @@ mod tests {
         assert!(
             !r2.rce && r2.fixed.is_none() && fix_command(&r2, Path::new("/nonexistent")).is_none()
         );
+    }
+
+    #[test]
+    fn lockfiles_anywhere_below_are_read_and_build_folders_skipped() {
+        let t = std::env::temp_dir().join(format!("pacwiz-locks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        for d in ["core", "tools/py", "clients/rb", "clients/ts", "target/x"] {
+            std::fs::create_dir_all(t.join(d)).unwrap();
+        }
+        std::fs::write(t.join("core/Cargo.lock"), "[[package]]\nname = \"own\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"ring\"\nversion = \"0.17.8\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n").unwrap();
+        std::fs::write(t.join("tools/py/requirements.txt"), "# comment\nmcp[cli]==1.29.0 \\\n    --hash=sha256:00\nwcmatch==8.5.2 ; python_version >= \"3.9\"\n").unwrap();
+        std::fs::write(t.join("clients/rb/Gemfile.lock"), "GEM\n  remote: https://rubygems.org/\n  specs:\n    minitest (5.25.1)\n    nokogiri (1.16.0-x86_64-linux)\n      racc (~> 1.4)\n\nPLATFORMS\n  ruby\n").unwrap();
+        std::fs::write(t.join("clients/ts/package-lock.json"), r#"{"packages": {"": {"name": "me"}, "node_modules/@types/node": {"version": "22.1.0"}, "node_modules/a/node_modules/b": {"version": "2.0.0"}}}"#).unwrap();
+        std::fs::write(
+            t.join("target/x/Cargo.lock"),
+            "[[package]]\nname = \"built\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n",
+        )
+        .unwrap();
+        let got: Vec<String> = lock_deps(&t)
+            .iter()
+            .map(|d| format!("{} {} {}", d.eco, d.name, d.version))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "PyPI mcp 1.29.0",
+                "PyPI wcmatch 8.5.2",
+                "RubyGems minitest 5.25.1",
+                "RubyGems nokogiri 1.16.0",
+                "crates ring 0.17.8",
+                "npm @types/node 22.1.0",
+                "npm b 2.0.0"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&t);
     }
 }

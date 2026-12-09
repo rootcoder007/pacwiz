@@ -594,8 +594,14 @@ for (p in all) { x <- if (p %in% rownames(ip)) ip[p, c("Version","License")] els
         .iter()
         .map(|p| dir.join(p))
         .find(|p| p.exists())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "python3".into());
+        .map(|p| p.to_string_lossy().into_owned());
+        // never this machine's own Python: what it has installed says nothing of the project
+        let Some(py) = py else {
+            why.push("Python: no .venv or venv here to read installed packages from (pacwiz vulns reads the pins in requirements files)".into());
+            v.sort_by(|a, b| (a.eco, &a.name).cmp(&(b.eco, &b.name)));
+            v.dedup_by(|a, b| a.eco == b.eco && a.name == b.name && a.version == b.version);
+            return (v, why);
+        };
         let code = r#"import importlib.metadata as m
 for d in m.distributions():
     md = d.metadata
