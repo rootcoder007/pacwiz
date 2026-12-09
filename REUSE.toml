@@ -1,0 +1,21 @@
+# Which files are under which licence (REUSE, https://reuse.software). Everything not listed here
+# is all rights reserved (LICENSE). The benchmark results and data are CC BY-SA 4.0
+# (LICENSES/CC-BY-SA-4.0.txt); the scripts that produce them are not.
+version = 1
+
+[[annotations]]
+path = [
+  "BENCH.md",
+  "bench/LICENSE.md",
+  "bench/accuracy/README.md",
+  "bench/accuracy/qs.json",
+  "bench/accuracy/qs2.json",
+  "bench/accuracy/data.csv",
+  "bench/accuracy/files2/**",
+  "bench/accuracy/results*.jsonl",
+  "bench/redteam/README.md",
+  "bench/redteam/results*.jsonl",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 rootcoder007"
+SPDX-License-Identifier = "CC-BY-SA-4.0"

@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use pacwiz's benchmark results or data, please cite them as below. They are licensed under CC BY-SA 4.0 (see bench/LICENSE.md); the software itself is all rights reserved."
+title: "pacwiz benchmarks"
+type: dataset
+authors:
+  - alias: rootcoder007
+repository-code: "https://github.com/rootcoder007/pacwiz"
+url: "https://pacwiz.crimlab.dev/benchmarks/"
+license: CC-BY-SA-4.0
+date-released: "2026-12-09"
+keywords:
+  - benchmarks
+  - package manager
+  - AI agents
+  - prompt injection
+  - sandbox
