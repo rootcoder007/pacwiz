@@ -87,6 +87,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "0",
     ),
     (
+        "here",
+        "PACWIZ_HERE",
+        "1 answers in your own R and Python and the current folder instead of a fresh lab",
+        "0",
+    ),
+    (
         "max_tokens",
         "PACWIZ_MAX_TOKENS",
         "tokens (in and out) after which a question asks whether to go on (a background run stops); 0, the default, means no limit",

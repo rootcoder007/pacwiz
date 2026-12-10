@@ -103,10 +103,10 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         Ok(p) => p,
         Err(e) => {
             eprintln!("pacwiz: {e}");
-            if !sys::ask("No model is set up. Set one up now?") {
+            if !sys::yes("No model is set up. Set one up now?") {
                 return Ok(());
             }
-            setup::run(home)?;
+            setup::run(home, false)?;
             prov::Prov::parse(None)?
         }
     };
@@ -298,7 +298,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 eprintln!("  (pacwiz memory clear removes them)");
             }
             Line::Setup => {
-                if let Err(e) = setup::run(home) {
+                if let Err(e) = setup::run(home, false) {
                     eprintln!("  {e}");
                 }
                 if let Ok(n) = prov::Prov::parse(None) {
@@ -476,7 +476,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
 /// terminal is put in raw mode for the choice and put back after. None where that is not
 /// possible (Windows, no terminal): the caller prints the list instead.
 #[cfg(unix)]
-fn pick(rows: &[String], start: usize) -> Option<usize> {
+pub(crate) fn pick(rows: &[String], start: usize) -> Option<usize> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let tty = || std::fs::File::open("/dev/tty").ok().map(Stdio::from);
@@ -524,7 +524,7 @@ fn pick(rows: &[String], start: usize) -> Option<usize> {
 }
 
 #[cfg(not(unix))]
-fn pick(_: &[String], _: usize) -> Option<usize> {
+pub(crate) fn pick(_: &[String], _: usize) -> Option<usize> {
     None
 }
 

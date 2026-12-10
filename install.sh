@@ -392,6 +392,12 @@ say ""
 
 # the words (the plate is already engraved above), or the whole banner when it was not
 if [ "${ENGRAVED:-0}" = 1 ]; then "$BIN_DIR/pacwiz" banner words; else "$BIN_DIR/pacwiz" banner; fi
+# a first install in a real terminal goes straight into setup; scripts and CI do not
+# (PACWIZ_NO_SETUP=1 skips it too)
+if [ -z "${CI:-}${PACWIZ_NO_SETUP:-}" ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+  say ""
+  "$BIN_DIR/pacwiz" setup --if-new </dev/tty || true
+fi
 say "
-Next: ${I}pacwiz setup${O} picks a model (and tells you where to get one), then ${I}pacwiz${O} to ask."
+Next: ${I}pacwiz${O} to ask; ${I}pacwiz setup${O} picks or changes the model any time."
 [ $on_path = 1 ] || say "Open a new terminal first, so ${BIN_DIR} is on your PATH."

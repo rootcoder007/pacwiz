@@ -2,6 +2,7 @@
 
 The first release.
 
+- **First run:** the installer goes straight into `pacwiz setup`, which first offers to bring over what Claude Code, Codex, Hermes and others already know; choices are made with the arrow keys.
 - pacwiz is licensed GPL-3.0-or-later; the benchmark results and data stay CC BY-SA 4.0.
 - **Packages:** `pacwiz add` installs R, Python, Node (JavaScript and TypeScript), Rust, Go, Ruby and Java packages where each language keeps them. `pacwiz up` finds updates across 24 package managers and the git clones and GitHub installs no manager tracks.
 - **Repositories:** `pacwiz repos` compares the copies of a repository (branches, worktrees, stashes, staged, changed and untracked files), says which one is current, and can stop a push from a copy that is behind.

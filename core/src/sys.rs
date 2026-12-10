@@ -188,9 +188,8 @@ pub fn interactive() -> bool {
 /// terminal did not start the step being asked about.
 pub static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe or
-/// stderr goes to a file.
-pub fn ask(q: &str) -> bool {
+/// Whether there is a person at the terminal who asked for this step.
+fn may_ask() -> bool {
     // a test never waits on the terminal of whoever runs it: nobody says yes
     if cfg!(test) || !crate::tasks::can_ask() {
         return false; // a background task: only the foreground talks to the user
@@ -201,6 +200,43 @@ pub fn ask(q: &str) -> bool {
         || std::env::var_os("PACWIZ_NO_PROMPT").is_some()
         || !(std::io::stdin().is_terminal() || std::io::stderr().is_terminal())
     {
+        return false;
+    }
+    true
+}
+
+/// A yes-or-no question answered with the arrow keys, Yes selected first, under the same rules
+/// as `ask` about who may be asked. Where arrow keys cannot be read it asks y/N.
+pub fn confirm(q: &str) -> bool {
+    if !may_ask() {
+        return false;
+    }
+    if cfg!(unix) {
+        eprintln!("{q}");
+        eprintln!("  ↑ ↓ to move, Enter to choose, Esc for no");
+        crate::chat::pick(&["Yes".into(), "No".into()], 0) == Some(0)
+    } else {
+        ask(q)
+    }
+}
+
+/// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe or
+/// stderr goes to a file.
+pub fn ask(q: &str) -> bool {
+    prompt(q, false)
+}
+
+/// Like `ask`, but Enter means yes. Only for steps that give the model no new power.
+pub fn yes(q: &str) -> bool {
+    prompt(q, true)
+}
+
+fn said_yes(a: &str, enter: bool) -> bool {
+    matches!(a, "y" | "Y" | "yes" | "Yes") || (enter && a.is_empty())
+}
+
+fn prompt(q: &str, enter: bool) -> bool {
+    if !may_ask() {
         return false;
     }
     // asked and answered on the terminal itself: `pacwiz ... 2>log` still shows the question
@@ -214,16 +250,14 @@ pub fn ask(q: &str) -> bool {
     ) else {
         return false;
     };
-    let _ = write!(out, "{q} [y/N] ");
+    let _ = write!(out, "{q} {} ", if enter { "[Y/n]" } else { "[y/N]" });
     let _ = out.flush();
     let line = std::io::BufReader::new(inp)
         .lines()
         .next()
         .and_then(|l| l.ok());
-    matches!(
-        line.as_deref().map(str::trim),
-        Some("y" | "Y" | "yes" | "Yes")
-    )
+    // no line at all (the terminal closed) is never a yes
+    line.is_some_and(|l| said_yes(l.trim(), enter))
 }
 
 /// The command that installs `pkgs` (with sudo when the manager needs root and we are not root).
@@ -383,5 +417,16 @@ mod tests {
         let c = install_cmd(&apt, &["libuv1-dev".into()]);
         assert_eq!(c.last().unwrap(), "libuv1-dev");
         assert!(c[0] == "sudo" || is_root());
+    }
+}
+
+#[cfg(test)]
+mod answers {
+    #[test]
+    fn enter_follows_the_default() {
+        assert!(super::said_yes("", true));
+        assert!(!super::said_yes("", false));
+        assert!(super::said_yes("y", false));
+        assert!(!super::said_yes("n", true));
     }
 }

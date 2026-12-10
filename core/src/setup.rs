@@ -151,27 +151,78 @@ fn here(home: &Path) {
     );
 }
 
-fn ollama_local(home: &Path) -> Result<(), String> {
-    if !on_path("ollama") {
-        eprintln!("\n  Ollama is not installed. Install it, then run `pacwiz setup` again:");
-        if cfg!(target_os = "macos") {
-            eprintln!("    brew install ollama        (or the app: https://ollama.com/download)");
-        } else if cfg!(windows) {
-            eprintln!("    https://ollama.com/download");
-        } else {
-            eprintln!("    curl -fsSL https://ollama.com/install.sh | sh");
+/// The command that installs Ollama here, where there is one to run.
+fn ollama_installer() -> Option<(&'static str, Vec<&'static str>)> {
+    if cfg!(windows) {
+        on_path("winget").then_some((
+            "winget install Ollama.Ollama",
+            vec!["winget", "install", "Ollama.Ollama"],
+        ))
+    } else if cfg!(target_os = "macos") {
+        on_path("brew").then_some(("brew install ollama", vec!["brew", "install", "ollama"]))
+    } else {
+        const LINE: &str = "curl -fsSL https://ollama.com/install.sh | sh";
+        on_path("curl").then_some((LINE, vec!["sh", "-c", LINE]))
+    }
+}
+
+/// Offer to install Ollama; true when it is there afterwards.
+fn install_ollama() -> bool {
+    let Some((shown, argv)) = ollama_installer() else {
+        eprintln!("\n  Ollama is not installed: https://ollama.com/download, then `pacwiz setup`.");
+        return false;
+    };
+    if !sys::confirm(&format!(
+        "\n  Ollama is not installed. Install it now with `{shown}`?"
+    )) {
+        eprintln!("  Later: run that, then `pacwiz setup`.");
+        return false;
+    }
+    let argv: Vec<String> = argv.into_iter().map(String::from).collect();
+    if !sys::run_attached(&argv) || !on_path("ollama") {
+        eprintln!("  The install did not finish.");
+        return false;
+    }
+    true
+}
+
+/// Start Ollama's server and wait up to ten seconds for it to answer.
+fn start_ollama() -> Option<Vec<ollama::Model>> {
+    use std::process::{Command, Stdio};
+    if !sys::confirm("\n  Ollama is not running. Start it now?") {
+        return None;
+    }
+    Command::new("ollama")
+        .arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Some(ms) = ollama::local() {
+            return Some(ms);
         }
+    }
+    None
+}
+
+fn ollama_local(home: &Path) -> Result<(), String> {
+    if !on_path("ollama") && !install_ollama() {
         return Ok(());
     }
-    let Some(ms) = ollama::local() else {
-        eprintln!("\n  Ollama is installed but not running. Start it (`ollama serve`, or open the app) and run `pacwiz setup` again.");
+    let Some(ms) = ollama::local().or_else(start_ollama) else {
+        eprintln!(
+            "\n  Ollama did not start. Open the app or run `ollama serve`, then `pacwiz setup`."
+        );
         return Ok(());
     };
     let tools: Vec<&ollama::Model> = ms.iter().filter(|m| m.tools()).collect();
     let name = if tools.is_empty() {
         const PICK: &str = "qwen3.5:4b";
         eprintln!("\n  None of your Ollama models can call tools, which pacwiz needs.");
-        if !sys::ask(&format!("  Download {PICK} now (about 3 GB)?")) {
+        if !sys::yes(&format!("  Download {PICK} now (about 3 GB)?")) {
             eprintln!(
                 "  Later: `ollama pull {PICK}`, then `pacwiz config set model ollama:{PICK}`."
             );
@@ -204,10 +255,25 @@ fn pick_model(home: &Path) -> Result<(), String> {
         .map(|p| p.label())
         .unwrap_or_else(|_| "none".into());
     eprintln!("\nWhich model should answer questions?  (now: {now})");
-    for (i, (what, needs)) in CHOICES.iter().enumerate() {
-        eprintln!("  {:>2}  {what:<24} {needs}", i + 1);
-    }
-    let Some(c) = choice(&line("  1-12, or Enter to keep", "")) else {
+    let rows: Vec<String> = CHOICES
+        .iter()
+        .enumerate()
+        .map(|(i, (what, needs))| format!("{:>2}  {what:<24} {needs}", i + 1))
+        .collect();
+    let picked = if cfg!(unix) {
+        eprintln!("  ↑ ↓ to move, Enter to choose");
+        let mut all = vec![format!(" 0  {:<24} {now}", "Keep what you have")];
+        all.extend(rows);
+        // with no model yet, the cursor starts on the free local one
+        crate::chat::pick(&all, usize::from(crate::prov::Prov::parse(None).is_err()))
+            .and_then(|i| i.checked_sub(1))
+    } else {
+        for r in &rows {
+            eprintln!("  {r}");
+        }
+        choice(&line("  1-12, or Enter to keep", ""))
+    };
+    let Some(c) = picked else {
         return Ok(());
     };
     match c {
@@ -281,7 +347,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
                 return Err("no model name given".into());
             }
             save(home, "url", &url)?;
-            if sys::ask("  Does it need an API key?") {
+            if sys::yes("  Does it need an API key?") {
                 key(home, "PACWIZ_API_KEY", "the server's own settings")?;
             }
             save(home, "model", &format!("compat:{model}"))
@@ -319,49 +385,74 @@ fn prefs(home: &Path) -> Result<(), String> {
     save(home, "install", if inst { "1" } else { "0" })?;
     let here = sys::ask("  Answer in your own R and Python and the current folder by default (instead of a fresh lab)?");
     save(home, "here", if here { "1" } else { "0" })?;
-    if sys::ask("  Check now which software on this machine is out of date?") {
+    if sys::yes("  Check now which software on this machine is out of date?") {
         eprint!("{}", crate::up::report(&crate::up::check(&[])).0);
     }
     Ok(())
 }
 
-pub fn run(home: &Path) -> Result<(), String> {
+/// `if_new` is how the installers call it: quiet when pacwiz is already set up or when there is
+/// no terminal to ask on.
+pub fn run(home: &Path, if_new: bool) -> Result<(), String> {
+    if if_new && (config::path(home).exists() || !sys::interactive()) {
+        return Ok(());
+    }
     if !sys::interactive() {
         return Err("setup asks questions in a terminal. Without one: `pacwiz config set model ...` and keys in the environment (see `pacwiz config`)".into());
     }
     eprintln!(
-        "pacwiz setup: a model, where things go, two preferences. Enter keeps what is shown."
+        "pacwiz setup: your other agents, a model, where things go, two preferences. Enter keeps what is shown."
     );
     here(home);
-    // each part stands alone: a failure is reported and the next part still runs
+    // each part stands alone: a failure is reported and the next part still runs.
+    // What other agents already know comes first: it can settle the model too.
     for (name, part) in [
-        ("model", pick_model as fn(&Path) -> Result<(), String>),
+        (
+            "other agents",
+            (|h: &Path| crate::import::cli(h, false).map(|s| eprintln!("  {s}")))
+                as fn(&Path) -> Result<(), String>,
+        ),
+        ("model", pick_model),
         ("places", places),
         ("preferences", prefs),
-        ("other agents", |h: &Path| {
-            crate::import::cli(h, false).map(|s| eprintln!("  {s}"))
-        }),
     ] {
         if let Err(e) = part(home) {
             eprintln!("  {name}: {e}");
         }
     }
-    let m = crate::prov::Prov::parse(None)
-        .map(|p| p.label())
-        .unwrap_or_else(|e| e);
-    eprintln!(
-        "\nDone. model: {m}\nsettings: {}\n",
-        config::path(home).display()
-    );
-    eprintln!("  pacwiz                     ask questions here, one after another");
-    eprintln!("  pacwiz aye \"QUESTION\"      one question");
-    eprintln!("  pacwiz config              every setting");
+    match crate::prov::Prov::parse(None) {
+        Ok(p) => eprintln!("\n✓ pacwiz is ready. Model: {}", p.label()),
+        Err(_) => eprintln!("\nAlmost ready: no model yet. `pacwiz setup` picks one."),
+    }
+    eprintln!("  settings: {}", config::path(home).display());
+    eprintln!("\n  When you want more:");
+    for (cmd, what) in [
+        ("pacwiz setup", "change the model, keys or preferences"),
+        ("pacwiz config", "every setting"),
+        ("pacwiz import", "bring over anything new from other agents"),
+        ("pacwiz mcp", "the tool servers it can use"),
+        ("pacwiz up", "what on this machine is out of date"),
+        (
+            "pacwiz aye \"QUESTION\"",
+            "one question, then back to the shell",
+        ),
+    ] {
+        eprintln!("    {cmd:<24} {what}");
+    }
+    eprintln!("\n  Start asking:  pacwiz");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_are_known_settings() {
+        for k in ["install", "here", "model", "url", "repos"] {
+            assert!(config::KEYS.iter().any(|s| s.0 == k), "{k}");
+        }
+    }
 
     #[test]
     fn menu_answers() {
