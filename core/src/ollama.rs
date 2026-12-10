@@ -139,10 +139,52 @@ pub fn pick(ms: &[Model]) -> Option<String> {
         .map(|m| m.name.clone())
 }
 
+/// Start the server on this machine and wait up to twenty seconds for it. It keeps running after
+/// pacwiz leaves, and reads its models from OLLAMA_MODELS (the `models` setting) when that is set.
+pub fn start() -> Result<(), String> {
+    use std::process::Stdio;
+    if let Ok(d) = std::env::var("OLLAMA_MODELS") {
+        if !d.is_empty() && !std::path::Path::new(&d).is_dir() {
+            return Err(format!(
+                "no models folder at {d}: is the drive plugged in? `pacwiz config set models FOLDER` changes it"
+            ));
+        }
+    }
+    let mut c = Command::new("ollama");
+    c.arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // its own process group, so Ctrl-C in pacwiz does not stop the server
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.spawn().map_err(|e| format!("cannot start ollama: {e}"))?;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(500));
+        if get(&format!("{}/api/version", base()), 2).is_some() {
+            return Ok(());
+        }
+    }
+    Err("ollama did not answer; run `ollama serve` in another terminal to see why".into())
+}
+
+/// The server is not answering: when it belongs on this machine, offer to start it.
+fn offer_start() -> Option<Vec<Model>> {
+    if !crate::prov::this_machine(crate::prov::url_host(&base()))
+        || !crate::sys::yes("Ollama is not running. Start it now?")
+    {
+        return None;
+    }
+    if let Err(e) = start() {
+        eprintln!("  {e}");
+    }
+    local()
+}
+
 /// Make sure the local server can run `name`: cloud models are pulled on first use (a small
 /// manifest); a missing local model is an error naming the command, since it can be gigabytes.
 pub fn ensure(name: &str) -> Result<Model, String> {
-    let ms = local().ok_or_else(|| {
+    let ms = local().or_else(offer_start).ok_or_else(|| {
         format!(
             "Ollama is not answering at {} (start it with `ollama serve`)",
             base()

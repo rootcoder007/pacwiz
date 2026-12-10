@@ -135,6 +135,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "python3",
     ),
     (
+        "models",
+        "OLLAMA_MODELS",
+        "folder Ollama's models are in, e.g. on an external drive (used when pacwiz starts Ollama)",
+        "~/.ollama/models",
+    ),
+    (
         "ollama",
         "OLLAMA_HOST",
         "where Ollama listens",
@@ -251,6 +257,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         "cran" | "url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
             Err(format!("{key} must be an http(s) address"))
         }
+        "models" if !Path::new(val).is_dir() => Err(format!("there is no folder at {val}")),
         "model" => crate::prov::Prov::parse(Some(val))
             .map(|_| ())
             .map_err(|e| format!("model {val:?} cannot be used here: {e}")),

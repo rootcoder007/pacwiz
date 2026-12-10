@@ -186,33 +186,34 @@ fn install_ollama() -> bool {
     true
 }
 
-/// Start Ollama's server and wait up to ten seconds for it to answer.
-fn start_ollama() -> Option<Vec<ollama::Model>> {
-    use std::process::{Command, Stdio};
+/// Ask where the models are (they may be on another drive), then start Ollama's server.
+fn start_ollama(home: &Path) -> Option<Vec<ollama::Model>> {
     if !sys::confirm("\n  Ollama is not running. Start it now?") {
         return None;
     }
-    Command::new("ollama")
-        .arg("serve")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if let Some(ms) = ollama::local() {
-            return Some(ms);
+    let cur = std::env::var("OLLAMA_MODELS").unwrap_or_default();
+    let shown = if cur.is_empty() { "Ollama's own" } else { &cur };
+    let dir = line(
+        "  folder your models are in (an external drive works)",
+        shown,
+    );
+    if dir != shown {
+        match save(home, "models", &dir) {
+            Ok(()) => std::env::set_var("OLLAMA_MODELS", &dir),
+            Err(e) => eprintln!("  {e}"),
         }
     }
-    None
+    if let Err(e) = ollama::start() {
+        eprintln!("  {e}");
+    }
+    ollama::local()
 }
 
 fn ollama_local(home: &Path) -> Result<(), String> {
     if !on_path("ollama") && !install_ollama() {
         return Ok(());
     }
-    let Some(ms) = ollama::local().or_else(start_ollama) else {
+    let Some(ms) = ollama::local().or_else(|| start_ollama(home)) else {
         eprintln!(
             "\n  Ollama did not start. Open the app or run `ollama serve`, then `pacwiz setup`."
         );
@@ -449,7 +450,7 @@ mod tests {
 
     #[test]
     fn preferences_are_known_settings() {
-        for k in ["install", "here", "model", "url", "repos"] {
+        for k in ["install", "here", "model", "models", "url", "repos"] {
             assert!(config::KEYS.iter().any(|s| s.0 == k), "{k}");
         }
     }
