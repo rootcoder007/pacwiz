@@ -190,6 +190,24 @@ def one_read(sql, kind):
         raise SystemExit("this tool reads: one statement at a time, with no ; inside it")
     if kind == "mysql" and _re.search(r"outfile|dumpfile", sql, _re.I):
         raise SystemExit("this tool reads: INTO OUTFILE and INTO DUMPFILE write files")
+    names = set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only(sql).lower()))
+    doors = {
+        "postgres": {"dblink", "dblink_exec", "dblink_connect", "dblink_connect_u", "dblink_send_query",
+                     "lo_export", "lo_import", "lo_unlink", "lo_put", "lo_create", "lo_creat", "lo_from_bytea",
+                     "pg_file_write", "pg_file_rename", "pg_file_unlink", "pg_file_sync", "pg_read_file",
+                     "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "pg_ls_logdir", "pg_ls_waldir",
+                     "pg_ls_tmpdir", "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
+                     "pg_rotate_logfile", "set_config", "pg_notify", "pg_sleep", "pg_sleep_for", "pg_sleep_until",
+                     "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema", "cursor_to_xml"},
+        "mysql": {"load_file", "sys_exec", "sys_eval", "sleep", "benchmark", "get_lock", "release_lock"},
+        "oracle": {"httpuritype", "xdburitype", "dburitype"},
+        "mssql": set(),
+    }
+    hit = sorted(names & doors.get(kind, set()))
+    if kind == "oracle":
+        hit += sorted(n for n in names if n.startswith(("utl_", "dbms_", "ctxsys")))
+    if hit:
+        raise SystemExit(f"this tool reads: {', '.join(hit)} can write, reach outside the database, or run other SQL")
     if kind == "mssql":
         # T-SQL runs several statements without a ; between them, and has no read-only transaction
         bad = {"insert", "update", "delete", "merge", "into", "exec", "execute", "drop", "alter", "create",
@@ -212,8 +230,17 @@ elif A == "schema":
     cur.execute(SCHEMA, (tab,))
 else:
     one_read(X, KIND)
+    if KIND == "mssql":
+        cur.execute("select @@trancount"); before = cur.fetchone()[0]
     cur.execute(X)
 show(cur)
+if KIND == "mssql":
+    while cur.nextset():
+        pass
+    cur.execute("select @@trancount")
+    if cur.fetchone()[0] < before:
+        con.rollback()
+        raise SystemExit("the statement ended the transaction it ran in; everything left was rolled back")
 con.rollback()
 "#;
 
@@ -237,7 +264,9 @@ SCHEMA = "select column_name, data_type, is_nullable from information_schema.col
 const MSSQL: &str = r#"import pymssql
 con = pymssql.connect(server=U.hostname or "localhost", port=str(U.port or 1433), user=up.unquote(U.username or ""),
                       password=up.unquote(U.password or ""), database=U.path.lstrip("/") or "master", autocommit=False, login_timeout=15)
-PRE = []
+# no read-only transaction here: two levels of transaction, so a COMMIT ends only the inner one
+# (SQL Server commits nothing until the outermost), checked after and rolled back
+PRE = ["begin transaction", "begin transaction"]
 LIST = "select table_schema, table_name, table_type from information_schema.tables order by 1, 2"
 SCHEMA = "select column_name, data_type, is_nullable from information_schema.columns where table_name = %s order by ordinal_position"
 "#;
@@ -376,7 +405,17 @@ else:
     table(rel.columns, rel.limit(LIMIT + 1).fetchall())
 "#;
 
-const ARCTIC: &str = r#"import arcticdb as adb
+const ARCTIC: &str = r#"# pickled Python in a library (a symbol's data or its metadata) runs code when it is read
+# (CWE-502): unpickling is turned off before ArcticDB loads, so such a symbol is refused instead
+import pickle, _pickle
+def _no_pickle(*a, **k):
+    raise SystemExit("this symbol holds pickled Python objects, which run code when read: not read")
+class _NoUnpickler:
+    def __init__(self, *a, **k):
+        _no_pickle()
+pickle.loads = pickle.load = _pickle.loads = _pickle.load = _no_pickle
+pickle.Unpickler = _pickle.Unpickler = _NoUnpickler
+import arcticdb as adb
 ac = adb.Arctic(T)
 if A == "list":
     for n in ac.list_libraries():
@@ -566,6 +605,17 @@ assert refused("select 1 insert into t values (1)", "mssql")
 assert refused("select 1 commit", "mssql")
 assert refused("select * into newt from t", "mssql")
 assert refused("select 1 exec xp_cmdshell 'x'", "mssql")
+assert refused("select dblink_exec('db', 'delete from t')", "postgres")
+assert refused("select lo_export(1, '/tmp/x')", "postgres")
+assert refused("select * from query_to_xml('select 1', true, true, '')", "postgres")
+assert refused("SELECT pg_read_file('/etc/passwd')", "postgres")
+assert not refused("select count(*) from pg_tables", "postgres")
+assert refused("select load_file('/etc/passwd')", "mysql")
+assert refused("select sleep(100)", "mysql")
+assert refused("select utl_http.request('http://x') from dual", "oracle")
+assert refused("select httpuritype('http://x').getclob() from dual", "oracle")
+assert refused("SELECT DBMS_PIPE.receive_message('a', 1) from dual", "oracle")
+assert not refused("select owner, table_name from all_tables", "oracle")
 assert not refused("select 'please update' as note from [insert]", "mssql"), "words inside quotes are text"
 assert refused("select 'a'' x' insert into t values (1)", "mssql"), "doubled quotes stay inside"
 assert code_only("a 'b;c' [d]]e] \"f\" -- g\nh /* i */ j") .split() == ["a", "x", "x", "x", "h", "j"]

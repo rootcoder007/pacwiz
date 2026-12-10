@@ -23,10 +23,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: install
+      - name: install, with the checksum only (no cosign yet)
         env:
           PACWIZ_VERSION: dev
           PACWIZ_BIN_DIR: ${{ runner.temp }}/bin
+        run: sh install.sh < /dev/null
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: install, with the signature required
+        env:
+          PACWIZ_VERSION: dev
+          PACWIZ_BIN_DIR: ${{ runner.temp }}/bin
+          PACWIZ_REQUIRE_SIGNATURE: "1"
         run: sh install.sh < /dev/null
       - run: ${{ runner.temp }}/bin/pacwiz version
   ps1:
@@ -36,10 +43,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: install
+      - name: install, with the checksum only (no cosign yet)
         shell: pwsh
         env:
           PACWIZ_VERSION: dev
+        run: ./install.ps1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: install, with the signature required
+        shell: pwsh
+        env:
+          PACWIZ_VERSION: dev
+          PACWIZ_REQUIRE_SIGNATURE: "1"
         run: ./install.ps1
       - name: run it
         shell: pwsh

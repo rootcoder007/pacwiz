@@ -72,6 +72,51 @@ fn appcontainer_keeps_code_in_its_lab() {
     let _ = std::fs::remove_dir_all(&t);
 }
 
+/// A .cmd started in the sandbox gets its arguments as text: cmd.exe does not run what is in them
+/// (CWE-78, the class of CVE-2024-24576), and ones it would expand are refused.
+#[test]
+fn batch_files_get_their_arguments_as_text() {
+    let t = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("sbx-bat-{}", std::process::id()));
+    let lab = t.join("lab");
+    std::fs::create_dir_all(&lab).unwrap();
+    let bat = lab.join("show.cmd");
+    // %1 keeps the quotes the launcher put around the argument
+    std::fs::write(&bat, "@echo off\r\necho [%1]\r\n").unwrap();
+    let pol = serde_json::json!({"write": [lab], "net": false}).to_string();
+    let run = |arg: &str| {
+        Command::new(env!("CARGO_BIN_EXE_pacwiz"))
+            .args(["__sandbox", &pol, "--"])
+            .arg(&bat)
+            .arg(arg)
+            .current_dir(&lab)
+            .output()
+            .unwrap()
+    };
+    let o = run("a&echo PWNED>marker");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.success(),
+        "{out}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        out.contains("[\"a&echo PWNED>marker\"]"),
+        "one argument, as text: {out}"
+    );
+    assert!(!lab.join("marker").exists(), "nothing after & ran");
+    let o = run("%PATH%");
+    assert!(!o.status.success());
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("cannot be passed safely"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&t);
+}
+
 /// What `icacls` says about a folder, for the failure message.
 fn acl(p: &std::path::Path) -> String {
     Command::new("icacls")
