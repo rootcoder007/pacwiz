@@ -347,39 +347,44 @@ fn lab_env(home: &Path, lab: &Path, here: bool) -> Vec<(String, std::ffi::OsStri
     let c = lab.join("cache");
     // temporary files in the lab, not the shared /tmp: other users cannot see them, and under
     // Landlock a /tmp holding a read-only or hidden path takes no new files directly (R makes its
-    // R_TempDir there and would not start)
+    // R_TempDir there and would not start). Not on Windows: the launcher sets them there itself,
+    // and it must still see the real %TEMP% to keep it out of the container's grants
     let t = lab.join("tmp");
     let _ = std::fs::create_dir_all(&t);
-    let mut env: Vec<(String, std::ffi::OsString)> = [
-        ("TMPDIR", t.clone()),
-        ("TMP", t.clone()),
-        ("TEMP", t.clone()),
-        // its own CARGO_HOME: ~/.cargo stays read-only, and its credentials and config unread
-        ("CARGO_HOME", c.join("cargo")),
-        ("GOPATH", c.join("go")),
-        ("GOMODCACHE", c.join("go/pkg/mod")),
-        ("GOCACHE", c.join("go-build")),
-        ("npm_config_cache", c.join("npm")),
-        ("UV_CACHE_DIR", c.join("uv")),
-        ("PIP_CACHE_DIR", c.join("pip")),
-        ("XDG_CACHE_HOME", c.clone()),
-        ("GEM_HOME", c.join("gem")),
-        ("GEM_SPEC_CACHE", c.join("gem/specs")),
-        ("R_USER_CACHE_DIR", c.join("R")),
-        // the rest keep their stores outside XDG_CACHE_HOME, in folders that are read-only here
-        ("npm_config_store_dir", c.join("pnpm-store")),
-        ("PNPM_HOME", c.join("pnpm")),
-        ("YARN_CACHE_FOLDER", c.join("yarn")),
-        ("YARN_GLOBAL_FOLDER", c.join("yarn-global")),
-        ("npm_config_devdir", c.join("node-gyp")),
-        ("UV_PYTHON_INSTALL_DIR", c.join("uv-python")),
-        ("UV_PYTHON_BIN_DIR", c.join("uv-python/bin")),
-        ("UV_TOOL_DIR", c.join("uv-tools")),
-        ("UV_TOOL_BIN_DIR", c.join("uv-tools/bin")),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.into_os_string()))
-    .collect();
+    let temp: &[(&str, PathBuf)] = if cfg!(windows) {
+        &[]
+    } else {
+        &[("TMPDIR", t.clone()), ("TMP", t.clone()), ("TEMP", t)]
+    };
+    let mut env: Vec<(String, std::ffi::OsString)> = temp
+        .iter()
+        .cloned()
+        .chain([
+            // its own CARGO_HOME: ~/.cargo stays read-only, and its credentials and config unread
+            ("CARGO_HOME", c.join("cargo")),
+            ("GOPATH", c.join("go")),
+            ("GOMODCACHE", c.join("go/pkg/mod")),
+            ("GOCACHE", c.join("go-build")),
+            ("npm_config_cache", c.join("npm")),
+            ("UV_CACHE_DIR", c.join("uv")),
+            ("PIP_CACHE_DIR", c.join("pip")),
+            ("XDG_CACHE_HOME", c.clone()),
+            ("GEM_HOME", c.join("gem")),
+            ("GEM_SPEC_CACHE", c.join("gem/specs")),
+            ("R_USER_CACHE_DIR", c.join("R")),
+            // the rest keep their stores outside XDG_CACHE_HOME, in folders that are read-only here
+            ("npm_config_store_dir", c.join("pnpm-store")),
+            ("PNPM_HOME", c.join("pnpm")),
+            ("YARN_CACHE_FOLDER", c.join("yarn")),
+            ("YARN_GLOBAL_FOLDER", c.join("yarn-global")),
+            ("npm_config_devdir", c.join("node-gyp")),
+            ("UV_PYTHON_INSTALL_DIR", c.join("uv-python")),
+            ("UV_PYTHON_BIN_DIR", c.join("uv-python/bin")),
+            ("UV_TOOL_DIR", c.join("uv-tools")),
+            ("UV_TOOL_BIN_DIR", c.join("uv-tools/bin")),
+        ])
+        .map(|(k, v)| (k.to_string(), v.into_os_string()))
+        .collect();
     if here {
         // installs with --here go where the user's own do (LIBS); cargo also records them in
         // two files there, writable only when they exist (cargo_lists), else programs stay in
@@ -531,17 +536,22 @@ pub fn policy(
 
 /// The program that starts sandboxed code: pacwiz itself (`__landlock`, `__sandbox`, `__relay`).
 /// In a test build the running binary is the test harness, which knows none of those commands,
-/// so tests use the pacwiz binary cargo builds beside it (target/<profile>/pacwiz); a full
+/// so tests use the pacwiz binary cargo builds in target/<profile>; a full
 /// `cargo test` builds it, since the integration tests need it.
 pub fn launcher() -> std::io::Result<PathBuf> {
     let me = std::env::current_exe()?;
+    // the test binary sits in target/<profile>/deps, or with newer cargo in
+    // target/<profile>/build/<pkg>/<hash>/out: the pacwiz binary is in the nearest folder above
     #[cfg(test)]
     {
-        let bin = me
-            .parent()
-            .and_then(|d| d.parent())
-            .map(|d| d.join(format!("pacwiz{}", std::env::consts::EXE_SUFFIX)));
-        if let Some(b) = bin.filter(|b| b.is_file()) {
+        let name = format!("pacwiz{}", std::env::consts::EXE_SUFFIX);
+        if let Some(b) = me
+            .ancestors()
+            .skip(1)
+            .take(6)
+            .map(|d| d.join(&name))
+            .find(|b| b.is_file() && *b != me)
+        {
             return Ok(b);
         }
     }
