@@ -6,10 +6,44 @@ import shutil
 import tempfile
 import unittest
 
+from unittest import mock
+
 from pacwiz import Pacwiz, aye, bin_path
 
 
-@unittest.skipUnless(shutil.which(bin_path()) or os.path.exists(bin_path()), "pacwiz program not found")
+def found() -> bool:
+    try:
+        return os.path.exists(bin_path())
+    except OSError:
+        return False
+
+
+class Path(unittest.TestCase):
+    def test_skips_relative_entries(self) -> None:
+        # a pacwiz in the current folder (".", "") or a relative entry is never the one started
+        name = "pacwiz.exe" if os.name == "nt" else "pacwiz"
+        with tempfile.TemporaryDirectory() as t:
+            here, there = os.path.join(t, "here"), os.path.join(t, "there")
+            for d in (here, there):
+                os.mkdir(d)
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            cwd = os.getcwd()
+            os.chdir(here)
+            try:
+                path = os.pathsep.join(["", ".", "here", there])
+                with mock.patch.dict(os.environ, {"PATH": path, "PATHEXT": ".EXE"}):
+                    os.environ.pop("PACWIZ_CORE", None)
+                    self.assertEqual(bin_path(), os.path.join(there, name))
+                with mock.patch.dict(os.environ, {"PATH": "."}):
+                    os.environ.pop("PACWIZ_CORE", None)
+                    self.assertRaises(FileNotFoundError, bin_path)
+            finally:
+                os.chdir(cwd)
+
+
+@unittest.skipUnless(found(), "pacwiz program not found")
 class Conformance(unittest.TestCase):
     def setUp(self) -> None:
         self.home = tempfile.mkdtemp()

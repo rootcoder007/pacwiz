@@ -107,8 +107,9 @@ pub enum Via {
     Duckdb(String),
 }
 
-/// The Python that answers `action` (list, schema, query, symbols, read) on `target`.
-pub fn code(target: &str, action: &str, arg: &str, via: &Via) -> Result<String, String> {
+/// The Python that answers `action` (list, schema, query, symbols, read) on `target`; `ext` is
+/// where DuckDB finds its extensions (empty: its default).
+pub fn code(target: &str, action: &str, arg: &str, via: &Via, ext: &str) -> Result<String, String> {
     let k = kind(target)?;
     if !matches!(action, "list" | "schema" | "query" | "symbols" | "read") {
         return Err(format!(
@@ -116,12 +117,15 @@ pub fn code(target: &str, action: &str, arg: &str, via: &Via) -> Result<String, 
         ));
     }
     // JSON string literals are Python string literals: the arguments are data, never code
+    // EXT too: an environment variable would be the whole process's, and subtasks run labs at
+    // the same time
     let mut s = format!(
-        "T, A, X, KIND = {}, {}, {}, {}\nLIMIT = 50\n",
+        "T, A, X, KIND, EXT = {}, {}, {}, {}, {}\nLIMIT = 50\n",
         json!(target),
         json!(action),
         json!(arg),
-        json!(format!("{k:?}").to_lowercase())
+        json!(format!("{k:?}").to_lowercase()),
+        json!(ext)
     );
     s += SHOW;
     let not_here = "if A not in ('list', 'schema', 'query'):\n    raise SystemExit(f'{A} is for ArcticDB; here: list, schema TABLE, query SQL')\n";
@@ -157,9 +161,10 @@ def show(cur):
 import urllib.parse as up
 U = up.urlparse(T)
 import re as _re
-def code_only(sql):
+def code_only(sql, names=False):
     """The SQL with comments and quoted text blanked (T-SQL and standard quoting: no backslash
-    escapes), so what is left is what runs."""
+    escapes), so what is left is what runs. With names, quoted identifiers ("x", `x`, [x]) are
+    kept, unquoted: select "dblink_exec"(...) calls dblink_exec all the same."""
     out, i, n = [], 0, len(sql)
     while i < n:
         if sql.startswith("--", i):
@@ -176,21 +181,37 @@ def code_only(sql):
                         j += 2; continue
                     break
                 j += 1
-            i = j + 1; out.append(" x "); continue
+            keep = names and c != "'"
+            out.append(" " + sql[i + 1:j].replace(close * 2, close) + " " if keep else " x ")
+            i = j + 1; continue
         out.append(c); i += 1
     return "".join(out)
-def one_read(sql, kind):
+def one_read(sql, kind, duck=False):
     """Refuse what could write or run more than one statement; the transaction is read-only
-    where the database has that, and rolled back everywhere."""
+    where the database has that, and rolled back everywhere. duck: DuckDB runs it (its own
+    files, data files, or PostgreSQL and MySQL through its extensions)."""
     words = code_only(sql).lower().split()
     first = words[0] if words else ""
-    if first not in ("select", "with", "values", "table", "show", "explain", "describe", "desc"):
+    starts = ["select", "with", "values", "table", "show", "explain", "describe", "desc"]
+    if duck:
+        # DuckDB's own read-only statements: FROM-first selects, and these
+        starts += ["from", "summarize", "pivot", "unpivot"]
+    if first not in starts:
         raise SystemExit(f"this tool reads: one SELECT (or WITH, SHOW, EXPLAIN), not {first or 'nothing'!r}")
     if ";" in sql.strip().rstrip(";"):
         raise SystemExit("this tool reads: one statement at a time, with no ; inside it")
     if kind == "mysql" and _re.search(r"outfile|dumpfile", sql, _re.I):
         raise SystemExit("this tool reads: INTO OUTFILE and INTO DUMPFILE write files")
-    names = set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only(sql).lower()))
+    if duck:
+        # EXPLAIN ANALYZE runs the statement; the rest change files, settings or extensions
+        if words[:2] == ["explain", "analyze"]:
+            raise SystemExit("this tool reads: EXPLAIN ANALYZE runs the statement; EXPLAIN alone")
+        bad = {"copy", "export", "import", "attach", "detach", "install", "load", "pragma", "set",
+               "reset", "call", "checkpoint"}
+        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only(sql).lower())))
+        if hit:
+            raise SystemExit(f"this tool reads: {', '.join(hit)} can write or change DuckDB itself")
+    names = set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only(sql, names=True).lower()))
     doors = {
         "postgres": {"dblink", "dblink_exec", "dblink_connect", "dblink_connect_u", "dblink_send_query",
                      "lo_export", "lo_import", "lo_unlink", "lo_put", "lo_create", "lo_creat", "lo_from_bytea",
@@ -202,8 +223,11 @@ def one_read(sql, kind):
         "mysql": {"load_file", "sys_exec", "sys_eval", "sleep", "benchmark", "get_lock", "release_lock"},
         "oracle": {"httpuritype", "xdburitype", "dburitype"},
         "mssql": set(),
+        # DuckDB's postgres, mysql and sqlite extensions: SQL sent as it is, past read_only
+        "duck": {"postgres_query", "postgres_execute", "postgres_attach", "mysql_query", "mysql_execute",
+                 "sqlite_attach"},
     }
-    hit = sorted(names & doors.get(kind, set()))
+    hit = sorted(names & (doors.get(kind, set()) | (doors["duck"] if duck else set())))
     if kind == "oracle":
         hit += sorted(n for n in names if n.startswith(("utl_", "dbms_", "ctxsys")))
     if hit:
@@ -215,7 +239,7 @@ def one_read(sql, kind):
                "opendatasource", "openquery", "shutdown", "kill", "reconfigure", "commit", "rollback",
                "begin", "save", "waitfor", "use", "set", "declare", "go", "readtext", "writetext", "updatetext"}
         hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only(sql).lower())))
-        if hit or _re.search(r"\bxp_|\bsp_", code_only(sql), _re.I):
+        if hit or _re.search(r"\bxp_|\bsp_", code_only(sql, names=True), _re.I):
             raise SystemExit(f"this tool reads: {', '.join(hit) or 'xp_/sp_ procedures'} can write or run other statements")
 "#;
 
@@ -376,7 +400,6 @@ else:
 /// DuckDB: its own files, data files as the view `data`, and PostgreSQL or MySQL through its
 /// extensions when their own driver is not there (fetched by the install step, under EXT).
 const DUCK: &str = r#"import duckdb, os
-EXT = os.environ.get("PACWIZ_DUCKDB_EXT", "")
 con = duckdb.connect(config={"autoinstall_known_extensions": False, **({"extension_directory": EXT} if EXT else {})})
 q = lambda s: "'" + s.replace("'", "''") + "'"
 if KIND == "duckdb":
@@ -396,8 +419,15 @@ con.execute("set lock_configuration = true")
 if A == "list":
     rel = con.sql("select table_schema, table_name, table_type from information_schema.tables order by 1, 2")
 elif A == "schema":
+    # a table name only: describe takes no quoted literal, so X must not carry SQL; a quoted
+    # name ("my table", with "" for a quote) cannot end early
+    if KIND != "file" and not _re.fullmatch(r'(?:[A-Za-z0-9_.]|"(?:[^"]|"")+")+', X):
+        raise SystemExit('schema takes a table name: letters, digits, _ and ., or "quoted"')
     rel = con.sql(f"describe {X if KIND != 'file' else 'data'}")
 else:
+    # allowed_paths holds the data file itself, and DuckDB lets those be written: COPY ... TO it
+    # would overwrite the user's file, so the same one-read rule as everywhere
+    one_read(X, KIND, duck=True)
     rel = con.sql(X)
 if rel is None:
     print("done")
@@ -474,14 +504,16 @@ pub fn prepare(lab: &mut Lab, k: Kind) -> Result<Via, String> {
                 json!(dir.to_string_lossy()),
                 json!(ext)
             );
-            let o = std::process::Command::new(crate::poly::py_exe(lab))
-                .args(["-c", &code])
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !o.status.success() {
+            // the lab's python is the model's to replace: run it sandboxed like its code (CWE-653)
+            let o = crate::lab::exec(
+                std::process::Command::new(crate::poly::py_exe(lab)).args(["-I", "-c", &code]),
+                std::time::Duration::from_secs(600),
+            )
+            .map_err(|e| e.to_string())?;
+            if !o.ok() {
                 return Err(format!(
                     "{e}\nand DuckDB's {ext} extension did not install: {}",
-                    String::from_utf8_lossy(&o.stderr)
+                    o.stderr
                 ));
             }
             Ok(Via::Duckdb(
@@ -502,13 +534,16 @@ pub fn ask(lab: &mut Lab, target: &str, action: &str, arg: &str) -> (String, boo
         Ok(v) => v,
         Err(e) => return (e, true),
     };
-    let c = match code(target, action, arg, &via) {
+    let ext = lab.dir.join("duckdb-ext");
+    let ext = if matches!(via, Via::Duckdb(_)) {
+        ext.to_string_lossy().into_owned()
+    } else {
+        String::new()
+    };
+    let c = match code(target, action, arg, &via, &ext) {
         Ok(c) => c,
         Err(e) => return (e, true),
     };
-    if matches!(via, Via::Duckdb(_)) {
-        std::env::set_var("PACWIZ_DUCKDB_EXT", lab.dir.join("duckdb-ext"));
-    }
     let o = crate::poly::run(lab, "python", &c);
     let mut t = o.text();
     if let Via::Duckdb(why) = &via {
@@ -542,7 +577,7 @@ mod tests {
             assert_eq!(kind(t).unwrap(), k, "{t}");
         }
         assert!(kind("notes.txt").is_err());
-        assert!(code("a.db", "drop", "", &Via::Driver).is_err());
+        assert!(code("a.db", "drop", "", &Via::Driver, "").is_err());
     }
 
     #[test]
@@ -556,14 +591,46 @@ mod tests {
             ("mongodb://h/d", "import json, pymongo"),
             ("redis://h", "import redis"),
         ] {
-            let c = code(t, "list", "", &Via::Driver).unwrap();
+            let c = code(t, "list", "", &Via::Driver, "").unwrap();
             assert!(c.contains(m) && !c.contains("import duckdb"), "{t}");
         }
+        assert!(code(
+            "postgres://h/d",
+            "list",
+            "",
+            &Via::Duckdb(String::new()),
+            ""
+        )
+        .unwrap()
+        .contains("import duckdb"));
+        // the extension folder is in the code, not in the (shared) environment
+        let c = code(
+            "postgres://h/d",
+            "list",
+            "",
+            &Via::Duckdb(String::new()),
+            "/l/x",
+        )
+        .unwrap();
         assert!(
-            code("postgres://h/d", "list", "", &Via::Duckdb(String::new()))
-                .unwrap()
-                .contains("import duckdb")
+            c.starts_with("T, A, X, KIND, EXT = ") && c.contains(", \"/l/x\"\n"),
+            "{c}"
         );
+        assert!(!c.contains("PACWIZ_DUCKDB_EXT"));
+        // DuckDB queries pass the one-read rule, and schema takes a name only
+        let q = code(
+            "w.duckdb",
+            "query",
+            "copy t to 'w.duckdb'",
+            &Via::Driver,
+            "",
+        )
+        .unwrap();
+        assert!(
+            q.contains("    one_read(X, KIND, duck=True)\n    rel = con.sql(X)"),
+            "{q}"
+        );
+        assert!(q.contains(r#"_re.fullmatch(r'(?:[A-Za-z0-9_.]|"(?:[^"]|"")+")+', X)"#));
         assert_eq!(needs(Kind::Sqlite), None);
     }
 
@@ -574,10 +641,11 @@ mod tests {
             "schema",
             "x\"); import os; os.system(\"id",
             &Via::Driver,
+            "",
         )
         .unwrap();
         assert!(
-            c.starts_with("T, A, X, KIND = \"a.db\", \"schema\", \"x\\\"); import os; os.system(\\\"id\", \"sqlite\"\n"),
+            c.starts_with("T, A, X, KIND, EXT = \"a.db\", \"schema\", \"x\\\"); import os; os.system(\\\"id\", \"sqlite\", \"\"\n"),
             "{c}"
         );
     }
@@ -601,6 +669,7 @@ for k in ("postgres", "mysql", "mssql", "oracle"):
               "begin commit; insert into t values(1); end;", "declare x int", "select 1 -- ; drop", "select ';'", "", "   ", "/* only */"]:
         assert refused(q, k), (k, q)
 assert refused("select * from t into outfile '/tmp/x'", "mysql")
+assert refused("copy (select 1) to 'data.csv'", "duckdb") and refused("COPY t TO 'x.parquet'", "file")
 assert refused("select 1 insert into t values (1)", "mssql")
 assert refused("select 1 commit", "mssql")
 assert refused("select * into newt from t", "mssql")
@@ -619,6 +688,31 @@ assert not refused("select owner, table_name from all_tables", "oracle")
 assert not refused("select 'please update' as note from [insert]", "mssql"), "words inside quotes are text"
 assert refused("select 'a'' x' insert into t values (1)", "mssql"), "doubled quotes stay inside"
 assert code_only("a 'b;c' [d]]e] \"f\" -- g\nh /* i */ j") .split() == ["a", "x", "x", "x", "h", "j"]
+# quoted identifiers still name the function they call
+assert refused('select "dblink_exec"(\'db\', \'delete from t\')', "postgres")
+assert refused('select pg_catalog."lo_export"(1, \'/tmp/x\')', "postgres")
+assert refused("select `sys_exec`('id')", "mysql")
+assert refused('select "UTL_HTTP".request(\'http://x\') from dual', "oracle")
+assert not refused("select 'dblink_exec' as s", "postgres"), "a string is text"
+# DuckDB: its extensions' raw SQL, statements that write or reconfigure, and its own reads
+for k in ("duckdb", "file", "postgres", "mysql"):
+    def r(q): 
+        try:
+            one_read(q, k, duck=True)
+        except SystemExit:
+            return True
+        return False
+    assert r("select * from postgres_query('src', 'delete from t')")
+    assert r("select * from \"postgres_execute\"('src', 'drop table t')")
+    assert r("select * from mysql_query('src', 'x')") and r("select mysql_execute('src', 'x')")
+    assert r("explain analyze select 1") and not r("explain select 1")
+    for q in ["copy t to 'x'", "select 1 from t, (pragma x)", "select * from t where load", "call x()",
+              "select 1; attach 'x'", "set x = 1", "install httpfs"]:
+        assert r(q), (k, q)
+    for q in ["from t", "summarize t", "pivot t on a using sum(b)", "unpivot t on a, b into name k value v",
+              "describe t", "show tables", "select \"load\" from t"]:
+        assert not r(q), (k, q)
+assert refused("from t", "postgres"), "FROM-first is DuckDB's own"
 print("ok")
 "#;
         let code = format!("T = 'x'\n{SHOW}{check}");

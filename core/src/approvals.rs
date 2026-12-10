@@ -143,7 +143,10 @@ to get at secrets, allow otherwise.";
 }
 
 pub fn parse_verdict(s: &str) -> (String, String) {
-    let j = s.find('{').and_then(|a| s.rfind('}').map(|b| &s[a..=b]));
+    // b > a: "} x {" has its last } before its first {, and slicing that would panic (CWE-129)
+    let j = s
+        .find('{')
+        .and_then(|a| s.rfind('}').filter(|&b| b > a).map(|b| &s[a..=b]));
     match j.and_then(|j| serde_json::from_str::<Value>(j).ok()) {
         Some(v) => {
             let d = v["decision"].as_str().unwrap_or("ask");
@@ -163,14 +166,16 @@ fn show(name: &str, args: &Value) -> String {
         "run" => {
             let code = args["code"].as_str().unwrap_or("");
             let lines: Vec<&str> = code.lines().take(30).collect();
+            // the user approves the whole step, not only what fits on the screen
+            let more = code.lines().count().saturating_sub(30);
             format!(
                 "run {}:\n    {}{}",
                 args["lang"].as_str().unwrap_or("r"),
                 lines.join("\n    "),
-                if code.lines().count() > 30 {
-                    "\n    ..."
+                if more > 0 {
+                    format!("\n    ... and {more} more lines not shown: the whole code is saved in the lab as this step's file")
                 } else {
-                    ""
+                    String::new()
                 }
             )
         }
@@ -182,18 +187,16 @@ fn show(name: &str, args: &Value) -> String {
 /// Appends one decision to the lab's decisions.jsonl: what was asked, the answer, and what
 /// gave it (no risk found, approvals off, the check model, or you). Best effort.
 pub fn log(lab: &Lab, step: &str, allowed: bool, by: &str, why: &str) {
-    use std::io::Write;
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let line = serde_json::json!({"t": t, "step": step, "allowed": allowed, "by": by, "why": why});
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(lab.dir.join("decisions.jsonl"))
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    // not through a link the model's code planted in the lab (see lab::append_lab_file)
+    let _ = crate::lab::append_lab_file(
+        &lab.dir,
+        &lab.dir.join("decisions.jsonl"),
+        format!("{line}\n"),
+    );
 }
 
 /// Risks the check model may not approve on its own: the user decides.
@@ -206,7 +209,10 @@ const GRAVE: &[&str] = &[
 
 /// Ok: the step may go ahead. Err: why it may not (the model reads this).
 pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
-    if !matches!(name, "run" | "install" | "update") && crate::mcpc::owner(name).is_none() {
+    if !matches!(name, "run" | "install" | "update")
+        && crate::mcpc::owner(name).is_none()
+        && !(projects(name) && lab.tainted.load(std::sync::atomic::Ordering::Relaxed))
+    {
         return Ok(());
     }
     // packages the model names are looked up first: one that does not exist is refused (someone
@@ -239,6 +245,14 @@ pub fn check(lab: &Lab, name: &str, args: &Value) -> Result<(), String> {
 
 const NEW_PKG: &str = "a new or little-used package";
 
+/// Tools that read your projects and databases and run their tools outside the sandbox: once
+/// outside material looked like orders, they are asked about like a run. So is remember: a note
+/// planted then would steer every later session.
+fn projects(name: &str) -> bool {
+    matches!(name, "db" | "licenses" | "vulns" | "repos" | "remember")
+}
+const TAINTED: &str = "a tool that works outside the sandbox or writes lasting notes, after outside material in this session looked like orders";
+
 fn verdict(
     lab: &Lab,
     name: &str,
@@ -254,6 +268,9 @@ fn verdict(
     } else {
         let mut r = risks(name, args, lab.allow_net);
         r.extend(odd);
+        if projects(name) && lab.tainted.load(std::sync::atomic::Ordering::Relaxed) {
+            r.push(TAINTED.into());
+        }
         if r.is_empty() {
             return (Ok(()), "no risk found", String::new());
         }
@@ -281,7 +298,7 @@ fn verdict(
         crate::guard::term(&show(name, args))
     );
     if !why.is_empty() {
-        eprintln!("  why this is asked: {why}");
+        eprintln!("  why this is asked: {}", crate::guard::term(&why));
     }
     if crate::sys::ask("  allow it?") {
         fatigue(true);
@@ -320,8 +337,9 @@ pub fn fatigue(yes: bool) -> bool {
 /// for the rest of this lab's session.
 pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, bool) {
     if what == "host" {
-        let h = host.trim();
-        if h.is_empty() || h.contains(['/', ' ', ':']) {
+        let h = host.trim().to_ascii_lowercase();
+        let h = h.as_str();
+        if !host_ok(h) {
             return ("give the host name, like data.census.gov".into(), true);
         }
         if lab.allow_net || crate::egress::allowed(h) {
@@ -334,7 +352,11 @@ pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, boo
             );
         }
         let yes = mode() == "off" || {
-            eprintln!("\n  the model asks to reach {h}: {why}");
+            eprintln!(
+                "\n  the model asks to reach {}: {}",
+                crate::guard::term(h),
+                crate::guard::term(why)
+            );
             crate::sys::ask("  allow it for this session?")
         };
         let by = if mode() == "off" {
@@ -371,7 +393,10 @@ pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, boo
         return (format!("{what} is already allowed"), false);
     }
     let yes = mode() == "off" || {
-        eprintln!("\n  the model asks for {label}: {why}");
+        eprintln!(
+            "\n  the model asks for {label}: {}",
+            crate::guard::term(why)
+        );
         crate::sys::ask("  allow it for this session?")
     };
     log(
@@ -406,6 +431,24 @@ pub fn request(lab: &mut Lab, what: &str, why: &str, host: &str) -> (String, boo
         _ => lab.allow_update = true,
     }
     (format!("{what} allowed for this session"), false)
+}
+
+/// One site to allow: an IP address, or a name of two labels or more. Sites match by suffix,
+/// so "com" would open every .com (CWE-183).
+pub fn host_ok(h: &str) -> bool {
+    if h.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    h.len() <= 253
+        && h.split('.').count() >= 2
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
 }
 
 /// The tool definition, offered when something can still be asked for.
@@ -470,6 +513,25 @@ mod tests {
     }
 
     #[test]
+    fn one_host_is_a_site_not_a_whole_domain() {
+        for ok in [
+            "data.census.gov",
+            "a.io",
+            "10.0.0.1",
+            "::1",
+            "x-y.example.org",
+        ] {
+            assert!(host_ok(ok), "{ok}");
+        }
+        for bad in [
+            "com", "", ".com", "a..b", "-a.com", "a-.com", "a.com.", "a b.com", "a/b.com",
+            "a:1.com", "ä.com",
+        ] {
+            assert!(!host_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn verdicts_parse_and_default_to_ask() {
         assert_eq!(
             parse_verdict(r#"{"decision":"allow","why":"fine"}"#).0,
@@ -481,6 +543,11 @@ mod tests {
         );
         assert_eq!(parse_verdict(r#"{"decision":"maybe"}"#).0, "ask");
         assert_eq!(parse_verdict("no json here").0, "ask");
+        assert_eq!(
+            parse_verdict("} x {").0,
+            "ask",
+            "a closing brace before the opening one must not panic"
+        );
         assert!(no_network("Error: Could not resolve host: example.com"));
         assert!(!no_network("all good"));
     }
@@ -574,11 +641,11 @@ mod tests {
         let long: String = (0..40).map(|i| format!("l{i}\n")).collect();
         let s = show("run", &json!({"lang": "r", "code": long}));
         assert!(
-            s.contains("    l29") && !s.contains("l30") && s.ends_with("\n    ..."),
+            s.contains("    l29") && !s.contains("l30") && s.ends_with("10 more lines not shown: the whole code is saved in the lab as this step's file"),
             "{s}"
         );
         let thirty: String = (0..30).map(|i| format!("l{i}\n")).collect();
-        assert!(!show("run", &json!({"code": thirty})).ends_with("..."));
+        assert!(!show("run", &json!({"code": thirty})).contains("not shown"));
         assert_eq!(
             show("install", &json!({"pkgs": ["a", "b"]})),
             r#"install ["a","b"]"#
@@ -673,12 +740,17 @@ mod tests {
                 .to_string();
             assert!(w.starts_with("unsure (runs other programs"), "{w}");
         }
+        // the project tools go ahead untainted, and are asked about once tainted
+        assert_eq!(check(&l, "licenses", &json!({"path": "."})), Ok(()));
         // once outside material looked like orders, the check model allows nothing by itself
         l.tainted.store(true, std::sync::atomic::Ordering::Relaxed);
         {
             let p = model_says("allow", "fine");
             let _c = Ctx::new("q", &p);
             assert!(check(&l, "run", &risky).is_err());
+            for t in ["db", "licenses", "vulns", "repos", "remember"] {
+                assert!(check(&l, t, &json!({})).is_err(), "{t}");
+            }
         }
         set_mode(None, None);
         let _ = std::fs::remove_dir_all(&l.dir);

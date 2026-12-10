@@ -324,7 +324,7 @@ pub fn start() -> Result<&'static Proxy, String> {
         let ca = if routes().is_empty() {
             None
         } else {
-            ca_bundle()
+            ca_bundle(&dir)
         };
         Ok(Proxy { port, sock, ca })
     })
@@ -335,6 +335,11 @@ pub fn start() -> Result<&'static Proxy, String> {
 /// The variables that send a program's traffic to the proxy on `port`: the usual four, Node's
 /// switch to honour them, and Java's system properties (Java reads none of the others).
 pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
+    proxy_vars_with(port, java_agent())
+}
+
+/// As proxy_vars, with the Java agent given.
+fn proxy_vars_with(port: u16, agent: Option<PathBuf>) -> Vec<(String, String)> {
     let url = format!("http://pacwiz:{}@127.0.0.1:{port}", secret());
     let mut v: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
         .iter()
@@ -349,7 +354,7 @@ pub fn proxy_vars(port: u16) -> Vec<(String, String)> {
     let mut java = format!("-Djava.net.preferIPv4Stack=true -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort={port} -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort={port}");
     // Java answers a proxy's password request over HTTPS only from an Authenticator: the agent
     // installs one (and trusts the proxy's certificate), where a JDK can build it
-    if let Some(a) = java_agent() {
+    if let Some(a) = agent {
         let a = a.display().to_string();
         java += &if a.contains(' ') {
             format!(" \"-javaagent:{a}\"")
@@ -576,16 +581,59 @@ pub fn local_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Addresses of private networks: the LAN, a tailnet or carrier NAT, unique-local IPv6, the
+/// benchmark range, multicast. Allowed sites live on the internet; one of these is reached only
+/// when the hosts setting names that address itself.
+pub fn private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_private()
+                || v.is_multicast()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                || o[0] == 0
+                || o[0] >= 240
+        }
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            let v4 = |hi: u16, lo: u16| {
+                std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
+            };
+            // an IPv4 address carried inside: mapped, compatible, NAT64 (64:ff9b::/96 and the
+            // local-use 64:ff9b:1::/48), 6to4 (2002::/16)
+            let compat = s[..6].iter().all(|x| *x == 0) && s[6] != 0;
+            let nat64 =
+                s[0] == 0x64 && s[1] == 0xff9b && (s[2..6].iter().all(|x| *x == 0) || s[2] == 1);
+            let inner = v.to_ipv4_mapped().or_else(|| {
+                if compat || nat64 {
+                    Some(v4(s[6], s[7]))
+                } else if s[0] == 0x2002 {
+                    Some(v4(s[1], s[2]))
+                } else {
+                    None
+                }
+            });
+            inner.is_some_and(|m| private_ip(IpAddr::V4(m)))
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfec0
+                || v.is_multicast()
+        }
+    }
+}
+
 /// Connect to an allowed host, never to this machine or a link-local address.
 fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     #[cfg(test)]
     if let Some(a) = *TEST_UP.lock().unwrap() {
         return TcpStream::connect_timeout(&a, Duration::from_secs(5));
     }
+    // a private address only when the hosts setting names that address itself
+    let literal = host.parse::<IpAddr>().is_ok();
     let addrs: Vec<_> = (host, port).to_socket_addrs()?.collect();
     let a = addrs
         .into_iter()
-        .find(|a| !local_ip(a.ip()))
+        .find(|a| !local_ip(a.ip()) && (literal || !private_ip(a.ip())))
         .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "a local address"))?;
     TcpStream::connect_timeout(&a, Duration::from_secs(20))
 }
@@ -713,9 +761,37 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
         {
             return;
         }
-        if pairs.is_empty() {
+        // a name on the https port: the first TLS record must name it (another name sent to the
+        // same address would reach a site that is not on the list, as CDNs serve many). An
+        // address sends no name, and other ports carry other protocols: those go as they are.
+        let check = port == 443 && host.parse::<IpAddr>().is_err();
+        if pairs.is_empty() && !check {
             let mut up = up;
             if up.write_all(&rest).is_ok() {
+                splice(c, Box::new(up), Swap::new(vec![]), vec![]);
+            }
+        } else if pairs.is_empty() {
+            let mut first = rest;
+            let mut b = [0u8; 4096];
+            while first.len() < 5
+                || first.len() < 5 + (usize::from(first[3]) << 8 | usize::from(first[4]))
+            {
+                if first.len() > 5 + 16384 || c.wait(Some(Duration::from_secs(20))).is_err() {
+                    return;
+                }
+                match c.read(&mut b) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => first.extend_from_slice(&b[..n]),
+                }
+            }
+            if !sni(&first).is_some_and(|n| same_host(&n, &host)) {
+                BLOCKED.lock().unwrap().push(format!(
+                    "{host} (its TLS connection named another site, or none)"
+                ));
+                return;
+            }
+            let mut up = up;
+            if up.write_all(&first).is_ok() {
                 splice(c, Box::new(up), Swap::new(vec![]), vec![]);
             }
         } else if let Err(e) = mitm(c, up, &host, &pairs, &ro) {
@@ -724,13 +800,33 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
     } else {
         // plain http: the request line in origin form, the rest as it came
         // the proxy's own header stays here: the site never sees the secret
+        // the Host the site sees is the host that was allowed (a different one would reach
+        // another site on the same address), and the connection carries this one request
+        let drop = [
+            "proxy-authorization:",
+            "host:",
+            "connection:",
+            "proxy-connection:",
+            "keep-alive:",
+        ];
         let body: String = h
             .split_once("\r\n")
             .map_or("", |x| x.1)
             .split_inclusive("\r\n")
-            .filter(|l| !l.to_ascii_lowercase().starts_with("proxy-authorization:"))
+            .filter(|l| {
+                let low = l.to_ascii_lowercase();
+                !drop.iter().any(|d| low.starts_with(d))
+            })
             .collect();
-        let mut first = format!("{method} {path} {ver}\r\n{body}").into_bytes();
+        let auth = match (host.contains(':'), port) {
+            (true, 80) => format!("[{host}]"),
+            (true, p) => format!("[{host}]:{p}"),
+            (false, 80) => host.clone(),
+            (false, p) => format!("{host}:{p}"),
+        };
+        let mut first =
+            format!("{method} {path} {ver}\r\nHost: {auth}\r\nConnection: close\r\n{body}")
+                .into_bytes();
         first.extend_from_slice(&rest);
         // never a real key over plain http (CWE-319): anyone on the path would read it. The
         // stand-in goes as it is, the site refuses it, and the code is told to use https.
@@ -759,7 +855,7 @@ fn splice(c: Box<dyn Conn>, s: Box<dyn Conn>, up: Swap, down: Vec<(Vec<u8>, Vec<
 }
 
 fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
-    // A stand-in split across reads more than 100 ms apart goes out unswapped; it
+    // a stand-in split across reads more than 100 ms apart goes out unswapped; it
     // is held only while the bytes so far could be its start
     let _ = from.wait(Some(Duration::from_millis(100)));
     let mut b = [0u8; 16384];
@@ -779,7 +875,7 @@ fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                let f = sw.flush();
+                let f = sw.idle();
                 if !f.is_empty() && to.write_all(&f).is_err() {
                     break;
                 }
@@ -794,73 +890,276 @@ fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
     to.end();
 }
 
-/// Replaces each `from` with its `to` in a stream, holding back a tail that could be the start
-/// of one. Every pair is the same length, so lengths in headers stay right.
+/// Replaces each `from` with its `to` in a stream. Every pair is the same length, so lengths in
+/// headers stay right.
+///
+/// Toward the server (`host` set), the stream is read as HTTP/1.x requests: each header block
+/// whole, then its body skipped exactly (Content-Length or chunked). A key goes only into a
+/// header block (never a body), only when the request is for `host` (one Host header naming it,
+/// an origin-form target), and a read-only key only into GET or HEAD without a method override
+/// or protocol switch. Anything that cannot be framed for sure (both Content-Length and
+/// Transfer-Encoding, a head over HEAD_MAX, an upgrade) ends key swapping for the connection.
 pub struct Swap {
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
-    held: Vec<u8>,
-    /// per pair: a read-only key, dropped once a request that writes starts
+    /// per pair: a read-only key (missing: may write)
     ro: Vec<bool>,
-    /// the last bytes seen, so a request line split across reads is still found
-    tail: Vec<u8>,
-    seen: bool,
+    /// the site the keys belong to; "" for replies, which are swapped as a plain stream
     host: String,
+    held: Vec<u8>,
+    pend: Vec<u8>,
+    state: State,
 }
 
-/// Methods that write. A request starts at the beginning of the stream or after a line end.
-const WRITES: [&[u8]; 4] = [b"POST ", b"PUT ", b"PATCH ", b"DELETE "];
+#[derive(Debug, Clone, PartialEq)]
+enum State {
+    Head,
+    /// bytes of body left
+    Body(u64),
+    Chunk(Chunk),
+    /// no more framing: bytes go as they are, without keys
+    Raw,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Chunk {
+    Size,
+    Data(u64),
+    DataEnd,
+    Trailer,
+}
 
 impl Swap {
     pub fn new(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Swap {
         Swap::guarded(pairs, vec![], "")
     }
 
-    /// Client to server: read-only keys (`ro`) are no longer put in once a request writes.
+    /// Client to server for `host`: read-only keys (`ro`) go only into requests that read.
     pub fn guarded(pairs: Vec<(Vec<u8>, Vec<u8>)>, ro: Vec<bool>, host: &str) -> Swap {
         Swap {
             pairs,
-            held: vec![],
             ro,
-            tail: vec![],
-            seen: false,
             host: host.to_string(),
+            held: vec![],
+            pend: vec![],
+            state: State::Head,
         }
-    }
-
-    /// Does a request that writes start in `look` (the tail of earlier bytes, then new ones)?
-    fn writes(&self, look: &[u8]) -> bool {
-        let starts = |r: &[u8]| WRITES.iter().any(|m| r.starts_with(m));
-        (!self.seen && starts(look))
-            || look
-                .iter()
-                .enumerate()
-                .any(|(i, &b)| b == b'\n' && starts(&look[i + 1..]))
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
-        if self.ro.iter().any(|&r| r) {
-            let mut look = std::mem::take(&mut self.tail);
-            look.extend_from_slice(data);
-            if self.writes(&look) {
-                // keep only the keys allowed to write; the rest go out as stand-ins
-                let keep: Vec<_> = self
-                    .pairs
-                    .drain(..)
-                    .zip(self.ro.drain(..))
-                    .filter(|(_, ro)| !ro)
-                    .collect();
-                (self.pairs, self.ro) = keep.into_iter().unzip();
-                WITHHELD.lock().unwrap().push(self.host.clone());
+        if self.host.is_empty() {
+            return self.stream(data);
+        }
+        self.pend.extend_from_slice(data);
+        let mut out = vec![];
+        loop {
+            match self.state.clone() {
+                State::Raw => {
+                    out.append(&mut self.pend);
+                    break;
+                }
+                State::Head => {
+                    let Some(e) = find(&self.pend, b"\r\n\r\n") else {
+                        if self.pend.len() > HEAD_MAX {
+                            self.state = State::Raw;
+                            continue;
+                        }
+                        break;
+                    };
+                    let head: Vec<u8> = self.pend.drain(..e + 4).collect();
+                    let (ro_ok, rw_ok, next) = self.judge(&head);
+                    out.extend(self.swap_head(&head, ro_ok, rw_ok));
+                    self.state = next;
+                }
+                State::Body(n) => {
+                    if self.pend.is_empty() {
+                        break;
+                    }
+                    let k = (n as usize).min(self.pend.len());
+                    out.extend(self.pend.drain(..k));
+                    let left = n - k as u64;
+                    self.state = if left == 0 {
+                        State::Head
+                    } else {
+                        State::Body(left)
+                    };
+                }
+                State::Chunk(c) => {
+                    if !self.chunk(c, &mut out) {
+                        break;
+                    }
+                }
             }
-            self.seen = true;
-            let n = look.len().saturating_sub(8);
-            self.tail = look.split_off(n);
         }
-        if self.pairs.is_empty() {
-            let mut out = std::mem::take(&mut self.held);
-            out.extend_from_slice(data);
-            return out;
+        out
+    }
+
+    /// One step of a chunked body; false when more bytes are needed.
+    fn chunk(&mut self, c: Chunk, out: &mut Vec<u8>) -> bool {
+        match c {
+            Chunk::Size | Chunk::DataEnd | Chunk::Trailer => {
+                let Some(e) = find(&self.pend, b"\r\n") else {
+                    if self.pend.len() > HEAD_MAX {
+                        self.state = State::Raw;
+                        return true;
+                    }
+                    return false;
+                };
+                let line: Vec<u8> = self.pend.drain(..e + 2).collect();
+                out.extend_from_slice(&line);
+                let text = String::from_utf8_lossy(&line[..e]).to_string();
+                self.state = match c {
+                    Chunk::Size => {
+                        let hex = text.split(';').next().unwrap_or("").trim();
+                        match u64::from_str_radix(hex, 16) {
+                            Ok(0) => State::Chunk(Chunk::Trailer),
+                            Ok(n) => State::Chunk(Chunk::Data(n)),
+                            Err(_) => State::Raw,
+                        }
+                    }
+                    Chunk::DataEnd if text.is_empty() => State::Chunk(Chunk::Size),
+                    Chunk::DataEnd => State::Raw,
+                    // trailer lines until an empty one ends the body
+                    _ if text.is_empty() => State::Head,
+                    _ => State::Chunk(Chunk::Trailer),
+                };
+                true
+            }
+            Chunk::Data(n) => {
+                if self.pend.is_empty() {
+                    return false;
+                }
+                let k = (n as usize).min(self.pend.len());
+                out.extend(self.pend.drain(..k));
+                let left = n - k as u64;
+                self.state = State::Chunk(if left == 0 {
+                    Chunk::DataEnd
+                } else {
+                    Chunk::Data(left)
+                });
+                true
+            }
         }
+    }
+
+    /// What a request head allows: read-only keys, keys that may write, and how its body is framed.
+    fn judge(&self, head: &[u8]) -> (bool, bool, State) {
+        let text = String::from_utf8_lossy(head);
+        // line ends other than CRLF can hide a header from this reading but not from a lenient
+        // server's: such a head gets no key
+        let bare = text.replace("\r\n", "").contains(['\r', '\n']);
+        let mut lines = text.split("\r\n");
+        let first = lines.next().unwrap_or("");
+        let mut p = first.split(' ');
+        let (m, t, v) = (
+            p.next().unwrap_or(""),
+            p.next().unwrap_or(""),
+            p.next().unwrap_or(""),
+        );
+        let well_formed = p.next().is_none()
+            && !m.is_empty()
+            && m.bytes().all(|c| c.is_ascii_uppercase())
+            && (v == "HTTP/1.1" || v == "HTTP/1.0");
+        if !well_formed {
+            return (false, false, State::Raw);
+        }
+        let (mut hosts, mut lens, mut te, mut upgrade, mut fold, mut over) =
+            (vec![], vec![], None, false, false, false);
+        for l in lines.filter(|l| !l.is_empty()) {
+            if l.starts_with([' ', '\t']) {
+                fold = true;
+                continue;
+            }
+            let Some((k, v)) = l.split_once(':') else {
+                fold = true;
+                continue;
+            };
+            if k.is_empty() || k.contains([' ', '\t']) {
+                fold = true;
+                continue;
+            }
+            let v = v.trim();
+            match k.to_ascii_lowercase().as_str() {
+                "host" => hosts.push(v.to_string()),
+                "content-length" => lens.push(v.to_string()),
+                "transfer-encoding" => te = Some(v.to_ascii_lowercase()),
+                "upgrade" => upgrade = true,
+                "x-http-method-override" | "x-http-method" | "x-method-override" => over = true,
+                _ => {}
+            }
+        }
+        // the body's framing, or none to trust (request smuggling: both, or several lengths)
+        let next = match (&te, lens.as_slice()) {
+            (Some(_), [_, ..]) => State::Raw,
+            (Some(te), []) if te == "chunked" => State::Chunk(Chunk::Size),
+            (Some(_), []) => State::Raw,
+            (None, []) => State::Head,
+            (None, [one]) => match one.parse::<u64>() {
+                Ok(0) => State::Head,
+                Ok(n) => State::Body(n),
+                Err(_) => State::Raw,
+            },
+            (None, [first, rest @ ..]) if rest.iter().all(|x| x == first) => {
+                first.parse::<u64>().map_or(State::Raw, |n| {
+                    if n == 0 {
+                        State::Head
+                    } else {
+                        State::Body(n)
+                    }
+                })
+            }
+            _ => State::Raw,
+        };
+        let next = if upgrade || m == "CONNECT" {
+            State::Raw
+        } else {
+            next
+        };
+        let for_host = hosts.len() == 1
+            && same_host(&hosts[0], &self.host)
+            && (t.starts_with('/') || t == "*")
+            && !fold
+            && !bare;
+        let reads = matches!(m, "GET" | "HEAD") && !over && !upgrade;
+        (for_host && reads, for_host, next)
+    }
+
+    /// A request head with the stand-ins it may carry replaced. A read-only key left out of a
+    /// request that writes is noted, so the model is told why.
+    fn swap_head(&self, head: &[u8], ro_ok: bool, rw_ok: bool) -> Vec<u8> {
+        let may = |k: usize| {
+            if self.ro.get(k).copied().unwrap_or(false) {
+                ro_ok
+            } else {
+                rw_ok
+            }
+        };
+        let mut out = Vec::with_capacity(head.len());
+        let mut i = 0;
+        let mut withheld = false;
+        'outer: while i < head.len() {
+            for (k, (f, t)) in self.pairs.iter().enumerate() {
+                if head[i..].starts_with(f) {
+                    if may(k) {
+                        out.extend_from_slice(t);
+                    } else {
+                        out.extend_from_slice(f);
+                        withheld |= rw_ok && !ro_ok;
+                    }
+                    i += f.len();
+                    continue 'outer;
+                }
+            }
+            out.push(head[i]);
+            i += 1;
+        }
+        if withheld {
+            WITHHELD.lock().unwrap().push(self.host.clone());
+        }
+        out
+    }
+
+    /// A reply: stand-ins replaced throughout, holding back a tail that could start one.
+    fn stream(&mut self, data: &[u8]) -> Vec<u8> {
         let mut buf = std::mem::take(&mut self.held);
         buf.extend_from_slice(data);
         let mut out = Vec::with_capacity(buf.len());
@@ -888,9 +1187,70 @@ impl Swap {
         out
     }
 
-    pub fn flush(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.held)
+    /// The stream is quiet for a moment: a reply's held tail goes out; a request head being
+    /// read stays held (sent early, its later lines could pass for a new request's).
+    pub fn idle(&mut self) -> Vec<u8> {
+        if self.host.is_empty() {
+            std::mem::take(&mut self.held)
+        } else {
+            vec![]
+        }
     }
+
+    /// The stream ended: everything held goes out as it is.
+    pub fn flush(&mut self) -> Vec<u8> {
+        let mut out = std::mem::take(&mut self.held);
+        out.append(&mut self.pend);
+        out
+    }
+}
+
+/// The longest request head pacwiz reads before deciding: past it, no key goes in.
+const HEAD_MAX: usize = 64 * 1024;
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+/// Does a Host header value (with or without a port) name `host`?
+fn same_host(v: &str, host: &str) -> bool {
+    let name = if let Some(r) = v.strip_prefix('[') {
+        r.split(']').next().unwrap_or("")
+    } else {
+        v.rsplit_once(':')
+            .filter(|(_, p)| p.parse::<u16>().is_ok())
+            .map_or(v, |x| x.0)
+    };
+    let norm = |s: &str| s.trim_end_matches('.').to_ascii_lowercase();
+    !name.is_empty() && norm(name) == norm(host)
+}
+
+/// The server name in a TLS ClientHello record, if it has one.
+fn sni(rec: &[u8]) -> Option<String> {
+    let u16at = |i: usize| -> Option<usize> {
+        Some(usize::from(*rec.get(i)?) << 8 | usize::from(*rec.get(i + 1)?))
+    };
+    // record: type 22 (handshake), version, length; handshake: type 1 (ClientHello), length
+    if *rec.first()? != 22 || *rec.get(5)? != 1 {
+        return None;
+    }
+    let mut i = 5 + 4 + 2 + 32;
+    i += 1 + usize::from(*rec.get(i)?); // session id
+    i += 2 + u16at(i)?; // cipher suites
+    i += 1 + usize::from(*rec.get(i)?); // compression
+    let end = (i + 2 + u16at(i)?).min(rec.len());
+    i += 2;
+    while i + 4 <= end {
+        let (kind, len) = (u16at(i)?, u16at(i + 2)?);
+        if kind == 0 {
+            // server_name: list length, then type 0 (host_name), length, name
+            let n = u16at(i + 7)?;
+            let name = rec.get(i + 9..i + 9 + n)?;
+            return std::str::from_utf8(name).ok().map(str::to_string);
+        }
+        i += 4 + len;
+    }
+    None
 }
 
 // ---- TLS for the hosts a key goes to ----
@@ -923,8 +1283,10 @@ fn ca() -> Result<&'static Ca, String> {
     .map_err(Clone::clone)
 }
 
-/// The system's CA bundle with this run's CA after it, in a file the sandbox can read.
-fn ca_bundle() -> Option<PathBuf> {
+/// The system's CA bundle with this run's CA after it, in a file the sandbox can read: in this
+/// run's proxy folder (0700, made new, removed with it by tidy), not under a name in the shared
+/// temporary folder that sandboxed code could take first or link elsewhere (CWE-377, CWE-59).
+fn ca_bundle(dir: &std::path::Path) -> Option<PathBuf> {
     let sys = [
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/pki/tls/certs/ca-bundle.crt",
@@ -938,8 +1300,13 @@ fn ca_bundle() -> Option<PathBuf> {
         return None;
     };
     let ca = ca().ok()?;
-    let p = std::env::temp_dir().join(format!("pacwiz-ca-{}.pem", std::process::id()));
-    std::fs::write(&p, format!("{sys}\n{}", ca.pem)).ok()?;
+    let p = dir.join("ca.pem");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)
+        .ok()?;
+    std::io::Write::write_all(&mut f, format!("{sys}\n{}", ca.pem).as_bytes()).ok()?;
     Some(p)
 }
 
@@ -1050,7 +1417,7 @@ fn pump(from: &mut dyn Read, to: &mut dyn Write, sw: &mut Swap) -> Option<bool> 
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
             ) =>
         {
-            let f = sw.flush();
+            let f = sw.idle();
             if !f.is_empty() {
                 to.write_all(&f).and_then(|_| to.flush()).ok()?;
             }
@@ -1087,7 +1454,16 @@ pub fn relay(args: &[std::ffi::OsString]) -> Result<i32, String> {
         }
     });
     let mut cmd = std::process::Command::new(prog);
-    cmd.args(&args[i + 2..]).envs(proxy_vars(port));
+    // the relay's port, and the Java agent pacwiz already chose outside (in here its folder may
+    // not be visible, nor writable to build one)
+    let agent = std::env::var("JAVA_TOOL_OPTIONS").ok().and_then(|j| {
+        let at = j.find("-javaagent:")? + "-javaagent:".len();
+        let rest = &j[at..];
+        let end = rest.find(".jar").map(|e| e + 4)?;
+        Some(rest[..end].to_string())
+    });
+    cmd.args(&args[i + 2..])
+        .envs(proxy_vars_with(port, agent.map(PathBuf::from)));
     let st = cmd
         .status()
         .map_err(|e| format!("{}: {e}", prog.to_string_lossy()))?;
@@ -1245,30 +1621,125 @@ mod tests {
         };
         // a read gets the key
         assert!(run(
-            &[b"GET /x HTTP/1.1\r\nAuthorization: pacwiz0123\r\n\r\n"],
+            &[b"GET /x HTTP/1.1\r\nHost: api.example\r\nAuthorization: pacwiz0123\r\n\r\n"],
             true
         )
         .contains("SECRETKEY9"));
         // a write does not, from its first byte
         let w = run(
-            &[b"POST /x HTTP/1.1\r\nAuthorization: pacwiz0123\r\n\r\nbody"],
+            &[b"POST /x HTTP/1.1\r\nHost: api.example\r\nAuthorization: pacwiz0123\r\n\r\nbody"],
             true,
         );
         assert!(!w.contains("SECRETKEY9") && w.contains("pacwiz0123"));
         // a read, then a write on the same connection, the method split across two reads
         let gw = run(
             &[
-                b"GET / HTTP/1.1\r\nA: pacwiz0123\r\n\r\n",
-                b"GET /b HTTP/1.1\r\n\r\nPA",
-                b"TCH /c HTTP/1.1\r\nA: pacwiz0123\r\n\r\n",
+                b"GET / HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n",
+                b"GET /b HTTP/1.1\r\nHost: api.example\r\n\r\nPA",
+                b"TCH /c HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n",
             ],
             true,
         );
         assert_eq!(gw.matches("SECRETKEY9").count(), 1, "{gw}");
         // a key allowed to write keeps going in
+        assert!(run(
+            &[b"DELETE /x HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        // the very first method split across two reads is still a write (CWE-863)
+        assert!(!run(
+            &[
+                b"PO",
+                b"ST /x HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"
+            ],
+            true
+        )
+        .contains("SECRETKEY9"));
+        assert!(!run(
+            &[
+                b"P",
+                b"OS",
+                b"T /x HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"
+            ],
+            true
+        )
+        .contains("SECRETKEY9"));
+        // a WebSocket upgrade can write once open
+        assert!(!run(&[b"GET /ws HTTP/1.1\r\nHost: api.example\r\nUpgrade: websocket\r\nA: pacwiz0123\r\n\r\n"], true).contains("SECRETKEY9"));
+        // the key goes only to the host it belongs to, named before it in that request
+        assert!(!run(
+            &[b"GET /x HTTP/1.1\r\nHost: other.example\r\nA: pacwiz0123\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        // the whole header block is read first: Host may come after the key's header (Java's order)
+        assert!(run(
+            &[b"GET /x HTTP/1.1\r\nA: pacwiz0123\r\nHost: api.example\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        // two Host headers, or none, put no key in
+        assert!(!run(
+            &[b"GET /x HTTP/1.1\r\nHost: api.example\r\nHost: other.example\r\nA: pacwiz0123\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        assert!(!run(&[b"GET /x HTTP/1.1\r\nA: pacwiz0123\r\n\r\n"], false).contains("SECRETKEY9"));
+        // a head split across many reads is still read whole
+        let bits: Vec<&[u8]> = b"GET /x HTTP/1.1\r\nA: pacwiz0123\r\nHost: api.example\r\n\r\n"
+            .chunks(3)
+            .collect();
+        assert!(run(&bits, false).contains("SECRETKEY9"));
+        // a body is skipped by its length: a request in it, or a Host line, is not a head
+        let body = b"GET / HTTP/1.1\r\nHost: api.example\r\nContent-Length: 60\r\n\r\n\r\nGET / HTTP/1.1\r\nHost: api.example\r\nX: pacwiz0123\r\n\r\n123456789012";
         assert!(
-            run(&[b"DELETE /x HTTP/1.1\r\nA: pacwiz0123\r\n\r\n"], false).contains("SECRETKEY9")
+            !run(&[&body[..]], false).contains("SECRETKEY9"),
+            "no key in a body"
         );
+        let piped = b"GET / HTTP/1.1\r\nHost: api.example\r\nContent-Length: 3\r\n\r\nxyzDELETE /r HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n";
+        assert!(
+            !run(&[&piped[..]], true).contains("SECRETKEY9"),
+            "the DELETE after a body is a write"
+        );
+        assert!(
+            run(&[&piped[..]], false).contains("SECRETKEY9"),
+            "and gets a key that may write"
+        );
+        let chunked = b"POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET /n HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n";
+        assert!(
+            run(&[&chunked[..]], true).contains("SECRETKEY9"),
+            "chunked bodies are framed"
+        );
+        // ambiguous framing ends keys for the connection
+        let both = b"POST / HTTP/1.1\r\nHost: api.example\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nGET / HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n";
+        assert!(!run(&[&both[..]], false).contains("SECRETKEY9"));
+        // the target names the host the server uses: absolute form gets no key
+        assert!(!run(
+            &[b"GET https://evil.example/ HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        // a bare LF or a method override gets no key
+        assert!(!run(&[b"GET / HTTP/1.1\r\nX: a\nHost: evil.example\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"], false).contains("SECRETKEY9"));
+        assert!(!run(&[b"GET / HTTP/1.1\r\nHost: api.example\r\nX-HTTP-Method-Override: DELETE\r\nA: pacwiz0123\r\n\r\n"], true).contains("SECRETKEY9"));
+        // a quiet moment does not send a head half read
+        let mut s = Swap::guarded(pair(), vec![false], "api.example");
+        let mut out = s.feed(b"GET / HTTP/1.1\r\nHost: evil.example\r\n");
+        out.extend(s.idle());
+        assert!(out.is_empty(), "held while the head is incomplete");
+        out.extend(s.feed(b"X: y\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n"));
+        assert!(
+            !String::from_utf8_lossy(&out).contains("SECRETKEY9"),
+            "two Host headers: no key"
+        );
+        assert!(run(
+            &[b"GET /x HTTP/1.1\r\nHost: API.Example.:443\r\nA: pacwiz0123\r\n\r\n"],
+            false
+        )
+        .contains("SECRETKEY9"));
+        let two = run(&[b"GET /a HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\nGET /b HTTP/1.1\r\nHost: other.example\r\nA: pacwiz0123\r\n\r\n"], false);
+        assert_eq!(two.matches("SECRETKEY9").count(), 1, "{two}");
         assert!(take_withheld().contains(&"api.example".to_string()));
         let keys = vec![("K".to_string(), "abcdefghijklmnop".to_string())];
         let r = parse_routes("K:write=a.example", &keys);
@@ -1385,14 +1856,20 @@ mod tests {
             }
         }));
         let (mut c, t) = through_proxy();
-        c.write_all(format!("CONNECT echo.example:443 HTTP/1.1\r\n{}\r\nEARLY", auth()).as_bytes())
-            .unwrap();
-        let mut got = vec![0u8; 39 + 5];
+        let hi = hello("echo.example");
+        let mut req = format!("CONNECT echo.example:443 HTTP/1.1\r\n{}\r\n", auth()).into_bytes();
+        req.extend_from_slice(&hi);
+        c.write_all(&req).unwrap();
+        let mut got = vec![0u8; 39 + hi.len()];
         c.read_exact(&mut got).unwrap();
         assert_eq!(
-            &got[..],
-            &b"HTTP/1.1 200 Connection established\r\n\r\nEARLY"[..],
-            "bytes sent with the CONNECT go on"
+            &got[..39],
+            &b"HTTP/1.1 200 Connection established\r\n\r\n"[..]
+        );
+        assert_eq!(
+            &got[39..],
+            &hi[..],
+            "the ClientHello sent with the CONNECT goes on"
         );
         c.write_all(b"more").unwrap();
         let mut b = [0u8; 4];
@@ -1402,6 +1879,92 @@ mod tests {
         assert_eq!(answer(&mut c), "", "the end of one side ends the other");
         t.join().unwrap();
         *TEST_UP.lock().unwrap() = None;
+    }
+
+    /// A minimal TLS ClientHello naming `name`.
+    fn hello(name: &str) -> Vec<u8> {
+        let n = name.len();
+        let mut ext = vec![0, 0];
+        ext.extend_from_slice(&((n + 5) as u16).to_be_bytes());
+        ext.extend_from_slice(&((n + 3) as u16).to_be_bytes());
+        ext.push(0);
+        ext.extend_from_slice(&(n as u16).to_be_bytes());
+        ext.extend_from_slice(name.as_bytes());
+        let mut body = vec![3, 3];
+        body.extend_from_slice(&[0u8; 32]);
+        body.extend_from_slice(&[0, 0, 2, 0x13, 0x01, 1, 0]);
+        body.extend_from_slice(&(ext.len() as u16).to_be_bytes());
+        body.extend_from_slice(&ext);
+        let mut hs = vec![1, 0];
+        hs.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        hs.extend_from_slice(&body);
+        let mut rec = vec![22, 3, 1];
+        rec.extend_from_slice(&(hs.len() as u16).to_be_bytes());
+        rec.extend_from_slice(&hs);
+        rec
+    }
+
+    #[test]
+    fn a_tunnel_must_name_the_allowed_site() {
+        assert_eq!(sni(&hello("a.example")).as_deref(), Some("a.example"));
+        assert_eq!(sni(b"GET / HTTP/1.1\r\n"), None);
+        assert_eq!(sni(&hello("a.example")[..20]), None, "cut short");
+        assert!(same_host("A.Example.:443", "a.example") && same_host("[::1]:8", "::1"));
+        assert!(!same_host("b.example", "a.example") && !same_host("", "a.example"));
+        let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_HOSTS.lock().unwrap().push("front.example".into());
+        for first in [
+            hello("hidden.example"),
+            b"not tls at all, just bytes\r\n".to_vec(),
+        ] {
+            *TEST_UP.lock().unwrap() = Some(upstream(|mut c| {
+                let mut b = [0u8; 64];
+                let _ = c.read(&mut b);
+            }));
+            let (mut c, t) = through_proxy();
+            let mut req =
+                format!("CONNECT front.example:443 HTTP/1.1\r\n{}\r\n", auth()).into_bytes();
+            req.extend_from_slice(&first);
+            c.write_all(&req).unwrap();
+            let got = answer(&mut c);
+            assert_eq!(
+                got, "HTTP/1.1 200 Connection established\r\n\r\n",
+                "nothing came back through"
+            );
+            t.join().unwrap();
+        }
+        // (what was blocked is a list other tests take from too: the closed tunnel is the check)
+        *TEST_UP.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn private_networks_are_not_on_the_way() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for p in [
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "100.100.100.200",
+            "198.18.0.1",
+            "224.0.0.1",
+            "0.1.2.3",
+            "fd12::1",
+            "fc00::1",
+            "ff02::1",
+            "::ffff:192.168.0.1",
+        ] {
+            assert!(private_ip(ip(p)), "{p}");
+        }
+        for p in [
+            "93.184.215.14",
+            "8.8.8.8",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2606:4700::6810:84e5",
+        ] {
+            assert!(!private_ip(ip(p)), "{p}");
+        }
     }
 
     #[test]
@@ -1422,7 +1985,7 @@ mod tests {
             let (mut c, t) = through_proxy();
             c.write_all(
                 format!(
-                    "GET {target} HTTP/1.1\r\nHost: web.example\r\n{}\r\n",
+                    "GET {target} HTTP/1.1\r\nHost: other.example\r\nConnection: keep-alive\r\n{}\r\n",
                     auth()
                 )
                 .as_bytes(),
@@ -1434,7 +1997,8 @@ mod tests {
             let h = rx.recv_timeout(Duration::from_secs(20)).unwrap();
             assert_eq!(
                 h,
-                format!("GET {path} HTTP/1.1\r\nHost: web.example\r\n\r\n")
+                format!("GET {path} HTTP/1.1\r\nHost: web.example\r\nConnection: close\r\n\r\n"),
+                "the Host is the allowed site's, and the connection carries one request"
             );
             t.join().unwrap();
         }
@@ -1716,13 +2280,17 @@ mod tests {
         assert!(e
             .iter()
             .any(|(k, v)| k == "HTTPS_PROXY" && v.ends_with("@127.0.0.1:5")));
-        if let Some(p) = ca_bundle() {
+        let d = crate::sys::private_temp_dir("pacwiz-test-ca").unwrap();
+        if let Some(p) = ca_bundle(&d) {
+            assert!(p.starts_with(&d), "in the proxy's own folder");
             let t = std::fs::read_to_string(&p).unwrap();
             assert!(
                 t.trim_end().ends_with(ca().unwrap().pem.trim_end()),
                 "the run's CA after the system's"
             );
+            assert!(ca_bundle(&d).is_none(), "made new, never written through");
         }
+        let _ = std::fs::remove_dir_all(&d);
         assert_eq!(
             host_port("::1", 80),
             ("::1".into(), 80),

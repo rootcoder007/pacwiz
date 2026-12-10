@@ -36,9 +36,26 @@ pub struct Env {
     pub node_pkgs: BTreeMap<String, String>,
     /// (step, language, code)
     pub steps: Vec<(u64, String, String)>,
+    /// package lines of the record that are no package name and version, left out
+    pub skipped: Vec<String>,
 }
 
-/// What the lab's steps loaded, from its log.
+/// A version as package managers write them; anything else came from a forged record.
+fn ver_ok(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 64
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+_~".contains(&c))
+}
+
+/// Single-quoted for sh.
+fn sq(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// What the lab's steps loaded, from its log. The log is in the lab, which the model's code can
+/// write: languages, names and versions are checked before they go into run.sh, a Dockerfile or
+/// requirements.txt, and what fails is left out.
 pub fn read(log: &str) -> Env {
     let mut e = Env::default();
     for v in log
@@ -48,7 +65,15 @@ pub fn read(log: &str) -> Env {
         if v["tool"] != "run" {
             continue;
         }
-        let lang = v["input"]["lang"].as_str().unwrap_or("r").to_string();
+        let lang = match v["input"]["lang"].as_str().unwrap_or("r") {
+            "" => "r",
+            l => l,
+        }
+        .to_string();
+        if !crate::poly::LANGS.contains(&lang.as_str()) {
+            e.skipped.push(format!("a step in the language {lang:?}"));
+            continue;
+        }
         if let Some(code) = v["input"]["code"].as_str() {
             e.steps.push((
                 v["step"].as_u64().unwrap_or(0),
@@ -69,6 +94,17 @@ pub fn read(log: &str) -> Env {
                 continue;
             };
             let (name, ver) = (name.trim().to_string(), ver.trim().to_string());
+            let named = match (lang.as_str(), name.as_str()) {
+                ("r", "R") | ("python", "Python") | ("node" | "typescript", "node") => true,
+                ("r", n) => crate::lab::valid_pkg(n),
+                ("python", n) => crate::poly::valid_pypi(n),
+                ("node" | "typescript", n) => crate::poly::valid_npm(n) && !n[1..].contains('@'),
+                _ => true,
+            };
+            if !named || !ver_ok(ver.trim_start_matches('v')) {
+                e.skipped.push(p.to_string());
+                continue;
+            }
             match (lang.as_str(), name.as_str()) {
                 ("r", "R") => e.r = Some(ver),
                 ("r", n) if R_BASE.contains(&n) => {}
@@ -126,11 +162,17 @@ pub fn files(e: &Env, lab: &str) -> Vec<(String, String)> {
         ));
     }
     if !e.py_pkgs.is_empty() {
-        let r: String = e
+        let mut r: String = e
             .py_pkgs
             .iter()
             .map(|(n, v)| format!("{n}=={v}\n"))
             .collect();
+        // {:?} keeps a forged line on one comment line
+        for x in &e.skipped {
+            r.push_str(&format!(
+                "# left out of the lab's record, not a package and version: {x:?}\n"
+            ));
+        }
         out.push(("requirements.txt".into(), r));
     }
     if !e.node_pkgs.is_empty() {
@@ -155,7 +197,12 @@ pub fn files(e: &Env, lab: &str) -> Vec<(String, String)> {
             "node" => format!("node {f}"),
             "typescript" => format!("node --experimental-strip-types {f}"),
             "r" => format!("Rscript {f}"),
-            other => format!("echo \"step {n} ({other}): run {f} with its own toolchain\""),
+            other => format!(
+                "echo {}",
+                sq(&format!(
+                    "step {n} ({other}): run {f} with its own toolchain"
+                ))
+            ),
         };
         run.push_str(&format!("echo \"== step {n}\"\n{cmd} || echo \"(step {n} failed when it ran too, or fails here)\"\necho\n"));
     }
@@ -165,7 +212,9 @@ pub fn files(e: &Env, lab: &str) -> Vec<(String, String)> {
     }
     let mut d = format!(
         "# The environment of pacwiz lab {lab}: the same R and the same package versions.\n#   docker build -t lab . && docker run --rm lab\nFROM rocker/r-ver:{}\nWORKDIR /lab\n",
-        e.r.clone().unwrap_or_else(|| "latest".into())
+        e.r.clone()
+            .filter(|v| ver_ok(v))
+            .unwrap_or_else(|| "latest".into())
     );
     let mut apt = vec![];
     if e.python.is_some() || !e.py_pkgs.is_empty() {
@@ -221,6 +270,12 @@ pub fn files(e: &Env, lab: &str) -> Vec<(String, String)> {
     {
         readme.push_str("\nSteps in Rust, Go, Ruby or Java are copied, but their dependencies are not pinned here.\n");
     }
+    if !e.skipped.is_empty() {
+        readme.push_str("\nLeft out, as the lab's record did not name a language, package or version in it:\n\n");
+        for x in &e.skipped {
+            readme.push_str(&format!("- {x:?}\n"));
+        }
+    }
     out.push(("README.md".into(), readme));
     out
 }
@@ -235,16 +290,14 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
     } else {
         home.join("labs").join(lab)
     };
-    let log =
-        fs::read_to_string(dir.join("log.jsonl")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let log = crate::lab::read_lab_file(&dir, &dir.join("log.jsonl"), crate::lab::LOG_MAX)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let id = dir
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let out = args
-        .get(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dir.join("export"));
+    let named = args.get(1).map(PathBuf::from);
+    let out = named.clone().unwrap_or_else(|| dir.join("export"));
     let e = read(&log);
     if e.steps.is_empty() {
         return Err(format!("lab {id} ran no code: nothing to export"));
@@ -252,10 +305,18 @@ pub fn cli(home: &Path, args: &[String]) -> Result<String, String> {
     let fs_ = files(&e, &id);
     for (name, text) in &fs_ {
         let p = out.join(name);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+        let w = if named.is_some() {
+            // a folder you named: made as asked, but no link below it is followed and nothing
+            // already there is deleted
+            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            crate::lab::make_dirs(&out, p.parent().unwrap_or(&out))
+                .and_then(|_| crate::lab::write_under(&out, &p, text))
+        } else {
+            // LAB/export is in the lab: not through a link the model's code put there
+            crate::lab::make_dirs(&dir, p.parent().unwrap_or(&out))
+                .and_then(|_| crate::lab::write_lab_file(&dir, &p, text))
+        };
+        w.map_err(|e| format!("{}: {e}", p.display()))?;
     }
     Ok(format!(
         "{}: {} steps, {} R, {} Python and {} Node packages pinned\n  docker build -t lab {} && docker run --rm lab",
@@ -302,5 +363,25 @@ mod tests {
                 && f["run.sh"].contains("python3 steps/003.py")
         );
         assert_eq!(f["steps/004.mjs"], "import lp from \"left-pad\"");
+    }
+
+    #[test]
+    fn a_forged_record_does_not_reach_run_sh_or_the_pins() {
+        let log = r#"{"input":{"code":"x","lang":"x\"; rm -rf ~; echo \""},"pkgs":[],"status":0,"step":1,"tool":"run"}
+{"input":{"code":"import a","lang":"python"},"pkgs":["Python 3.13.1","--index-url x","numpy 2.3.1","evil 1;rm"],"status":0,"step":2,"tool":"run"}
+{"input":{"code":"cat(1)"},"pkgs":["R 4.6.2; RUN curl x","MASS 7.3-65"],"status":0,"step":3,"tool":"run"}"#;
+        let e = read(log);
+        assert_eq!(e.steps.len(), 2, "the forged language is no step");
+        let f: BTreeMap<String, String> = files(&e, "L").into_iter().collect();
+        assert!(!f["run.sh"].contains("rm -rf"), "{}", f["run.sh"]);
+        let req = &f["requirements.txt"];
+        assert!(req.starts_with("numpy==2.3.1\n"), "{req}");
+        assert!(
+            req.lines()
+                .all(|l| l.starts_with('#') || l == "numpy==2.3.1"),
+            "{req}"
+        );
+        assert!(f["Dockerfile"].contains("FROM rocker/r-ver:latest\n"));
+        assert!(!f["Dockerfile"].contains("curl"));
     }
 }

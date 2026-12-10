@@ -9,12 +9,17 @@
 //! server named as the reason.
 
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// The longest line a server may send: past it the server is dropped (CWE-400). With the
+/// channel of QUEUE lines, at most 64 MiB of a server waits in pacwiz.
+const LINE_MAX: u64 = 4 << 20;
+const QUEUE: usize = 16;
 
 pub fn path(home: &Path) -> PathBuf {
     home.join("mcp.json")
@@ -164,34 +169,23 @@ impl Server {
         if let Some(a) = spec["args"].as_array() {
             c.args(a.iter().filter_map(Value::as_str));
         }
-        if let Some(e) = spec["env"].as_object() {
+        // pacwiz's own provider keys and anything else secret in its environment stay with
+        // pacwiz: the server gets the variables its own config gives it (CWE-526)
+        let own = spec["env"].as_object();
+        for (k, _) in std::env::vars_os() {
+            let k = k.to_string_lossy();
+            let secret =
+                crate::secrets::NAMES.contains(&k.as_ref()) || crate::sandbox::secretish(&k);
+            if secret && !own.is_some_and(|o| o.contains_key(k.as_ref())) {
+                c.env_remove(k.as_ref());
+            }
+        }
+        if let Some(e) = own {
             for (k, v) in e {
                 c.env(k, v.as_str().unwrap_or(""));
             }
         }
-        let mut child = c
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("{cmd}: {e}"))?;
-        let stdin = child.stdin.take().ok_or("no stdin")?;
-        let out = child.stdout.take().ok_or("no stdout")?;
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            for l in BufReader::new(out).lines().map_while(Result::ok) {
-                if tx.send(l).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut s = Server {
-            child,
-            stdin,
-            lines: rx,
-            id: 0,
-            tools: vec![],
-        };
+        let mut s = Server::spawn(c)?;
         s.rpc(
             "initialize",
             json!({"protocolVersion": "2025-06-18", "capabilities": {},
@@ -202,6 +196,42 @@ impl Server {
         s.tools = t["tools"].as_array().cloned().unwrap_or_default();
         let _ = name;
         Ok(s)
+    }
+
+    fn spawn(mut c: Command) -> Result<Server, String> {
+        let cmd = c.get_program().to_string_lossy().into_owned();
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{cmd}: {e}"))?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
+        let out = child.stdout.take().ok_or("no stdout")?;
+        // bounded: a server that floods is held back by its pipe, not by pacwiz's memory
+        let (tx, rx) = sync_channel(QUEUE);
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(out);
+            loop {
+                let mut b = Vec::new();
+                match (&mut r).take(LINE_MAX + 1).read_until(b'\n', &mut b) {
+                    Ok(0) | Err(_) => break,
+                    // a line longer than any answer: the server is dropped (the channel closes)
+                    _ if b.len() as u64 > LINE_MAX => break,
+                    _ => {}
+                }
+                if tx.send(String::from_utf8_lossy(&b).into_owned()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Server {
+            child,
+            stdin,
+            lines: rx,
+            id: 0,
+            tools: vec![],
+        })
     }
 
     fn send(&mut self, v: &Value) -> Result<(), String> {
@@ -226,11 +256,35 @@ impl Server {
         } else {
             Duration::from_secs(20)
         };
+        self.wait(id, method, wait)
+    }
+
+    /// The answer to request `id`, within `wait` in all: notifications in between do not
+    /// extend it (CWE-835), and Ctrl-C stops waiting.
+    fn wait(&mut self, id: u64, method: &str, wait: Duration) -> Result<Value, String> {
+        let end = Instant::now() + wait;
         loop {
-            let l = self
+            if crate::tasks::stopped() {
+                return Err(format!("stopped waiting for {method}"));
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("no answer to {method}"));
+            }
+            let l = match self
                 .lines
-                .recv_timeout(wait)
-                .map_err(|_| format!("no answer to {method}"))?;
+                .recv_timeout(left.min(Duration::from_millis(200)))
+            {
+                Ok(l) => l,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = self.child.kill();
+                    return Err(format!(
+                        "the server closed its output, or sent a line over {} MiB, while answering {method}",
+                        LINE_MAX >> 20
+                    ));
+                }
+            };
             let Ok(v) = serde_json::from_str::<Value>(&l) else {
                 continue;
             };
@@ -395,6 +449,35 @@ mod tests {
             .unwrap_err()
             .contains("rea, sculta"));
         std::fs::remove_dir_all(&h).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> Server {
+        let mut c = Command::new("sh");
+        c.args(["-c", script]);
+        Server::spawn(c).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_deadline_per_call_and_no_endless_lines() {
+        // notifications every 100 ms used to restart the wait each time
+        let mut s =
+            sh("while :; do echo '{\"jsonrpc\":\"2.0\",\"method\":\"n\"}'; sleep 0.1; done");
+        let t = Instant::now();
+        assert!(s.wait(1, "x", Duration::from_secs(1)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // a line past LINE_MAX drops the server instead of growing without end
+        let mut s = sh("head -c 5000000 /dev/zero | tr '\\0' a; sleep 30");
+        let t = Instant::now();
+        let e = s.wait(1, "x", Duration::from_secs(20)).unwrap_err();
+        assert!(
+            e.contains("MiB") && t.elapsed() < Duration::from_secs(15),
+            "{e}"
+        );
+        // the answer itself still arrives
+        let mut s = sh("echo '{\"jsonrpc\":\"2.0\",\"method\":\"n\"}'; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":7}'; sleep 5");
+        assert_eq!(s.wait(1, "x", Duration::from_secs(5)).unwrap(), json!(7));
     }
 
     #[test]

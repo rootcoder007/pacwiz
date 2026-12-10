@@ -125,7 +125,7 @@ pub fn rpath(p: &Path) -> String {
 }
 
 fn kill_tree(pid: u32) {
-    // Process group kill on unix; on Windows only the R process dies, children may linger.
+    // process group kill on unix; on Windows only the R process dies, children may linger.
     #[cfg(unix)]
     let _ = Command::new("kill")
         .args(["-s", "KILL", "--", &format!("-{pid}")])
@@ -136,9 +136,126 @@ fn kill_tree(pid: u32) {
         .status();
 }
 
+/// What a child printed: the first and the last max/2 bytes and how many were dropped between,
+/// so a program that prints without end cannot fill memory (CWE-400).
+struct Keep {
+    max: usize,
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    cut: usize,
+}
+
+impl Keep {
+    fn new(max: usize) -> Keep {
+        Keep {
+            max,
+            head: vec![],
+            tail: Default::default(),
+            cut: 0,
+        }
+    }
+
+    fn push(&mut self, b: &[u8]) {
+        let n = (self.max / 2).saturating_sub(self.head.len()).min(b.len());
+        self.head.extend_from_slice(&b[..n]);
+        self.tail.extend(&b[n..]);
+        let over = self.tail.len().saturating_sub(self.max / 2);
+        self.tail.drain(..over);
+        self.cut += over;
+    }
+
+    /// The text clip() would give for the whole output.
+    fn text(&mut self) -> String {
+        let mut h = std::mem::take(&mut self.head);
+        let t = self.tail.make_contiguous();
+        if self.cut == 0 {
+            h.extend_from_slice(t);
+            return String::from_utf8_lossy(&h).into_owned();
+        }
+        // as clip(): the cuts move outwards to character boundaries
+        let lead = h
+            .iter()
+            .rposition(|c| c & 0xC0 != 0x80)
+            .filter(|&i| h.len() - i < 4);
+        if let Some(i) = lead {
+            let w = match h[i] {
+                c if c >= 0xF0 => 4,
+                c if c >= 0xE0 => 3,
+                c if c >= 0xC0 => 2,
+                _ => 1,
+            };
+            if h.len() - i < w {
+                h.truncate(i);
+            }
+        }
+        let skip = t.iter().take(3).take_while(|&&c| c & 0xC0 == 0x80).count();
+        let cut = self.cut + (self.max / 2 - h.len()) + skip;
+        format!(
+            "{}\n[... {cut} bytes cut ...]\n{}",
+            String::from_utf8_lossy(&h),
+            String::from_utf8_lossy(&t[skip..])
+        )
+    }
+}
+
+/// Longest stderr line echoed live; the rest of a longer one is still kept in the output.
+const LINE: usize = 2_000;
+
+/// Read a child's pipe to its end into `keep`; with `live`, echo the lines it passes as they come.
+fn pump(mut r: impl Read, keep: &std::sync::Mutex<Keep>, live: Option<fn(&str) -> bool>) {
+    let mut buf = [0u8; 16 << 10];
+    let mut line = Vec::new();
+    let echo = |l: &[u8], f: fn(&str) -> bool| {
+        let l = String::from_utf8_lossy(l);
+        if f(&l) {
+            eprintln!(
+                "    | {}",
+                crate::guard::term(l.trim_end_matches(['\n', '\r']))
+            );
+        }
+    };
+    loop {
+        let n = match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        if let Ok(mut k) = keep.lock() {
+            k.push(&buf[..n]);
+        }
+        if let Some(f) = live {
+            for &c in &buf[..n] {
+                if c == b'\n' {
+                    echo(&line, f);
+                    line.clear();
+                } else if line.len() < LINE {
+                    line.push(c);
+                }
+            }
+        }
+    }
+    if let (Some(f), false) = (live, line.is_empty()) {
+        echo(&line, f);
+    }
+}
+
 /// Run a command with a wall-clock limit; stdout/stderr read on threads so pipes never block.
 pub fn exec(cmd: &mut Command, limit: Duration) -> io::Result<Out> {
     exec_live(cmd, limit, None)
+}
+
+/// How long the pipes may stay open after the program ended (a background process holding them).
+const DRAIN: Duration = Duration::from_secs(3);
+
+/// As exec, for a program whose whole output is read (JSON from cargo metadata): kept up to `max`.
+pub fn exec_max(cmd: &mut Command, limit: Duration, max: usize) -> io::Result<Out> {
+    run_kept(cmd, limit, None, max, None)
+}
+
+/// As exec, with `input` on the program's stdin (text that must not be read as an option).
+pub fn exec_input(cmd: &mut Command, limit: Duration, input: &str) -> io::Result<Out> {
+    run_kept(cmd, limit, None, CUT, Some(input.as_bytes().to_vec()))
 }
 
 /// As exec, and echo stderr lines that pass `live` to our stderr as they arrive (progress).
@@ -147,52 +264,72 @@ pub fn exec_live(
     limit: Duration,
     live: Option<fn(&str) -> bool>,
 ) -> io::Result<Out> {
+    run_kept(cmd, limit, live, CUT, None)
+}
+
+fn run_kept(
+    cmd: &mut Command,
+    limit: Duration,
+    live: Option<fn(&str) -> bool>,
+    max: usize,
+    input: Option<Vec<u8>>,
+) -> io::Result<Out> {
+    use std::sync::{Arc, Mutex};
     // inside the sandbox when a model tool call is in progress (see sandbox.rs)
     let mut wrapped = crate::sandbox::wrap(cmd).map_err(io::Error::other)?;
     let cmd = &mut wrapped;
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    // a session of its own: no controlling terminal (TIOCSTI on macOS types into it), and as
+    // its leader also a process group of its own, which kill_tree kills whole
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        // the C library's own (the libc crate is a Linux-only dependency here)
+        unsafe extern "C" {
+            fn setsid() -> i32;
+        }
+        // SAFETY: setsid is async-signal-safe and touches no memory of the parent
+        unsafe {
+            cmd.pre_exec(|| {
+                if setsid() < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     let t0 = Instant::now();
     let mut ch = cmd.spawn()?;
     let pid = ch.id();
-    let mut so = ch.stdout.take().unwrap();
-    let mut se = ch.stderr.take().unwrap();
-    let ra = thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = so.read_to_end(&mut b);
-        b
+    if let (Some(b), Some(mut w)) = (input, ch.stdin.take()) {
+        // on a thread: a program that does not read must not hold this one up
+        thread::spawn(move || {
+            let _ = w.write_all(&b);
+        });
+    }
+    let so = ch.stdout.take().unwrap();
+    let se = ch.stderr.take().unwrap();
+    let (ko, ke) = (
+        Arc::new(Mutex::new(Keep::new(max))),
+        Arc::new(Mutex::new(Keep::new(CUT))),
+    );
+    // the readers say when their pipe closed; what they read so far is in ko/ke either way
+    let (dtx, drx) = mpsc::channel::<()>();
+    let (k, d) = (ko.clone(), dtx.clone());
+    thread::spawn(move || {
+        pump(so, &k, None);
+        let _ = d.send(());
     });
-    let rb = thread::spawn(move || {
-        let mut b = Vec::new();
-        match live {
-            None => {
-                let _ = se.read_to_end(&mut b);
-            }
-            Some(f) => {
-                use std::io::BufRead;
-                let mut r = io::BufReader::new(se);
-                let mut line = Vec::new();
-                while r
-                    .read_until(b'\n', &mut line)
-                    .map(|n| n > 0)
-                    .unwrap_or(false)
-                {
-                    let l = String::from_utf8_lossy(&line);
-                    if f(&l) {
-                        eprint!("    | {}", crate::guard::term(&l));
-                    }
-                    b.extend_from_slice(&line);
-                    line.clear();
-                }
-            }
-        }
-        b
+    let k = ke.clone();
+    thread::spawn(move || {
+        pump(se, &k, live);
+        let _ = dtx.send(());
     });
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -215,16 +352,173 @@ pub fn exec_live(
             Err(e) => return Err(io::Error::other(e)),
         }
     };
-    let stdout = String::from_utf8_lossy(&ra.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&rb.join().unwrap_or_default()).into_owned();
+    // a daemonised grandchild (setsid, nohup) can hold the pipes open for ever: wait a little,
+    // then take what came (CWE-835)
+    let end = Instant::now() + DRAIN;
+    let mut open = 2;
+    while open > 0 && !crate::tasks::stopped() {
+        let left = end.saturating_duration_since(Instant::now());
+        match drx.recv_timeout(left.min(Duration::from_millis(200))) {
+            Ok(()) => open -= 1,
+            Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
+            Err(_) => break,
+        }
+    }
+    let text = |k: &Mutex<Keep>| k.lock().map(|mut k| k.text()).unwrap_or_default();
+    let mut stderr = text(&ke);
+    if open > 0 {
+        stderr.push_str(
+            "\n[output still open after the program ended: a background process kept it]",
+        );
+    }
     Ok(Out {
         status: st.code().unwrap_or(-1),
-        stdout: clip(&stdout, CUT),
-        stderr: clip(&stderr, CUT),
+        stdout: text(&ko),
+        stderr,
         secs: t0.elapsed().as_secs_f64(),
         timed_out,
     })
 }
+
+/// Lab folders are writable by the model's sandboxed code, which can plant a symlink (to
+/// ~/.ssh/id_ed25519, /dev/zero), a FIFO or a hard link under a name pacwiz itself reads or
+/// writes there unsandboxed (CWE-59, CWE-400). These open such files only as what they claim to
+/// be: a regular file, not a link, with one name.
+#[cfg(target_os = "linux")]
+const NOFOLLOW: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+// the BSDs and macOS share these values; libc is a dependency on Linux only
+#[cfg(all(unix, not(target_os = "linux")))]
+const NOFOLLOW: i32 = 0x0100 | 0x0004;
+
+fn plain(f: fs::File, p: &Path) -> io::Result<fs::File> {
+    let m = f.metadata()?;
+    #[cfg(unix)]
+    let one = std::os::unix::fs::MetadataExt::nlink(&m) == 1;
+    // Windows std has no stable link count; the AppContainer cannot link to user files
+    #[cfg(not(unix))]
+    let one = true;
+    if m.is_file() && one {
+        Ok(f)
+    } else {
+        Err(io::Error::other(format!(
+            "{}: not a plain file (a link, a device or a pipe), left alone",
+            p.display()
+        )))
+    }
+}
+
+fn opts() -> OpenOptions {
+    let mut o = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, NOFOLLOW);
+    // the link itself, not what it points to; plain() then refuses it
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut o,
+        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    );
+    o
+}
+
+/// Refuses `p` unless every folder between `root` and it is a real folder: the model's code can
+/// swap lab/go or lab/node for a link to ~/.ssh, and O_NOFOLLOW only guards the last name.
+/// checked by name, then opened by name; code that swaps a folder for a link between
+/// the check and the open (two system calls) still wins. openat() walking closes that, if the
+/// sandbox ever lets the model's code run during pacwiz's own file work.
+fn inside(root: &Path, p: &Path) -> io::Result<()> {
+    walk(root, p.parent().unwrap_or(root), false)
+}
+
+/// Make the folders from `root` down to `d`, refusing a link on the way (see inside); unlike
+/// create_dir_all, which would make them wherever a planted link points.
+pub fn make_dirs(root: &Path, d: &Path) -> io::Result<()> {
+    walk(root, d, true)
+}
+
+fn walk(root: &Path, to: &Path, make: bool) -> io::Result<()> {
+    let rel = to
+        .strip_prefix(root)
+        .map_err(|_| io::Error::other(format!("{}: not under {}", to.display(), root.display())))?;
+    let mut d = root.to_path_buf();
+    for c in rel.components() {
+        if !matches!(c, std::path::Component::Normal(_)) {
+            return Err(io::Error::other(format!(
+                "{}: not a plain path",
+                to.display()
+            )));
+        }
+        d.push(c);
+        if make {
+            match fs::create_dir(&d) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+                _ => {}
+            }
+        }
+        let m = fs::symlink_metadata(&d)?;
+        if !m.is_dir() || m.file_type().is_symlink() {
+            return Err(io::Error::other(format!(
+                "{}: not a folder (a link?), left alone",
+                d.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Open a file in a lab folder for reading, refusing links, devices and pipes.
+pub fn open_lab_file(root: &Path, p: &Path) -> io::Result<fs::File> {
+    inside(root, p)?;
+    plain(opts().read(true).open(p)?, p)
+}
+
+/// At most `limit` bytes of a file in a lab folder, as text (see open_lab_file).
+pub fn read_lab_file(root: &Path, p: &Path, limit: u64) -> io::Result<String> {
+    let mut b = Vec::new();
+    open_lab_file(root, p)?.take(limit).read_to_end(&mut b)?;
+    String::from_utf8(b).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Write a file in a lab folder afresh: whatever is under the name (a planted link) goes first,
+/// and the new file is made new, so nothing outside the lab is written through it.
+pub fn write_lab_file(root: &Path, p: &Path, b: impl AsRef<[u8]>) -> io::Result<()> {
+    inside(root, p)?;
+    match fs::remove_file(p) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut o = opts();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)?.write_all(b.as_ref())
+}
+
+/// Write a file under a folder the user named (not a lab): links below it are refused, as in a
+/// lab, but nothing already there is deleted; a link or hard link at the name is left alone.
+pub fn write_under(root: &Path, p: &Path, b: impl AsRef<[u8]>) -> io::Result<()> {
+    inside(root, p)?;
+    let mut o = opts();
+    // not truncated on open: a hard link is refused by plain() before anything is cut
+    o.write(true).create(true);
+    let mut f = plain(o.open(p)?, p)?;
+    f.set_len(0)?;
+    f.write_all(b.as_ref())
+}
+
+/// Append to a file in a lab folder (made if missing), refusing links and hard links.
+pub fn append_lab_file(root: &Path, p: &Path, b: impl AsRef<[u8]>) -> io::Result<()> {
+    inside(root, p)?;
+    let mut o = opts();
+    o.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    plain(o.open(p)?, p)?.write_all(b.as_ref())
+}
+
+/// Most a lab's record is read to (it grows by at most 2 * CUT a step).
+pub const LOG_MAX: u64 = 256 << 20;
+/// Most a small lab file (package lists, manifests) is read to.
+pub const SMALL_MAX: u64 = 4 << 20;
 
 /// Where pacwiz keeps labs, skills and records: $PACWIZ_HOME, else the platform data folder.
 pub fn home() -> PathBuf {
@@ -378,7 +672,7 @@ impl Lab {
     pub fn open(dir: PathBuf, allow_install: bool) -> io::Result<Lab> {
         let lib = dir.join("lib");
         fs::create_dir_all(&lib)?;
-        let step = fs::read_to_string(dir.join("log.jsonl"))
+        let step = read_lab_file(&dir, &dir.join("log.jsonl"), LOG_MAX)
             .map(|s| s.lines().count() as u32)
             .unwrap_or(0);
         let timeout = std::env::var("PACWIZ_TIMEOUT")
@@ -420,7 +714,9 @@ impl Lab {
             rpath(&code_f),
             rpath(&pkgs_f)
         );
-        let out = match fs::write(&code_f, code).and_then(|_| fs::write(&wrap_f, wrap)) {
+        let out = match write_lab_file(&self.dir, &code_f, code)
+            .and_then(|_| write_lab_file(&self.dir, &wrap_f, wrap))
+        {
             Err(e) => Out {
                 status: -1,
                 stderr: format!("cannot write lab files: {e}"),
@@ -457,7 +753,7 @@ impl Lab {
                 })
             }
         };
-        let pkgs: Vec<String> = fs::read_to_string(&pkgs_f)
+        let pkgs: Vec<String> = read_lab_file(&self.dir, &pkgs_f, SMALL_MAX)
             .map(|s| s.lines().map(|l| l.replace('\t', " ")).collect())
             .unwrap_or_default();
         self.log(json!({
@@ -512,19 +808,13 @@ impl Lab {
     }
 
     fn log(&self, rec: Value) {
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dir.join("log.jsonl"))
-        {
-            let _ = writeln!(f, "{rec}");
-        }
+        let _ = append_lab_file(&self.dir, &self.dir.join("log.jsonl"), format!("{rec}\n"));
     }
 }
 
 /// Re-run every install and run step of a recorded lab in a new lab; report which outputs changed.
 pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
-    let log = fs::read_to_string(src.join("log.jsonl"))?;
+    let log = read_lab_file(src, &src.join("log.jsonl"), LOG_MAX)?;
     let mut lab = Lab::new(home, true)?;
     let mut rep = format!("replay of {} in lab {}\n", src.display(), lab.id());
     let mut same = true;
@@ -601,6 +891,7 @@ pub fn formula_cells(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
         let Ok(rd) = fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let p = e.path();
+            // not followed: a link here may point anywhere (open_lab_file refuses it too)
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() {
                 if depth < 3 && !p.ends_with("node_modules") && !p.ends_with("lib") {
@@ -613,10 +904,15 @@ pub fn formula_cells(dir: &Path, since: std::time::SystemTime) -> Vec<String> {
                 .and_then(|x| x.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if !matches!(ext.as_str(), "csv" | "tsv") || m.modified().map_or(true, |t| t < since) {
+            if !m.is_file()
+                || !matches!(ext.as_str(), "csv" | "tsv")
+                || m.modified().map_or(true, |t| t < since)
+            {
                 continue;
             }
-            let Ok(f) = fs::File::open(&p) else { continue };
+            let Ok(f) = open_lab_file(dir, &p) else {
+                continue;
+            };
             let sep = if ext == "tsv" { '\t' } else { ',' };
             let mut found = vec![];
             for line in std::io::BufRead::lines(std::io::BufReader::new(f.take(20 << 20)))
@@ -806,6 +1102,138 @@ mod tests {
         );
         assert_eq!(o("", "", 0, false).text(), "(no output)");
         assert!(o("", "", 0, false).ok() && !o("", "", 1, false).ok() && !o("", "", 0, true).ok());
+    }
+
+    #[test]
+    fn output_is_kept_as_clip_would_cut_it() {
+        // whatever the chunks, the head and tail kept give clip()'s text, without holding it all
+        let e = "é".repeat(CUT);
+        let a = "a".repeat(CUT);
+        for s in [
+            "short".to_string(),
+            "x".repeat(CUT),
+            "x".repeat(CUT + 1),
+            e.clone(),
+            format!("a{e}"),
+            format!("{a}€{a}"),
+            format!("{e}{a}{e}"),
+        ] {
+            for chunk in [1, 7, 4096, usize::MAX] {
+                let mut k = Keep::new(CUT);
+                for c in s.as_bytes().chunks(chunk.min(s.len()).max(1)) {
+                    k.push(c);
+                }
+                assert!(k.head.len() + k.tail.len() <= CUT);
+                assert_eq!(
+                    k.text(),
+                    clip(&s, CUT),
+                    "{} bytes, chunks of {chunk}",
+                    s.len()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_process_holding_the_pipes_does_not_hang_exec() {
+        // the child ends at once; what it left behind keeps stdout open for 30 s
+        let mut c = Command::new("sh");
+        c.args(["-c", "echo hi; (sleep 30 &) ; exit 0"]);
+        let t = Instant::now();
+        let o = exec(&mut c, Duration::from_secs(60)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+        assert_eq!(o.stdout, "hi\n");
+        assert!(o.stderr.contains("a background process kept it"), "{o:?}");
+        // a lot of output keeps its ends only
+        let mut c = Command::new("sh");
+        c.args([
+            "-c",
+            "echo start; yes 0123456789 | head -c 50000000; echo; echo end",
+        ]);
+        let o = exec(&mut c, Duration::from_secs(60)).unwrap();
+        assert!(o.stdout.starts_with("start\n") && o.stdout.ends_with("end\n"));
+        assert!(o.stdout.len() < CUT + 100 && o.stdout.contains(" bytes cut ...]"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lab_files_are_plain_files_only() {
+        let d = tmp_home("plain");
+        let out = tmp_home("outside");
+        let secret = out.join("secret");
+        fs::write(&secret, "s3cret").unwrap();
+        let p = d.join("x.pkgs");
+        fs::write(&p, "ok").unwrap();
+        assert_eq!(read_lab_file(&d, &p, 1).unwrap(), "o", "read to the limit");
+        // a link to a file outside is not read, and not written through
+        let l = d.join("001-run.R");
+        std::os::unix::fs::symlink(&secret, &l).unwrap();
+        assert!(read_lab_file(&d, &l, SMALL_MAX).is_err());
+        assert!(open_lab_file(&d, &l).is_err());
+        write_lab_file(&d, &l, "code").unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        assert_eq!(fs::read_to_string(&l).unwrap(), "code");
+        assert!(!fs::symlink_metadata(&l).unwrap().file_type().is_symlink());
+        let log = d.join("log.jsonl");
+        std::os::unix::fs::symlink(&secret, &log).unwrap();
+        assert!(append_lab_file(&d, &log, "x\n").is_err());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        // the record goes nowhere through it either
+        let lab = Lab::open(d.clone(), false).unwrap();
+        lab.record(1, "run", &json!({}), &Out::default(), vec![]);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        // a hard link to a file outside is refused both ways
+        let h = d.join("h.pkgs");
+        fs::hard_link(&secret, &h).unwrap();
+        assert!(read_lab_file(&d, &h, SMALL_MAX).is_err());
+        assert!(append_lab_file(&d, &h, "x").is_err());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        // a FIFO would hang open() and read(): refused at once
+        let f = d.join("deps.txt");
+        assert!(Command::new("mkfifo").arg(&f).status().unwrap().success());
+        let t = Instant::now();
+        assert!(read_lab_file(&d, &f, SMALL_MAX).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // and a link to a device
+        let z = d.join("y.pkgs");
+        std::os::unix::fs::symlink("/dev/zero", &z).unwrap();
+        assert!(read_lab_file(&d, &z, SMALL_MAX).is_err());
+        // formula_cells skips what is not a plain file
+        let since = std::time::SystemTime::now() - Duration::from_secs(5);
+        fs::write(out.join("o.csv"), "=1\n").unwrap();
+        std::os::unix::fs::symlink(out.join("o.csv"), d.join("l.csv")).unwrap();
+        assert!(formula_cells(&d, since).is_empty());
+        // a lab subfolder swapped for a link: nothing outside is read, written or deleted
+        let go = d.join("go");
+        std::os::unix::fs::symlink(&out, &go).unwrap();
+        assert!(write_lab_file(&d, &go.join("secret"), "x").is_err());
+        assert!(append_lab_file(&d, &go.join("secret"), "x").is_err());
+        assert!(read_lab_file(&d, &go.join("secret"), SMALL_MAX).is_err());
+        assert!(write_under(&d, &go.join("secret"), "x").is_err());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        assert!(
+            write_lab_file(&d, &out.join("secret"), "x").is_err(),
+            "not under the root"
+        );
+        assert!(make_dirs(&d, &go.join("src")).is_err());
+        assert!(!out.join("src").exists());
+        make_dirs(&d, &d.join("rust/src")).unwrap();
+        assert!(d.join("rust/src").is_dir());
+        // a folder the user named: written into, but a planted link is not deleted or followed
+        fs::create_dir_all(d.join("ex/sub")).unwrap();
+        write_under(&d, &d.join("ex/sub/f"), "one").unwrap();
+        write_under(&d, &d.join("ex/sub/f"), "2").unwrap();
+        assert_eq!(fs::read_to_string(d.join("ex/sub/f")).unwrap(), "2");
+        std::os::unix::fs::symlink(&secret, d.join("ex/k")).unwrap();
+        assert!(write_under(&d, &d.join("ex/k"), "x").is_err());
+        assert!(fs::symlink_metadata(d.join("ex/k"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "s3cret");
+        let _ = fs::remove_dir_all(d);
+        let _ = fs::remove_dir_all(out);
     }
 
     #[test]

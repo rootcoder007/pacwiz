@@ -33,7 +33,7 @@ pub fn memory_on() -> bool {
 
 /// The questions and answers of a session so far.
 pub fn history(lab: &Path) -> Vec<(String, String)> {
-    std::fs::read_to_string(lab.join("session.jsonl"))
+    crate::lab::read_lab_file(lab, &lab.join("session.jsonl"), crate::lab::LOG_MAX)
         .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -49,23 +49,21 @@ pub fn history(lab: &Path) -> Vec<(String, String)> {
 /// Add a turn to a lab's conversation without making it the session to reopen (subtasks and
 /// background tasks).
 pub fn append_lab(lab: &Path, q: &str, a: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(lab.join("session.jsonl"))
-    {
-        let _ = writeln!(f, "{}", json!({"q": q, "a": a}));
-    }
+    // the lab is the model's to write: not through a link it planted (see lab::append_lab_file)
+    let _ = crate::lab::append_lab_file(
+        lab,
+        &lab.join("session.jsonl"),
+        format!("{}\n", json!({"q": q, "a": a})),
+    );
 }
 
 pub fn append(home: &Path, lab: &Path, q: &str, a: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(lab.join("session.jsonl"))
-    {
-        let _ = writeln!(f, "{}", json!({"q": q, "a": a}));
-    }
+    // the lab is the model's to write: not through a link it planted (see lab::append_lab_file)
+    let _ = crate::lab::append_lab_file(
+        lab,
+        &lab.join("session.jsonl"),
+        format!("{}\n", json!({"q": q, "a": a})),
+    );
     let _ = std::fs::write(home.join("session"), lab.display().to_string());
 }
 
@@ -158,7 +156,8 @@ pub fn remember(home: &Path, note: &str) -> Result<String, String> {
 /// What one question produced: the question, the answer, the code that ran and the packages
 /// loaded, from the lab's record. Written to outcome.json beside it.
 pub fn outcome(lab: &Lab, q: &str, answer: &str) -> Value {
-    let log = std::fs::read_to_string(lab.dir.join("log.jsonl")).unwrap_or_default();
+    let log = crate::lab::read_lab_file(&lab.dir, &lab.dir.join("log.jsonl"), crate::lab::LOG_MAX)
+        .unwrap_or_default();
     let mut code = vec![];
     let mut pkgs: Vec<String> = vec![];
     for v in log
@@ -180,8 +179,9 @@ pub fn outcome(lab: &Lab, q: &str, answer: &str) -> Value {
         }
     }
     let o = json!({"question": asked(q), "answer": answer, "code": code, "packages": pkgs, "lab": lab.id()});
-    let _ = std::fs::write(
-        lab.dir.join("outcome.json"),
+    let _ = crate::lab::write_lab_file(
+        &lab.dir,
+        &lab.dir.join("outcome.json"),
         serde_json::to_string_pretty(&o).unwrap_or_default(),
     );
     o

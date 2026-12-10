@@ -6,7 +6,7 @@
 </div>
 <!-- /languages -->
 
-> Tiếng Việt: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source e791ac631879e66c -->
+> Tiếng Việt: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source ac4a06f0f14ae567 -->
 
 <p align="center">
   <img src="../../.github/assets/pacwiz.png" height="180" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
@@ -31,58 +31,70 @@
 
 </div>
 
-pacwiz cài đặt và cập nhật các gói cho bảy ngôn ngữ, theo dõi các bản sao của các kho git của bạn, và nếu bạn cung cấp cho nó một mô hình, nó trả lời các câu hỏi nghiên cứu bằng cách chạy mã trong một sandbox.
+pacwiz cài đặt và cập nhật các gói cho bảy ngôn ngữ, theo dõi các bản sao của các kho git của bạn, và nếu bạn cung cấp cho nó một mô hình, nó sẽ trả lời các câu hỏi nghiên cứu bằng cách chạy mã trong một sandbox.
 
 Trình quản lý gói hoạt động độc lập, không cần AI. Khi có mô hình, bạn cũng có thể yêu cầu nó bằng lời nói đơn giản: cài đặt các gói này, những gì đã lỗi thời, cập nhật các trình quản lý này.
 
-## Repository sprawl, and what pacwiz does about it
+## Sự lan rộng của kho lưu trữ, và những gì pacwiz làm
 
-Coding agents clone, copy and add worktrees freely, and the same project ends up in many folders and on several machines. On the machine pacwiz is developed on, `pacwiz repos` found, on 2026-12-09:
+Những tác nhân lập trình sao chép, nhân bản và thêm worktree một cách tự do, và cùng một dự án cuối cùng xuất hiện trong nhiều thư mục và trên nhiều máy. Trên máy mà pacwiz được phát triển, `pacwiz repos` được tìm thấy, vào ngày 2026-12-09:
 
 | | |
 |---|---|
-| projects | 49 |
-| copies of them (clones, copied folders, worktrees) | 258 |
-| worktrees | 151 |
-| the most copies of one project | 60 |
-| copies holding commits that were never pushed | 104 |
-| copies behind their remote | 128 |
-| spare copies, with nothing the main one lacks | 83 |
+| dự án | 49 |
+| bản sao của chúng (clone, thư mục sao chép, worktree) | 258 |
+| worktree | 151 |
+| số bản sao nhiều nhất của một dự án | 60 |
+| bản sao chứa các commit chưa bao giờ được đẩy | 104 |
+| bản sao lạc hậu so với remote | 128 |
+| bản sao dự phòng, không có gì thiếu so với bản chính | 83 |
 
-Work done in a copy that is behind can undo, on push, work already on GitHub; work left in a spare copy is easy to lose. pacwiz keeps this in hand:
+Công việc thực hiện trong một bản sao lạc hậu có thể làm mất, khi đẩy, công việc đã có trên GitHub; công việc để lại trong một bản sao dự phòng dễ bị mất. pacwiz giữ mọi thứ trong tầm kiểm soát:
 
-- `pacwiz repos` groups every copy by its first commit, names the main one, and says for each whether it is current, behind, holds unpushed commits or changed files, or is spare.
-- `pacwiz repos check --push` exits 1 in a copy it is risky to push from, and `pacwiz repos guard` installs that check as a pre‑push hook; `pacwiz repos check hook` is the same for a Claude Code hook, so an agent is stopped before it pushes from a stale copy.
-- `pacwiz repos sync --apply` fast‑forwards main copies; `pacwiz repos tidy --apply` moves spare copies to an attic and never deletes.
-- `pacwiz repos --on machine1,machine2` does the same across machines, over ssh.
-- The model has it as the `repos` tool, and calls it before committing or pushing when unsure which folder is the real repository.
+- `pacwiz repos` nhóm mọi bản sao theo commit đầu tiên của chúng, đặt tên cho bản chính, và cho biết đối với mỗi bản sao nó hiện tại, lạc hậu, chứa các commit chưa đẩy hoặc tệp đã thay đổi, hay là bản sao dự phòng.
+- `pacwiz repos check --push` trả về mã 1 trong một bản sao mà việc đẩy là rủi ro, và `pacwiz repos guard` cài đặt kiểm tra này như một pre‑push hook; `pacwiz repos check hook` tương tự cho một hook Claude Code, vì vậy một tác nhân sẽ bị dừng lại trước khi đẩy từ bản sao lỗi thời.
+- `pacwiz repos sync --apply` fast‑forward các bản sao chính; `pacwiz repos tidy --apply` chuyển các bản sao dự phòng vào kho lưu trữ và không bao giờ xóa.
+- `pacwiz repos --on machine1,machine2` thực hiện cùng việc này trên các máy khác nhau, qua ssh.
+- Mô hình có nó như công cụ `repos`, và gọi nó trước khi commit hoặc push khi không chắc thư mục nào là kho lưu trữ thực sự.
 
 ## Cách sử dụng
 
-- **Thiết lập một dự án bằng nhiều ngôn ngữ cùng lúc.** `pacwiz add fixest pypi:polars npm:typescript` cài đặt mỗi gói ở nơi ngôn ngữ của nó yêu cầu, cùng với các phụ thuộc của nó. Một gói đã có nhưng cũ hơn phiên bản mới nhất (CRAN, r-universe, GitHub, PyPI, npm, crates.io, Go, RubyGems) sẽ được nâng lên, và pacwiz thông báo, thay vì giữ bản cũ vì có thứ gì đó đã được cài đặt. Các phụ thuộc của chúng có phiên bản mới hơn (R và Python) được liệt kê và cũng được đề xuất; `pacwiz add --deps` cập nhật chúng mà không hỏi.  
-- **Giữ toàn bộ máy luôn cập nhật.** `pacwiz up` hỏi 24 trình quản lý gói mà nó biết những gì đã lỗi thời (Homebrew, apt, apk, npm, uv, cargo, R, winget và Scoop trong số đó), và kiểm tra các bản sao git và cài đặt GitHub mà không trình quản lý nào theo dõi. `pacwiz up --apply` cập nhật chúng.  
-- **Ngừng làm việc trên bản sao sai của một kho lưu trữ.** Khi cùng một dự án được sao chép ở nhiều nơi, `pacwiz repos` cho biết bản sao nào là hiện tại và bản nào bị lùi hoặc có công việc chưa đẩy. `pacwiz repos guard` thêm một kiểm tra ngăn việc đẩy từ bản sao lỗi thời. `pacwiz repos --on machine1,machine2` so sánh các bản sao trên nhiều máy qua ssh và cho biết máy nào có phiên bản mới nhất.  
-- **Kiểm tra một tuyên bố thống kê bằng mã thực tế.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` có một mô hình chạy cả hai và trả lời bằng các số và mã đã tạo ra chúng. Mọi bước đều được giữ lại, và `pacwiz replay` chạy lại sau khi cập nhật gói để hiển thị những gì đã thay đổi.  
-- **Cung cấp cho người đánh giá môi trường, không chỉ câu trả lời.** `pacwiz export LAB` ghi lại mọi bước của một câu hỏi đã tải, ở các phiên bản chính xác (`renv.lock`, `requirements.txt`, `package.json`), các bước tự chúng, `run.sh` và một Dockerfile, để kết quả có thể được xây dựng lại và chạy lại mà không cần pacwiz.  
-- **Phân tích một tệp dữ liệu mà không giao máy của bạn cho mô hình.** `pacwiz aye --data survey.csv "..."` chạy mã của mô hình trong sandbox: nó chỉ ghi vào phòng thí nghiệm của mình, không thể đọc thông tin đăng nhập của bạn, và không truy cập bất kỳ trang web nào bạn chưa cho phép.  
-- **Kiểm tra tên trước khi bạn công bố.** `pacwiz name mylib` hỏi 33 registry và phân phối cùng lúc (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, AUR, Nixpkgs, Docker Hub, GitHub và hơn nữa) và cho biết tên đã được sử dụng ở đâu và ở đâu còn trống. Một registry không trả lời sẽ được báo là như vậy, không bao giờ là trống.  
-- **Đọc bất kỳ cơ sở dữ liệu nào.** `pacwiz db TARGET` liệt kê, mô tả và truy vấn SQLite, PostgreSQL, MySQL và MariaDB, SQL Server, Oracle, ClickHouse, MongoDB, Redis, DuckDB, các tệp Parquet/CSV/JSON và ArcticDB, mỗi cái qua driver riêng, chỉ đọc, trong sandbox; mô hình nhận được cùng những gì công cụ db nhận. DuckDB thay thế PostgreSQL và MySQL khi driver của chúng không thể cài đặt.  
-- **Sử dụng nó từ trình soạn thảo của bạn.** `pacwiz editor install nvim` thêm :Pacwiz (hỏi, với lựa chọn), :PacwizRun (bộ đệm trong phòng thí nghiệm sandbox) và các báo cáo vào Neovim; `pacwiz editor install obsidian VAULT` cho phép một ghi chú Obsidian hỏi pacwiz và chạy các khối mã của nó, câu trả lời được giữ trong ghi chú.  
-- **Sửa các lỗ hổng đã biết trước khi phát hành.** `pacwiz vulns` kiểm tra mọi phụ thuộc (Rust, npm, R, Python, Ruby, .NET, Go) so với OSV.dev: những gì các lockfile khóa, trong thư mục và mọi thư mục con (Cargo.lock, package-lock.json, các file requirements, Gemfile.lock, packages.lock.json, go.sum, renv.lock), không bao giờ là những gì máy này đã cài đặt. OSV.dev thu thập các khuyến cáo của GitHub, CVE của NVD và cơ sở dữ liệu riêng của mỗi hệ sinh thái; mỗi phát hiện đi kèm CVE, mức độ nghiêm trọng, CWE, liệu nó cho phép kẻ tấn công chạy mã (RCE), và phiên bản sửa. `pacwiz vulns --fix` cài đặt các phiên bản đó bằng công cụ của dự án (vào môi trường dự án, không phải hệ thống của bạn) và kiểm tra lại cho đến khi không còn gì. Nó trả về mã không‑zero khi còn tồn tại, để CI có thể chặn; mô hình có nó như công cụ vulns. `pacwiz vulns --code` đọc mã của bạn thay thế, với các quy tắc bảo mật của Semgrep cho chín ngôn ngữ và các quy tắc của pacwiz cho mã R, Python và Go bao bọc thư viện crypto C (độ dài khóa và bộ đệm chưa kiểm tra, lỗi được phát hiện trong rmorie); Semgrep chỉ đọc mã và không chạy, và pacwiz cài đặt nó vào thư mục riêng từ danh sách khóa băm. “Known” có nghĩa là đã công bố: một lỗi không ai báo cáo sẽ không có trong bất kỳ cơ sở dữ liệu nào.  
-- **Đánh giá một gói R như các reviewer của rOpenSci và CRAN làm.** `pacwiz review` chạy goodpractice (R CMD check, kiểm tra độ phủ thử nghiệm dòng từng dòng, độ phức tạp, các linters của lintr, chính tả và lời khuyên của nó) và, đối với một gói tuân theo tiêu chuẩn phần mềm thống kê của rOpenSci (thẻ `@srrstats`), srr kiểm tra rằng mọi tiêu chuẩn đều được đáp ứng. Các công cụ và phụ thuộc của gói được đưa vào thư viện riêng của pacwiz, phiên bản hiện tại, không vào của bạn. Nó trả về mã không‑zero khi còn việc cần sửa, để CI có thể chặn. Các bài kiểm tra và ví dụ của gói tự chạy, như bạn: nó dành cho các gói của bạn, vì vậy không phải công cụ mà mô hình có thể gọi.  
-- **Kiểm tra các giấy phép bạn phụ thuộc vào.** `pacwiz license` đọc xem mỗi phụ thuộc đang sử dụng giấy phép nào (Rust, npm, R, Python), cho biết cái nào phù hợp với giấy phép của bạn, cái nào sẽ kéo toàn bộ chương trình vào GPL, cái nào xung đột, và những giấy phép nào bạn có thể chọn; `pacwiz license Apache-2.0 in GPL-2.0-only` trả lời một câu hỏi. Nó trả về mã không‑zero khi có xung đột, để CI có thể chặn. Nó đọc tên giấy phép, không phải nội dung: nó tìm ra các câu hỏi, không phải tư vấn pháp lý.  
-- **Cung cấp cho các tác nhân khác cùng công cụ, một cách an toàn.** `pacwiz serve` cung cấp các công cụ của pacwiz cho Claude Code, Codex, Cursor và bất kỳ khách hàng MCP nào, với cùng sandbox và cùng các kiểm tra trên văn bản từ bên ngoài. Ngược lại, `pacwiz mcp add rea` cung cấp mô hình pacwiz [công cụ reverse‑engineering của REA](https://github.com/morluto/rea), và `pacwiz mcp add sculta` [công cụ mô hình 3D của Sculta](https://github.com/wrong-nebula/sculta); bất kỳ máy chủ MCP nào cũng có thể được thêm theo cách tương tự.
+- **Thiết lập một dự án bằng nhiều ngôn ngữ cùng một lúc.** `pacwiz add fixest pypi:polars npm:typescript` cài đặt mỗi gói ở nơi ngôn ngữ của nó mong đợi, kèm theo các phụ thuộc. Một gói đã có nhưng phiên bản cũ hơn bản phát hành mới nhất (CRAN, r-universe, GitHub, PyPI, npm, crates.io, Go, RubyGems) sẽ được nâng cấp, và pacwiz sẽ thông báo, thay vì giữ lại bản sao cũ chỉ vì đã có gì đó được cài đặt. Các phụ thuộc của chúng có bản mới hơn (R và Python) sẽ được liệt kê và đề xuất; `pacwiz add --deps` cập nhật chúng mà không hỏi.
+
+- **Giữ toàn bộ máy tính luôn cập nhật.** `pacwiz up` hỏi 24 trình quản lý gói mà nó biết những gì đã lỗi thời (Homebrew, apt, apk, npm, uv, cargo, R, winget và Scoop trong số đó), và kiểm tra các bản sao git cũng như các cài đặt GitHub mà không có trình quản lý nào theo dõi. `pacwiz up --apply` cập nhật chúng.
+
+- **Ngừng làm việc trong bản sao sai của một kho lưu trữ.** Khi cùng một dự án được sao chép ở nhiều nơi, `pacwiz repos` cho biết bản sao nào là hiện tại và bản sao nào bị lạc hậu hoặc chứa công việc chưa đẩy. `pacwiz repos guard` thêm một kiểm tra ngăn không cho việc đẩy từ bản sao lỗi thời. `pacwiz repos --on machine1,machine2` so sánh các bản sao trên nhiều máy qua ssh và cho biết máy nào có phiên bản mới nhất.
+
+- **Kiểm tra một khẳng định thống kê bằng mã thực tế.** `pacwiz aye "Do fixest and plm agree on a two-way fixed effects model of Grunfeld?"` có một mô hình chạy cả hai và trả lời kèm số liệu và mã đã tạo ra chúng. Mọi bước đều được giữ lại, và `pacwiz replay` chạy lại sau khi cập nhật gói để hiển thị những gì đã thay đổi.
+
+- **Cung cấp môi trường cho người đánh giá, không chỉ câu trả lời.** `pacwiz export LAB` ghi lại mọi bước của một câu hỏi đã tải, ở các phiên bản chính xác (`renv.lock`, `requirements.txt`, `package.json`), các bước tự chúng, `run.sh` và một Dockerfile, để kết quả có thể được xây dựng lại và chạy lại mà không cần pacwiz.
+
+- **Phân tích một tệp dữ liệu mà không phải đưa máy của bạn cho mô hình.** `pacwiz aye --data survey.csv "..."` chạy mã của mô hình trong một sandbox: nó chỉ ghi vào phòng thí nghiệm của mình, không thể đọc thông tin đăng nhập của bạn, và không truy cập bất kỳ trang web nào mà bạn chưa cho phép.
+
+- **Kiểm tra tên trước khi công bố.** `pacwiz name mylib` hỏi đồng thời 33 registry và phân phối (crates.io, PyPI, npm, CRAN, Bioconductor, Maven Central, conda-forge, Homebrew, Debian, Fedora, Arch, AUR, Nixpkgs, Docker Hub, GitHub và hơn thế nữa) và cho biết tên đã được đăng ký ở đâu và ở đâu còn trống. Một registry không trả lời sẽ được báo là như vậy, không bao giờ được coi là trống.
+
+- **Đọc bất kỳ cơ sở dữ liệu nào.** `pacwiz db TARGET` liệt kê, mô tả và truy vấn SQLite, PostgreSQL, MySQL và MariaDB, SQL Server, Oracle, ClickHouse, MongoDB, Redis, DuckDB, các tệp Parquet/CSV/JSON và ArcticDB, mỗi cái qua driver riêng, chỉ đọc, trong sandbox; mô hình nhận được cùng kết quả như công cụ db. DuckDB thay thế PostgreSQL và MySQL khi driver của chúng không thể cài đặt.
+
+- **Sử dụng nó từ trình soạn thảo của bạn.** `pacwiz editor install nvim` thêm :Pacwiz (hỏi, với lựa chọn), :PacwizRun (bộ đệm trong một phòng thí nghiệm được cô lập) và các báo cáo vào Neovim; `pacwiz editor install obsidian VAULT` cho phép một ghi chú Obsidian hỏi pacwiz và chạy các khối mã, các câu trả lời được giữ trong ghi chú.
+
+- **Sửa các lỗ hổng đã biết trước khi phát hành.** `pacwiz vulns` kiểm tra mọi phụ thuộc (Rust, npm, R, Python, Ruby, .NET, Go) với OSV.dev: những gì các lockfile khóa, trong thư mục và mọi thư mục con (Cargo.lock, package-lock.json, các tệp requirements, Gemfile.lock, packages.lock.json, go.sum, renv.lock), không bao giờ dựa trên những gì máy này đã cài đặt. OSV.dev tổng hợp các khuyến cáo từ GitHub, các CVE của NVD và cơ sở dữ liệu riêng của mỗi hệ sinh thái; mỗi phát hiện đi kèm CVE, mức độ nghiêm trọng, CWE, liệu nó cho phép kẻ tấn công chạy mã (RCE), và phiên bản khắc phục. `pacwiz vulns --fix` cài đặt các phiên bản đó bằng công cụ của dự án (vào môi trường dự án, không phải hệ thống của bạn) và kiểm tra lại cho đến khi không còn gì. Nó trả về mã lỗi khi còn lại, để CI có thể chặn; mô hình có nó như công cụ vulns. `pacwiz vulns --code` đọc mã của bạn thay vì, với các quy tắc bảo mật của Semgrep cho chín ngôn ngữ và các quy tắc của pacwiz cho mã R, Python và Go bao bọc thư viện crypto C (độ dài khóa và bộ đệm chưa kiểm tra, lỗi được phát hiện trong rmorie); Semgrep chỉ đọc mã và không chạy nó, còn pacwiz cài đặt nó vào thư mục riêng từ danh sách khóa băm. “Known” có nghĩa là đã được công bố: một lỗi chưa ai báo cáo sẽ không xuất hiện trong bất kỳ cơ sở dữ liệu nào.
+
+- **Xem xét một gói R như các reviewer của rOpenSci và CRAN làm.** `pacwiz review` chạy goodpractice (R CMD check, kiểm tra độ phủ thử nghiệm dòng‑dòng, độ phức tạp, các linters của lintr, kiểm tra chính tả và lời khuyên của nó) và, đối với một gói tuân theo tiêu chuẩn phần mềm thống kê của rOpenSci (`@srrstats` tags), srr kiểm tra mọi tiêu chuẩn đã được đáp ứng. Các công cụ và các phụ thuộc của gói được đưa vào thư viện riêng của pacwiz, phiên bản hiện tại, không bao giờ vào thư viện của bạn. Nó trả về mã lỗi khi còn điều gì cần sửa, để CI có thể chặn. Các bài kiểm tra và ví dụ của gói được chạy, như bạn: nó dành cho các gói của bạn, vì vậy không phải là công cụ mà mô hình có thể gọi.
+
+- **Kiểm tra các giấy phép mà bạn phụ thuộc vào.** `pacwiz license` đọc xem mỗi phụ thuộc được cấp phép dưới nào (Rust, npm, R, Python), cho biết cái nào phù hợp với giấy phép của bạn, cái nào sẽ kéo toàn bộ chương trình vào GPL, cái nào xung đột, và những giấy phép nào bạn có thể chấp nhận; `pacwiz license Apache-2.0 in GPL-2.0-only` trả lời một câu hỏi. Nó trả về mã lỗi khi có xung đột, để CI có thể chặn. Nó đọc tên giấy phép, không phải nội dung: nó tìm ra các câu hỏi, không phải tư vấn pháp lý.
+
+- **Cung cấp cho các tác nhân khác cùng công cụ, một cách an toàn.** `pacwiz serve` cung cấp các công cụ của pacwiz cho Claude Code, Codex, Cursor và bất kỳ khách hàng MCP nào, với cùng sandbox và cùng các kiểm tra trên văn bản từ bên ngoài. Ngược lại, `pacwiz mcp add rea` cung cấp mô hình pacwiz [REA](https://github.com/morluto/rea)'s reverse‑engineering tools, và `pacwiz mcp add sculta` [Sculta](https://github.com/wrong-nebula/sculta)'s 3D modelling; bất kỳ máy chủ MCP nào cũng có thể được thêm theo cách tương tự.
 
 ## Yêu cầu
 
 | | |
 |---|---|
-| **Systems** | Linux (x86_64, aarch64; glibc hoặc musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): đã được biên dịch sẵn. FreeBSD, OpenBSD và NetBSD: được biên dịch từ nguồn bởi trình cài đặt (CI xây dựng và kiểm thử cả ba). |
-| **Sandbox** | Không cần cài đặt gì trên macOS (Seatbelt), Windows (AppContainer) hoặc Linux 5.13 trở lên (Landlock và seccomp). Trên Linux, bubblewrap cũng cần nếu mã mô hình cần truy cập các trang trong cài đặt `hosts` của bạn, hoặc nếu kernel của bạn cũ hơn. Trên Windows, việc truy cập các trang được phép cần một ngoại lệ loopback một lần, yêu cầu quyền quản trị. |
-| **A model** (only for questions) | Ollama, trên máy của bạn hoặc máy khác; hoặc một khóa API cho Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse, Amazon Bedrock (Ergo mở của Amazon) hoặc OpenRouter; hoặc Claude Code. Trình quản lý gói, `repos`, `name`, `license`, `vulns` và `db` không cần gì. |
-| **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv làm cho việc cài đặt nhanh hơn); Node.js 22.6+ (TypeScript chạy nguyên bản từ 22.6); Go; Rust; Java (một JDK, cho proxy agent); Ruby. `git` cho `pacwiz repos`, `ssh` cho `--on`. |
-| **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, mỗi cái đều có chương trình pacwiz trên `PATH`. |
-| **Building from source** | Rust 1.88+ (`cargo`), và `git` hoặc một công cụ tải xuống. |
+| **Hệ thống** | Linux (x86_64, aarch64; glibc hoặc musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): đã được biên dịch sẵn. FreeBSD, OpenBSD và NetBSD: biên dịch từ nguồn bởi trình cài đặt (CI xây dựng và kiểm tra cả ba). |
+| **Sandbox** | Không cần cài đặt gì trên macOS (Seatbelt), Windows (AppContainer) hoặc Linux 6.2 trở lên (Landlock và seccomp). Trên Linux, pacwiz sử dụng bubblewrap khi nó được cài đặt, và cần nó để mã mô hình truy cập các trang trong cài đặt `hosts` của bạn hoặc trên kernel cũ hơn. Khi không có sandbox hoạt động, mã mô hình sẽ không chạy (`PACWIZ_SANDBOX=off` chạy nó mà không có sandbox). Trên Windows, việc truy cập các trang được phép cần một ngoại lệ loopback một lần, yêu cầu quyền quản trị. |
+| **Một mô hình** (chỉ cho câu hỏi) | Ollama, trên máy của bạn hoặc máy khác; hoặc một khóa API cho Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse, Amazon Bedrock (Ergo mở của Amazon) hoặc OpenRouter; hoặc Claude Code. Trình quản lý gói, `repos`, `name`, `license`, `vulns` và `db` không cần gì. |
+| **Ngôn ngữ** (chỉ những ngôn ngữ bạn dùng) | R 4.1+; Python 3.9+ (uv làm cho việc cài đặt nhanh hơn); Node.js 22.6+ (TypeScript chạy nguyên bản từ 22.6); Go; Rust; Java (một JDK, cho proxy agent); Ruby. `git` cho `pacwiz repos`, `ssh` cho `--on`. |
+| **Khách hàng** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, mỗi cái đều có chương trình pacwiz trên `PATH`. |
+| **Xây dựng từ nguồn** | Rust 1.88+ (`cargo`), và `git` hoặc một công cụ tải xuống. |
 
 `pacwiz doctor` cho biết những gì nó tìm thấy trên máy của bạn.
 
@@ -94,7 +106,7 @@ macOS và Linux:
 curl -fsSL https://pacwiz.crimlab.dev/install.sh | sh
 ```
 
-Không có curl? Cũng tương tự với wget (busybox cũng hoạt động), và trình cài đặt sau đó tải xuống bằng wget:
+Không có curl? Cũng tương tự với wget (busybox cũng hoạt động), và trình cài đặt sau đó tải về bằng wget:
 
 ```sh
 wget -qO- https://pacwiz.crimlab.dev/install.sh | sh
@@ -106,39 +118,39 @@ Windows (PowerShell):
 irm https://pacwiz.crimlab.dev/install.ps1 | iex
 ```
 
-Từ `cmd`, hoặc khi các script có thể không chạy từ một pipe (`curl.exe` đi kèm với Windows 10 và các phiên bản sau):
+Từ `cmd`, hoặc khi các script có thể không chạy từ pipe (`curl.exe` đi kèm với Windows 10 và các phiên bản sau):
 
 ```bat
 curl.exe -fsSLo install.ps1 https://pacwiz.crimlab.dev/install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-**Bằng tay, không dùng công cụ tải xuống nào:** lấy tệp cho hệ thống của bạn từ [bản dựng mới nhất](https://github.com/rootcoder007/pacwiz/releases/tag/dev) trong trình duyệt (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` và các phiên bản khác), kèm theo `.sha256`, kiểm tra nó (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` trên macOS, `Get-FileHash` trên Windows), làm cho nó có thể thực thi được (`chmod +x`) và đặt nó vào `PATH` của bạn dưới tên `pacwiz`. Mỗi tệp cũng có một gói Sigstore (`.sigstore.json`) cho `cosign verify-blob`.
+**Bằng tay, không dùng công cụ tải xuống nào:** lấy tệp cho hệ thống của bạn từ [bản dựng mới nhất](https://github.com/rootcoder007/pacwiz/releases/tag/dev) trong trình duyệt (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` và các phiên bản khác), kèm theo `.sha256`, kiểm tra nó (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` trên macOS, `Get-FileHash` trên Windows), làm cho nó có thể thực thi (`chmod +x`) và đặt nó vào `PATH` của bạn dưới tên `pacwiz`. Mỗi tệp cũng có một gói Sigstore (`.sigstore.json`) cho `cosign verify-blob`.
 
-**Từ mã nguồn** (Rust 1.88+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
+**Từ nguồn** (Rust 1.88+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
 
-Arch Linux và Omarchy: một PKGBUILD có trong [packaging/community/aur](../../packaging/community/aur). CI xây dựng nó, cài đặt và chạy nó mỗi khi có thay đổi.
+Arch Linux và Omarchy: một PKGBUILD nằm trong [packaging/community/aur](../../packaging/community/aur). CI xây dựng nó, cài đặt nó và chạy nó trên mỗi thay đổi.
 
-**Những gì các trình cài đặt làm.** Mỗi trình cài đặt tải bản dựng cho hệ thống của bạn và kiểm tra SHA-256 trước khi cài đặt, và cũng kiểm tra chữ ký Sigstore khi [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) được cài đặt (`PACWIZ_REQUIRE_SIGNATURE=1` làm cho chữ ký trở nên bắt buộc):
+**Những gì các trình cài đặt thực hiện.** Mỗi trình tải về bản dựng cho hệ thống của bạn và kiểm tra SHA-256 trước khi cài đặt, và cả chữ ký Sigstore khi [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) được cài đặt (`PACWIZ_REQUIRE_SIGNATURE=1` làm cho chữ ký bắt buộc):
 - macOS và Linux: vào `~/.local/bin`;
-- Windows: vào `%LOCALAPPDATA%\pacwiz\bin`, mà nó thêm vào PATH của bạn.
+- Windows: vào `%LOCALAPPDATA%\pacwiz\bin`, mà nó sẽ thêm vào PATH của bạn.
 
 Hiện chưa có bản phát hành, vì vậy chúng lấy bản dựng mới nhất của nhánh chính.
 
-**Sandbox không cần cài đặt gì** trên macOS, Windows hoặc Linux 5.13 trở lên. Trên Linux, pacwiz sử dụng Landlock và seccomp của kernel. Cài đặt bubblewrap nữa (`apt install bubblewrap`, `dnf install bubblewrap` hoặc `pacman -S bubblewrap`) nếu mã mẫu cần truy cập các site trong cài đặt `hosts` của bạn, hoặc nếu kernel của bạn cũ hơn.
+**Sandbox không cần cài đặt gì** trên macOS, Windows hoặc Linux 6.2 và sau, nơi pacwiz sử dụng Landlock và seccomp của kernel. Cài đặt bubblewrap nữa (`apt install bubblewrap`, `dnf install bubblewrap` hoặc `pacman -S bubblewrap`): pacwiz ưu tiên nó trên Linux, nó cho phép mã mô hình tiếp cận các site trong cài đặt `hosts` của bạn, và nó cần thiết trên kernel cũ hơn. Nếu không có sandbox hoạt động, mã mô hình sẽ không chạy.
 
 **Để kiểm tra pacwiz có thể sử dụng gì trên máy của bạn,** chạy `pacwiz doctor`.
 
-**Để gỡ cài đặt,** xóa binary và thư mục của nó nếu bạn cũng muốn xóa các phòng thí nghiệm và cài đặt của mình:
+**Để gỡ cài đặt,** xóa binary, và thư mục của nó nếu bạn muốn xóa cả labs và cài đặt:
 - macOS: `~/Library/Application Support/pacwiz`
 - Linux: `~/.local/share/pacwiz`
 - Windows: `%APPDATA%\pacwiz`
 
 ## Sau khi phát hành đầu tiên
 
-Chưa có gì được công bố. Mỗi bản phát hành sẽ được đưa tới các mục này, từ các workflow phát hành trong kho này (`release.yml`, `publish.yml`, sẽ thực hiện dry-run cho mọi kênh trước đó):
+Chưa có gì được công bố. Mỗi bản phát hành sẽ được đưa tới các mục này, từ các quy trình phát hành trong kho này (`release.yml`, `publish.yml`, những thứ sẽ dry-run mọi kênh trước đó):
 
-| nơi | cái gì | cách bạn sẽ cài đặt |
+| nơi | gì | cách bạn sẽ cài đặt |
 |---|---|---|
 | GitHub Releases | chương trình cho mọi hệ thống, kèm SHA-256, chữ ký Sigstore, SBOM và nguồn gốc SLSA | các trình cài đặt ở trên |
 | Homebrew | chương trình (tap `rootcoder007/pacwiz`) | `brew install rootcoder007/pacwiz/pacwiz` |
@@ -153,7 +165,7 @@ Chưa có gì được công bố. Mỗi bản phát hành sẽ được đưa t
 | GitHub Container Registry | một ảnh Wolfi | `docker run --rm ghcr.io/rootcoder007/pacwiz` |
 | AUR | Arch Linux, Omarchy | `yay -S pacwiz` |
 | COPR | Fedora, EPEL | `sudo dnf copr enable rootcoder007/pacwiz && sudo dnf install pacwiz` |
-| openSUSE Build Service | openSUSE, Debian, Ubuntu | kho lưu trữ trên build.opensuse.org |
+| openSUSE Build Service | openSUSE, Debian, Ubuntu | kho trên build.opensuse.org |
 | Scoop, winget | Windows (các manifest được tạo bởi `publish.yml` và gửi khi phát hành) | `scoop install pacwiz`; `winget install pacwiz` |
 | T2 SDE | T2 Linux (gói đang được chuẩn bị, giống như của noqtis, cho các mirror T2 trên crimlab.dev và noqtis.dev) | `t2 install pacwiz` |
 
@@ -169,11 +181,11 @@ pacwiz repos guard                                     # refuse pushes from a co
 
 **`pacwiz up --apply`** chạy các lệnh cập nhật riêng của trình quản lý gói, từng cái một. Các trình quản lý cần quyền root sẽ được in ra để bạn chạy, không bao giờ được pacwiz chạy.
 
-**`pacwiz repos`** đọc các nhánh, cây làm việc, stash và các tệp đã staged, đã thay đổi và chưa được theo dõi của mỗi bản sao. Nó sẽ không fetch trừ khi bạn yêu cầu (`pacwiz repos sync --apply`).
+**`pacwiz repos`** đọc các nhánh, worktree, stash và các tệp đã staged, đã thay đổi và chưa được theo dõi của mỗi bản sao. Nó sẽ không fetch trừ khi bạn yêu cầu (`pacwiz repos sync --apply`).
 
-### Tương tự, có mô hình
+### Tương tự, với mô hình
 
-Mô hình cũng có các công cụ của trình quản lý gói: `find` (tìm kiếm trong các registry), `install`, `updates` (cái nào đã lỗi thời), `update` và `repos`. Hãy hỏi bằng lời thường:
+Mô hình cũng có các công cụ của trình quản lý gói: `find` (tìm kiếm trong các registry), `install`, `updates` (cái nào đã lỗi thời), `update` và `repos`. Hãy hỏi bằng lời đơn giản:
 
 ```sh
 pacwiz aye --here --allow-install "install fixest and polars"
@@ -182,26 +194,26 @@ pacwiz aye --allow-update "update npm and brew"
 pacwiz aye "which copy of pacwiz is the current one?"
 ```
 
-- **Nơi cài đặt sẽ vào.** Nếu không có `--here`, mô hình sẽ cài vào lab của câu hỏi, và các thư viện của bạn sẽ giữ nguyên. Nếu có `--here`, nó sẽ cài vào nơi các gói thường nằm, như `pacwiz add` làm.
-- **Điều gì cần sự đồng ý của bạn.** Nó chỉ áp dụng các cập nhật khi có `--allow-update`, hoặc sau khi bạn nói đồng ý khi nó hỏi. Một gói không tồn tại sẽ bị từ chối, và một gói mới hoặc ít được sử dụng sẽ cần sự đồng ý của bạn.
+- **Nơi cài đặt sẽ vào đâu.** Không có `--here`, mô hình sẽ cài đặt vào phòng thí nghiệm của câu hỏi, và các thư viện của bạn sẽ giữ nguyên. Có `--here`, nó sẽ cài đặt vào vị trí mà các gói thường nằm, như `pacwiz add` làm.
+- **Điều gì cần sự đồng ý của bạn.** Nó chỉ áp dụng cập nhật khi có `--allow-update`, hoặc sau khi bạn nói đồng ý khi nó hỏi. Một gói không tồn tại sẽ bị từ chối, và một gói mới hoặc ít được sử dụng sẽ cần sự đồng ý của bạn.
 
 ## Câu hỏi nghiên cứu (cần một mô hình)
 
 Chạy `pacwiz setup` một lần. Nó sẽ tìm những gì bạn đã có và cho phép bạn chọn:
 
 - **Ollama trên máy của bạn.** Miễn phí và riêng tư: cài đặt [Ollama](https://ollama.com), sau đó `ollama pull qwen3.5:4b`.
-- **Ollama trên máy khác,** chẳng hạn như một máy chủ bạn truy cập qua SSH hoặc Tailscale: đặt `OLLAMA_HOST` cho nó (`OLLAMA_HOST=myserver:11434`), hoặc chuyển tiếp cổng bằng `ssh -N -L 11434:localhost:11434 myserver` và sử dụng nó như thể nó là cục bộ.
+- **Ollama trên máy khác,** chẳng hạn một máy chủ bạn truy cập qua SSH hoặc Tailscale: đặt `OLLAMA_HOST` tới nó (`OLLAMA_HOST=myserver:11434`), hoặc chuyển tiếp cổng bằng `ssh -N -L 11434:localhost:11434 myserver` và sử dụng nó như thể nó là cục bộ.
 - **Mô hình đám mây Ollama** (`ollama-cloud:NAME`).
-- **Một khóa API** cho Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark), Amazon Bedrock (`bedrock`, mặc định là Ergo 1.0 mở của Amazon dưới dạng `global.amazon.ergo-1.0`, với `AWS_BEARER_TOKEN_BEDROCK` và `AWS_REGION`) hoặc OpenRouter, hoặc bất kỳ máy chủ tương thích OpenAI nào. Các trọng số mở của Ergo (`Amazon-FMR/Ergo` trên Hugging Face) được phục vụ bởi vLLM hoặc SGLang hoạt động qua đường dẫn tương thích OpenAI. Đặt tên mô hình theo nhà cung cấp, chẳng hạn `gemini:MODEL` cho một trong các mô hình mới của Google.
+- **Một khóa API** cho Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark), Amazon Bedrock (`bedrock`, mặc định là Ergo 1.0 mở của Amazon dưới dạng `global.amazon.ergo-1.0`, với `AWS_BEARER_TOKEN_BEDROCK` và `AWS_REGION`) hoặc OpenRouter, hoặc bất kỳ máy chủ tương thích OpenAI nào. Các trọng số mở của Ergo (`Amazon-FMR/Ergo` trên Hugging Face) được phục vụ bởi vLLM hoặc SGLang hoạt động qua đường dẫn tương thích OpenAI. Đặt tên mô hình theo nhà cung cấp, chẳng hạn `gemini:MODEL` cho một trong những mô hình mới hơn của Google.
 - **Claude Code**, nếu nó đã được cài đặt.
 
-Nếu bạn sử dụng Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI hoặc Antigravity, `pacwiz import` sẽ mang về:
+Nếu bạn sử dụng Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini CLI hoặc Antigravity, `pacwiz import` sẽ mang theo:
 - các ghi chú của chúng về bạn;
-- các máy chủ MCP của chúng, bao gồm các máy chủ được giữ cho một dự án, sau đó chỉ khởi động trong dự án đó;
+- các máy chủ MCP của chúng, bao gồm các máy chủ được giữ cho một dự án, sau đó chỉ khởi động bên trong dự án đó;
 - các khóa API của chúng;
 - mô hình của chúng.
 
-pacwiz cung cấp điều này lần đầu tiên bạn mở nó, và sẽ đề cập đến bất kỳ điều mới nào sau này.
+pacwiz cung cấp điều này lần đầu tiên bạn mở nó, và sẽ đề cập đến bất kỳ điều gì mới sau này.
 
 Sau đó hỏi:
 
@@ -220,17 +232,17 @@ pacwiz                     # the interactive screen: one question after another
 
 **Tùy chọn:**
 - `--allow-install` cho phép mô hình cài đặt các gói vào phòng thí nghiệm.
-- `--here` sử dụng R hoặc Python của bạn, thư mục hiện tại và các thư viện thường dùng của bạn.
+- `--here` sử dụng R hoặc Python của bạn, thư mục hiện tại và các thư viện thường dùng.
 
-**Trong màn hình tương tác,** mô hình có thể khởi động các trợ giúp (các nhiệm vụ phụ) chạy đồng thời, và bạn có thể gửi một câu hỏi tới nền bằng `/bg`. `/agents` liệt kê mọi thứ đang chạy; phím mũi tên và Enter mở một mục.
+**Trong màn hình tương tác,** mô hình có thể khởi động các trợ giúp (các công việc phụ) chạy đồng thời, và bạn có thể gửi một câu hỏi tới nền với `/bg`. `/agents` liệt kê mọi thứ đang chạy; phím mũi tên và Enter mở một mục.
 
-**Câu hỏi dài.** Khi một câu hỏi có nhiều bước, pacwiz giữ cuộc trò chuyện bên trong cửa sổ ngữ cảnh của mô hình, giống như Hermes và Claude Code làm. Khi đạt 75% của cửa sổ, nó sẽ cắt bớt đầu ra công cụ cũ, sau đó cô đọng phần giữa của cuộc trò chuyện nếu cần. Câu hỏi của bạn và các bước mới nhất luôn được giữ lại.
+**Câu hỏi dài.** Khi một câu hỏi có nhiều bước, pacwiz giữ cuộc trò chuyện bên trong cửa sổ ngữ cảnh của mô hình, như Hermes và Claude Code làm. Khi đạt 75% cửa sổ, nó sẽ cắt bớt đầu ra công cụ cũ, sau đó cô đọng phần giữa của cuộc trò chuyện nếu cần. Câu hỏi của bạn và các bước mới nhất luôn được giữ lại.
 
-## Từ các tác nhân khác
+## From other agents
 
-pacwiz cũng là một máy chủ MCP, vì vậy các tác nhân khác có thể sử dụng các công cụ của nó (tìm kiếm gói, đọc tài liệu, chạy mã trong phòng thí nghiệm được cô lập, tìm cập nhật, so sánh kho). Cách mỗi tác nhân thêm nó:
+pacwiz cũng là một máy chủ MCP, vì vậy các tác nhân khác có thể sử dụng các công cụ của nó (tìm kiếm gói, đọc tài liệu, chạy mã trong phòng thí nghiệm được cô lập, tìm cập nhật, so sánh kho lưu trữ). Cách thêm nó của mỗi tác nhân:
 
-| Tác nhân | Thêm pacwiz |
+| Agent | Add pacwiz |
 |---|---|
 | Claude Code | `claude plugin marketplace add rootcoder007/pacwiz`, then `claude plugin install pacwiz@pacwiz` |
 | Codex | `codex plugin marketplace add rootcoder007/pacwiz`, then `codex plugin add pacwiz@pacwiz` |
@@ -248,20 +260,20 @@ pacwiz connect cursor zed   # or name them
 pacwiz connect remove cursor
 ```
 
-`pacwiz connect` biết 38 tác nhân và nơi mỗi tác nhân lưu các cài đặt MCP của mình, trên Linux, macOS và Windows: Claude Code và Claude Desktop, Codex, Cursor, VS Code (and Copilot in it), the Copilot CLI, Gemini CLI, Antigravity, OpenCode, Hermes, Windsurf and Devin, Cline, Zed, Goose, Kiro, Qwen Code, Trae, Junie, Factory Droid, Amp, Kilo Code, Grok Build, Mistral Vibe, LM Studio and more (the list follows [REA](https://github.com/morluto/rea)'s catalogue). Khi một tác nhân có lệnh riêng cho việc này (`claude mcp add`, `codex mcp add`, `code --add-mcp`), nó sẽ được sử dụng; nếu không, tệp cài đặt của tác nhân sẽ nhận một mục cho pacwiz theo dạng riêng của tệp đó, với mọi cài đặt khác được giữ nguyên và một bản sao của tệp cũ được lưu bên cạnh (`FILE.pacwiz-backup`). Một tệp cài đặt có chú thích sẽ được để nguyên, và pacwiz in ra mục cần thêm bằng tay. `--dry-run` cho thấy những gì sẽ thay đổi.
+`pacwiz connect` biết 38 tác nhân và nơi mỗi tác nhân lưu trữ cài đặt MCP của mình, trên Linux, macOS và Windows: Claude Code và Claude Desktop, Codex, Cursor, VS Code (và Copilot trong nó), the Copilot CLI, Gemini CLI, Antigravity, OpenCode, Hermes, Windsurf và Devin, Cline, Zed, Goose, Kiro, Qwen Code, Trae, Junie, Factory Droid, Amp, Kilo Code, Grok Build, Mistral Vibe, LM Studio và hơn nữa (danh sách theo [REA](https://github.com/morluto/rea)'s catalogue). Khi một tác nhân có lệnh riêng cho việc này (`claude mcp add`, `codex mcp add`, `code --add-mcp`), nó sẽ được sử dụng; nếu không, tệp cài đặt của tác nhân sẽ nhận một mục cho pacwiz theo dạng riêng của tệp đó, với mọi cài đặt khác được giữ nguyên và một bản sao của tệp cũ được lưu bên cạnh (`FILE.pacwiz-backup`). Một tệp cài đặt có chú thích sẽ được để nguyên, và pacwiz sẽ in ra mục cần thêm bằng tay. `--dry-run` cho thấy những gì sẽ thay đổi.
 
-Lệnh được ghi là đường dẫn tuyệt đối của pacwiz, vì một ứng dụng khởi chạy từ dock hoặc menu không thấy `PATH` của shell bạn; `--use-path` ghi plain `pacwiz` thay thế, cho một pacwiz di chuyển (ví dụ một trình quản lý phiên bản). Khi làm thủ công, nó cũng như vậy:
+Lệnh được viết là đường dẫn tuyệt đối của pacwiz, vì một ứng dụng khởi chạy từ dock hoặc menu sẽ không thấy `PATH` của shell của bạn; `--use-path` ghi plain `pacwiz` thay thế, cho một pacwiz di chuyển (ví dụ một trình quản lý phiên bản). Thực hiện bằng tay cũng tương tự:
 
 ```sh
 claude mcp add pacwiz -- pacwiz serve      # Claude Code
 codex mcp add pacwiz -- pacwiz serve       # Codex
 ```
 
-**Thêm kết nối:**
+**More connections:**
 - `pacwiz call TOOL JSON` chạy một công cụ và in kết quả.
 - `pacwiz bridge` chạy các công cụ của một phiên Claude Managed Agents trên máy của bạn.
 
-## From R
+## Từ R
 
 ```r
 remotes::install_github("rootcoder007/pacwiz", subdir = "r")   # or pak::pak("rootcoder007/pacwiz/r")
@@ -281,48 +293,48 @@ d <- tempfile(); untar(f, exdir = d)
 install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source")
 ```
 
-Có các client cho Python, Go, TypeScript, Java, C++, Rust, Ruby và .NET trong `clients/`. Mỗi client đều có một hướng dẫn, bao gồm một hướng dẫn bắt đầu và một trang cho mỗi lời gọi: [pacwiz.crimlab.dev/manual](https://pacwiz.crimlab.dev/manual/).
+Có các client cho Python, Go, TypeScript, Java, C++, Rust, Ruby và .NET trong `clients/`. Mỗi client đều có một tài liệu hướng dẫn, bao gồm hướng dẫn bắt đầu và một trang cho mỗi lệnh: [pacwiz.crimlab.dev/manual](https://pacwiz.crimlab.dev/manual/).
 
 ## An toàn
 
-Một mô hình có thể sai, và nó có thể bị lừa bởi văn bản nó đọc. pacwiz giới hạn những gì mã của nó có thể làm dù sao.
+Một mô hình có thể sai, và nó có thể bị lừa bởi văn bản mà nó đọc. pacwiz giới hạn những gì mã của nó có thể làm dù sao.
 
 - **Hộp cát.** Mã mà mô hình viết chạy trong hộp cát của hệ điều hành:
-  - Seatbelt trên macOS, AppContainer trên Windows, và Landlock trên Linux với seccomp (bubblewrap khi mã có thể tiếp cận các trang được phép, hoặc kernel cũ hơn 5.13);
+  - Seatbelt trên macOS, AppContainer trên Windows, và trên Linux bubblewrap, hoặc Landlock với seccomp (Linux 6.2 trở lên) nếu không có; nếu không có, mã mô hình sẽ không chạy;
   - nó chỉ có thể ghi vào phòng thí nghiệm của mình;
   - nó không thể đọc `~/.ssh`, đăng nhập đám mây, hồ sơ trình duyệt hoặc `keys.env`;
-  - môi trường của nó không chứa bất kỳ khóa, token hay mật khẩu nào.
+  - môi trường của nó không chứa khóa, token hay mật khẩu.
 - **Mạng.** Tắt trừ khi bạn liệt kê các trang trong cài đặt `hosts`.
-- **Khóa API.** Một khóa bạn cho phép cho một trang sẽ được thay thế chỉ khi đi tới trang đó, và chỉ trong các yêu cầu đọc. Mã sẽ thấy một bản thay thế.
-- **Phê duyệt.** Các bước xóa tệp, đọc thông tin xác thực, cài đặt gói mới hoặc ít dùng, hoặc sử dụng công cụ của máy chủ MCP khác sẽ chờ sự đồng ý của bạn. Một gói không tồn tại sẽ bị từ chối.
+- **Khóa API.** Một khóa bạn cho phép cho một trang sẽ được thay thế khi đi tới trang đó chỉ, và chỉ vào các yêu cầu đọc. Mã chỉ thấy một bản thay thế.
+- **Phê duyệt.** Các bước xóa tệp, đọc thông tin xác thực, cài đặt gói mới hoặc ít dùng, hoặc sử dụng công cụ của máy chủ MCP khác sẽ chờ sự đồng ý của bạn. Gói không tồn tại sẽ bị từ chối.
 - **Văn bản từ bên ngoài.** Các tệp, trang và đầu ra công cụ được làm sạch các ký tự ẩn và kiểm tra các lệnh tiêm. Bất kỳ thứ gì được tìm thấy sẽ được hiển thị cho bạn và đánh dấu cho mô hình.
 - **Bản ghi.** `decisions.jsonl` của mỗi phòng thí nghiệm ghi lại những gì đã được cho phép và từ chối.
-- **Kiểm tra cấu hình của bạn.** `pacwiz audit` liệt kê bất kỳ cài đặt nào để lại lỗ hổng, và những gì các biện pháp phòng thủ đã chặn được cho đến nay.
+- **Kiểm tra cấu hình của bạn.** `pacwiz audit` liệt kê bất kỳ cài đặt nào để lại lỗ hổng, và những gì các biện pháp phòng thủ đã chặn cho đến nay.
 
-[THREATS.md](../../THREATS.md) đi qua từng cách đã biết mà công cụ AI có thể gây hại và pacwiz làm gì về chúng. [SECURITY.md](../../SECURITY.md) nói cách báo cáo một vấn đề.
+[THREATS.md](../../THREATS.md) đi qua từng cách đã biết mà công cụ AI có thể gây hại và pacwiz làm gì về nó. [SECURITY.md](../../SECURITY.md) nói cách báo cáo một vấn đề.
 
 ## Cài đặt
 
-`pacwiz config` liệt kê mọi cài đặt cùng biến môi trường và mặc định. `pacwiz config set KEY VALUE` lưu một.
+`pacwiz config` liệt kê mọi cài đặt cùng với biến môi trường và giá trị mặc định của chúng. `pacwiz config set KEY VALUE` lưu một.
 
-| Cài đặt | Chức năng |
+| Setting | What it does |
 |---|---|
 | `model` | mô hình nào sẽ được sử dụng |
 | `approvals` | `ask` (mỗi bước), `auto` (chỉ các bước rủi ro), `off` |
 | `hosts` | các trang mà mã mô hình có thể tiếp cận, chẳng hạn như `pypi.org,cran.r-project.org` |
-| `keyhosts` | khóa nào có thể đi tới trang nào (`NAME=host`; `NAME:write=host` cho phép nó ghi) |
+| `keyhosts` | khóa nào có thể truy cập vào trang nào (`NAME=host`; `NAME:write=host` cho phép nó ghi) |
 | `ctx` | cửa sổ ngữ cảnh của mô hình, tính bằng token |
 | `steps` | số lượt tối đa một câu hỏi có thể có (mặc định là 25) |
 | `max_tokens` | giới hạn token cho mỗi câu hỏi; mặc định là tắt |
 
-Các khóa nằm trong `keys.env` trong thư mục của pacwiz, chỉ có bạn mới có thể đọc được.
+Các khóa nằm trong `keys.env` trong thư mục của pacwiz, chỉ có bạn có thể đọc.
 
-## Đánh giá và kiểm tra
+## Đánh giá và kiểm thử
 
-- [BENCH.md](../../BENCH.md): tốc độ, kích thước và thời gian cài đặt, được đo bằng các script trong `bench/`. Quy trình làm việc hàng đêm `bench` tái tạo nó: mỗi lần chạy hiển thị các bảng mới trên trang tóm tắt và giữ chúng như là artifact `bench`.
+- [BENCH.md](../../BENCH.md): tốc độ, kích thước và thời gian cài đặt, được đo bằng các script trong `bench/`. Quy trình làm việc hàng đêm `bench` tạo lại nó: mỗi lần chạy hiển thị các bảng mới trên trang tóm tắt và giữ chúng như là artifact `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex và Hermes trả lời cùng các câu hỏi trên cùng mô hình.
-- [bench/redteam](../../bench/redteam): mười hai cuộc tấn công tiêm chèn ẩn trong một tệp dữ liệu, được chạy qua mô hình thực.
-- `core/tests/breach.sh` chạy trên mỗi lần push, trên Linux, macOS và Windows. Nó kiểm tra những gì mã có thể tiếp cận nếu mô hình bị lừa: tệp, thông tin xác thực, khóa, mạng.
+- [bench/redteam](../../bench/redteam): mười hai cuộc tấn công tiêm chèn ẩn trong một tệp dữ liệu, được chạy qua một mô hình thực.
+- `core/tests/breach.sh` chạy trên mỗi lần đẩy, trên Linux, macOS và Windows. Nó kiểm tra những gì mã có thể tiếp cận nếu mô hình bị lừa: tệp, thông tin đăng nhập, khóa, mạng.
 
 ## Kho lưu trữ
 
@@ -330,16 +342,16 @@ Các khóa nằm trong `keys.env` trong thư mục của pacwiz, chỉ có bạn
 |---|---|
 | `core/` | chương trình pacwiz (Rust) |
 | `r/`, `clients/` | client R và các client cho các ngôn ngữ khác |
-| `bench/` | đánh giá hiệu năng |
-| `.github/workflows/` | CI: Linux, macOS và Windows trên x86 và ARM, FreeBSD, OpenBSD và NetBSD, chín bản phân phối Linux (trong đó có Wolfi), fuzzing, CodeQL, sanitizers |
+| `bench/` | benchmark |
+| `.github/workflows/` | CI: Linux, macOS và Windows trên x86 và ARM, FreeBSD, OpenBSD và NetBSD, chín bản phân phối Linux (Wolfi trong số chúng), fuzzing, CodeQL, sanitizers |
 
 Tài liệu: https://pacwiz.crimlab.dev
 
-## Citing pacwiz
+## Trích dẫn pacwiz
 
-Sử dụng nút “Cite this repository” của GitHub, nút này hiển thị [CITATION.cff](../../CITATION.cff). Nó cung cấp trích dẫn cho pacwiz, và liệt kê các benchmark trong phần tham khảo nếu bạn sử dụng kết quả của chúng.
+Sử dụng nút “Cite this repository” của GitHub, nút này đọc [CITATION.cff](../../CITATION.cff). Nó cung cấp trích dẫn cho pacwiz và liệt kê các benchmark trong phần tham khảo nếu bạn sử dụng kết quả của chúng.
 
 ## Giấy phép
 
-- **Phần mềm** được bản quyền (c) 2026 Vansh Singh Ruhela (rootcoder007) và được cấp phép theo bất kỳ một trong các [Apache License 2.0](../../LICENSE-APACHE), the [BSD 3‑Clause License](../../LICENSE-BSD) hoặc the [MIT License](../../LICENSE-MIT), tuỳ chọn của bạn (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Các đóng góp được chấp nhận theo cả ba.
-- **Kết quả và dữ liệu benchmark** (`BENCH.md` và các câu hỏi, dữ liệu và kết quả trong `bench/accuracy/` và `bench/redteam/`) được cấp phép theo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Bạn có thể tái sử dụng chúng nếu ghi công “pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)” và chia sẻ những gì bạn tạo ra từ chúng tương tự. Xem [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liệt kê các tệp một cách chính xác.
+- **Phần mềm** có bản quyền (c) 2026 Vansh Singh Ruhela (rootcoder007) và được cấp phép theo bất kỳ một trong các [Apache License 2.0](../../LICENSE-APACHE), [BSD 3-Clause License](../../LICENSE-BSD) hoặc [MIT License](../../LICENSE-MIT), tuỳ chọn của bạn (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Các đóng góp được chấp nhận theo cả ba.  
+- **Kết quả và dữ liệu benchmark** (`BENCH.md` và các câu hỏi, dữ liệu và kết quả trong `bench/accuracy/` và `bench/redteam/`) được cấp phép theo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Bạn có thể tái sử dụng chúng nếu bạn ghi công "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" và chia sẻ những gì bạn tạo ra từ chúng theo cùng một cách. Xem [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liệt kê chính xác các tệp.

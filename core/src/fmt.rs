@@ -164,6 +164,9 @@ pub fn answer(text: &str, c: bool) -> String {
 
 /// One tool step: ✓ or ✗, the tool, its time, what it was given.
 pub fn step(ok: bool, tool: &str, secs: f64, brief: &str, c: bool) -> String {
+    // the tool name and its arguments are as the model wrote them: printable only (CWE-150)
+    let (tool, brief) = (crate::guard::term(tool), crate::guard::term(brief));
+    let brief = brief.as_str();
     let mark = if ok {
         paint(c, theme().ok, "✓")
     } else {

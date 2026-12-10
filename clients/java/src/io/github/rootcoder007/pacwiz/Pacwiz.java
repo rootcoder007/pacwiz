@@ -1,6 +1,8 @@
 package io.github.rootcoder007.pacwiz;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -56,12 +58,28 @@ public final class Pacwiz implements AutoCloseable {
     /**
      * The pacwiz program this client starts.
      *
-     * @return the environment variable {@code PACWIZ_CORE} when it is set, else
-     *     {@code "pacwiz"}, found on {@code PATH}
+     * @return the environment variable {@code PACWIZ_CORE} when it is set, else {@code pacwiz}
+     *     in an absolute {@code PATH} entry (never the current folder)
+     * @throws FileNotFoundException when neither is there
      */
-    public static String bin() {
+    public static String bin() throws FileNotFoundException {
         String b = System.getenv("PACWIZ_CORE");
-        return b == null || b.isEmpty() ? "pacwiz" : b;
+        if (b != null && !b.isEmpty()) return b;
+        // Only absolute entries: Windows looks in the current folder before PATH, so a bare
+        // "pacwiz" would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+        boolean win = System.getProperty("os.name", "").startsWith("Windows");
+        // On Windows only .exe and .com: a .cmd or .bat earlier on PATH would run through
+        // cmd.exe, which reads the arguments as commands of its own.
+        String[] exts = win ? new String[] {".exe", ".com"} : new String[] {""};
+        String path = System.getenv("PATH");
+        for (String d : (path == null ? "" : path).split(File.pathSeparator)) {
+            if (d.isEmpty() || !new File(d).isAbsolute()) continue;
+            for (String e : exts) {
+                File f = new File(d, "pacwiz" + e);
+                if (f.isFile() && f.canExecute()) return f.getPath();
+            }
+        }
+        throw new FileNotFoundException("pacwiz is not on PATH; install it or set PACWIZ_CORE");
     }
 
     /**
@@ -200,6 +218,8 @@ public final class Pacwiz implements AutoCloseable {
         List<String> cmd = new ArrayList<>(List.of(bin(), "aye", "--json", "-q"));
         if (model != null) cmd.addAll(List.of("-m", model));
         if (allowInstall) cmd.add("--allow-install");
+        // "--": a question that starts with "-" is the question, not an option
+        cmd.add("--");
         cmd.add(question);
         Process p = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         String s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

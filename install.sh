@@ -20,6 +20,13 @@ fi
 say() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "${A}pacwiz install:${O} $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# BIN_DIR is written into ~/.bashrc and ~/.zshrc inside double quotes: one of these there would run
+# as code at every shell start
+nl='
+'
+case $BIN_DIR in
+  *[\"\`\$\\]* | *"$nl"*) die "PACWIZ_BIN_DIR may not contain \" \` \$ \\ or a newline: $BIN_DIR" ;;
+esac
 now() { date +%s; }
 spin_char() {
   case $(($1 % 10)) in
@@ -221,10 +228,13 @@ if have curl; then
   head_ok() { curl -fsSIL -o /dev/null "$1" 2>/dev/null; }
   headers() { curl -fsSIL "$1" 2>/dev/null; }
   get() { curl -fsSL -o "$1" "$2"; } # get FILE URL; FILE - is stdout
+  # the HTTP status after redirects; 000 when there was no answer
+  status() { curl -sIL -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true; }
 elif have wget; then
   head_ok() { wget -q --spider "$1" 2>/dev/null; }
   headers() { wget -q -S --spider "$1" 2>&1 | sed 's/^ *//'; }
   get() { wget -q -O "$1" "$2"; }
+  status() { wget -S --spider "$1" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p' | tail -n 1; }
 else
   die "curl or wget is needed"
 fi
@@ -241,7 +251,8 @@ signed() {
     return 0
   fi
   issuer=https://token.actions.githubusercontent.com
-  wf="^https://github.com/${REPO}/\.github/workflows"
+  # dots escaped: each would match any character in a regular expression
+  wf="^https://github\.com/$(printf '%s' "$REPO" | sed 's/\./\\./g')/\.github/workflows"
   case $url in
     */releases/download/dev/*)
       get "${tmp}/bundle" "${url}.sigstore.json" || die "no signature for ${asset}"
@@ -254,9 +265,9 @@ signed() {
       get "${tmp}/SUMS" "${url%/*}/SHA256SUMS" && get "${tmp}/SUMS.bundle" "${url%/*}/SHA256SUMS.sigstore.json" ||
         die "no signed SHA256SUMS for this release"
       cosign verify-blob --bundle "${tmp}/SUMS.bundle" --certificate-oidc-issuer "$issuer" \
-        --certificate-identity-regexp "${wf}/release\.yml@refs/tags/v" "${tmp}/SUMS" > "${tmp}/cosign.log" 2>&1 ||
+        --certificate-identity-regexp "${wf}/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\$" "${tmp}/SUMS" > "${tmp}/cosign.log" 2>&1 ||
         die "the signature of SHA256SUMS does not match: refusing to install"
-      grep -q "^$(sha "${tmp}/pacwiz")  *\*\{0,1\}${asset}\$" "${tmp}/SUMS" ||
+      grep -q "^$(sha "${tmp}/pacwiz")  *\*\{0,1\}$(printf '%s' "$asset" | sed 's/\./\\./g')\$" "${tmp}/SUMS" ||
         die "${asset} is not in the signed SHA256SUMS: refusing to install"
       ;;
   esac
@@ -270,10 +281,28 @@ say "  ${I}pacwiz${O} ${D}installer · $os $arch${O}"
 say ""
 start=$(now)
 
-# no real release yet: the newest build of main (the dev pre-release) is the next best thing
-if [ "$VERSION" = latest ] && ! head_ok "$url"; then
-  url="https://github.com/$REPO/releases/download/dev/$asset"
-  say "  ${D}No release yet: taking the newest build of main (the dev pre-release).${O}"
+# no real release yet: the newest build of main (the dev pre-release) is the next best thing.
+# The download's 404 cannot tell that from a release without this platform, so GitHub's API is
+# asked: a release there means the build is missing (built from its tag below, or an error),
+# never dev. Any other failure is an error: a network fault must not swap the release for dev.
+rel=0
+if [ "$VERSION" = latest ]; then
+  code=$(status "$url")
+  case ${code:-000} in
+    2??) rel=1 ;;
+    404)
+      api=$(status "https://api.github.com/repos/$REPO/releases/latest")
+      case ${api:-000} in
+        404)
+          url="https://github.com/$REPO/releases/download/dev/$asset"
+          say "  ${A}Note:${O} no release yet, so this installs the newest build of main (the dev pre-release)."
+          ;;
+        2??) rel=1 ;;
+        *) die "could not ask GitHub whether there is a release (HTTP ${api:-000})" ;;
+      esac
+      ;;
+    *) die "could not reach ${url} (HTTP ${code:-000})" ;;
+  esac
 fi
 # the dev build's files are replaced on every push, each missing for a few seconds while it is
 # swapped: look again for up to 30 seconds before giving up on it
@@ -307,19 +336,40 @@ if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && found "${url}"; then
   say ""
   install -m 0755 "${tmp}/pacwiz" "${BIN_DIR}/pacwiz"
 elif have cargo; then
-  say "  ${D}No build for ${asset} to download, so pacwiz is compiled from source (under a minute).${O}"
+  # a local build is not the signed release: it cannot stand in for a pinned version or a
+  # required signature
+  [ -n "${PACWIZ_REQUIRE_SIGNATURE:-}" ] && die "no signed build for ${asset} to download (PACWIZ_REQUIRE_SIGNATURE is set), and a build from source is not signed"
+  case $VERSION in
+    latest | dev) ;;
+    *) die "no build of pacwiz ${VERSION} for ${asset} to download; building a pinned version from source is not done here" ;;
+  esac
+  ref=
+  if [ "$rel" = 1 ]; then
+    # the release's own tag, from where releases/latest redirects to
+    ref=$(headers "https://github.com/$REPO/releases/latest" | tr -d '\r' | sed -n 's|^[Ll]ocation: .*/releases/tag/||p' | tail -n 1)
+    case $ref in
+      *[!0-9A-Za-z.-]*) die "the latest release's tag looks wrong: ${ref}" ;;
+      v[0-9]*.[0-9]*.[0-9]*) ;;
+      *) die "could not tell the tag of the latest release, so there is nothing safe to build" ;;
+    esac
+  fi
+  if [ -n "$ref" ]; then
+    say "  ${D}No build for ${asset} to download, so pacwiz ${ref} is compiled from source (under a minute).${O}"
+  else
+    say "  ${A}Note:${O} no build for ${asset} to download, so pacwiz is compiled from main, the default branch: unreleased and unsigned (under a minute)."
+  fi
   if have git; then
-    step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 "https://github.com/$REPO" "$tmp/src"
+    step "Fetching source" "${tmp}/clone.log" 0 none - -- git clone -q --depth 1 ${ref:+--branch "$ref"} "https://github.com/$REPO" "$tmp/src"
   else
     # no git: the same source as an archive
     mkdir -p "$tmp/src"
     # into $tmp/src (this unpacked into /src, at the root, before)
-    fetch_src() { get - "https://codeload.github.com/$REPO/tar.gz/HEAD" | tar -xz -C "$tmp/src" --strip-components=1; }
+    fetch_src() { get - "https://codeload.github.com/$REPO/tar.gz/${ref:-HEAD}" | tar -xz -C "$tmp/src" --strip-components=1; }
     step "Fetching source" "${tmp}/clone.log" 0 none - -- fetch_src
   fi
   # crates this machine will compile (the lock file also lists other platforms' crates)
   total=$(cargo tree -q --manifest-path "$tmp/src/core/Cargo.toml" -e normal,build --prefix none 2>/dev/null | sed 's/ (\*)$//' | sort -u | wc -l | tr -d ' ')
-  step "Building" "${tmp}/build.log" "${total}" crates - -- cargo build --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
+  step "Building" "${tmp}/build.log" "${total}" crates - -- cargo build --locked --profile quick --manifest-path "$tmp/src/core/Cargo.toml"
   install -m 0755 "$tmp/src/core/target/quick/pacwiz" "$BIN_DIR/pacwiz"
 else
   die "no release for $asset yet, and building from source needs Rust (https://rustup.rs)"

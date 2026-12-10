@@ -64,7 +64,7 @@ pub fn on_path(bin: &str) -> bool {
 }
 
 /// Is `host` (a name or address, with no port) this machine?
-fn this_machine(host: &str) -> bool {
+pub(crate) fn this_machine(host: &str) -> bool {
     let h = host.trim_start_matches('[').trim_end_matches(']');
     h.eq_ignore_ascii_case("localhost")
         || h.parse::<std::net::IpAddr>()
@@ -72,7 +72,7 @@ fn this_machine(host: &str) -> bool {
 }
 
 /// The host of `url` ("scheme://user@host:port/path"), without its port.
-fn url_host(url: &str) -> &str {
+pub(crate) fn url_host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |x| x.1);
     let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
     let hp = auth.rsplit_once('@').map_or(auth, |x| x.1);
@@ -541,6 +541,33 @@ pub fn parse_compat(msg: &Value, n: usize) -> Turn {
     t
 }
 
+/// The config of a request that carries a key: no redirect is followed, as ureq would send the
+/// key on to wherever it points, another host or plain http (CWE-201, CWE-522); and to this
+/// machine no proxy from HTTP_PROXY, which would get the key in clear.
+pub(crate) fn keyed<B>(r: ureq::RequestBuilder<B>, url: &str) -> ureq::RequestBuilder<B> {
+    let c = r.config().max_redirects(0);
+    if this_machine(url_host(url)) {
+        c.proxy(None).build()
+    } else {
+        c.build()
+    }
+}
+
+/// The error for a 3xx to a request that carries a key.
+pub(crate) fn moved(url: &str, r: &ureq::http::Response<ureq::Body>) -> String {
+    let to = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("?");
+    format!(
+        "{} redirected (HTTP {}) to {}: not followed, so the key is not sent on there",
+        url_host(url),
+        r.status().as_u16(),
+        crate::guard::term(to)
+    )
+}
+
 /// POST JSON with retries on 429/5xx and network errors (1, 2, 4 s, or the server's retry-after).
 fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, String> {
     let secret =
@@ -551,7 +578,7 @@ fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, Stri
     let mut wait = 1u64;
     for attempt in 0..4 {
         // an error status is a response here, not an Err: its body says what went wrong
-        let mut rq = ureq::post(url)
+        let mut rq = keyed(ureq::post(url), url)
             .config()
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
@@ -566,6 +593,7 @@ fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, Stri
                     .read_json()
                     .map_err(|e| format!("bad JSON from {url}: {e}"))
             }
+            Ok(r) if r.status().is_redirection() => return Err(moved(url, &r)),
             Ok(mut r) => {
                 let code = r.status().as_u16();
                 let ra = r

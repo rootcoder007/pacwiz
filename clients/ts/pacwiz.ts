@@ -7,6 +7,8 @@
 import { spawn, execFile, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { createInterface, type Interface } from "node:readline";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
 /** What a tool returned. */
 export interface Result {
@@ -36,8 +38,35 @@ export interface Answer {
   secs: number;
 }
 
-/** The pacwiz program this client starts: `PACWIZ_CORE`, else `pacwiz` on `PATH`. */
-export const bin = (): string => process.env.PACWIZ_CORE || "pacwiz";
+/**
+ * The pacwiz program this client starts: `PACWIZ_CORE`, else `pacwiz` in an absolute `PATH`
+ * entry (never the current folder).
+ *
+ * @throws Error when neither is there.
+ */
+export function bin(): string {
+  if (process.env.PACWIZ_CORE) return process.env.PACWIZ_CORE;
+  // Only absolute entries: Windows looks in the current folder before PATH, so a bare "pacwiz"
+  // would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+  // On Windows only .exe and .com: a .cmd or .bat earlier on PATH would run through cmd.exe,
+  // which reads the arguments as commands of its own.
+  const exts = process.platform === "win32" ? [".exe", ".com"] : [""];
+  for (const d of (process.env.PATH || "").split(delimiter)) {
+    if (!isAbsolute(d)) continue;
+    for (const e of exts) {
+      const f = join(d, "pacwiz" + e);
+      try {
+        if (statSync(f).isFile()) {
+          accessSync(f, constants.X_OK);
+          return f;
+        }
+      } catch {
+        // not here, or not a program: the next entry
+      }
+    }
+  }
+  throw new Error("pacwiz is not on PATH; install it or set PACWIZ_CORE");
+}
 
 /**
  * A running `pacwiz serve`, with a lab of its own.
@@ -164,7 +193,7 @@ export class Pacwiz {
  * @throws Error when pacwiz fails, for example with no model available.
  */
 export function aye(question: string, model?: string, allowInstall = false): Promise<Answer> {
-  const args = ["aye", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), question];
+  const args = ["aye", "--json", "-q", ...(model ? ["-m", model] : []), ...(allowInstall ? ["--allow-install"] : []), "--", question];
   return new Promise((ok, bad) =>
     execFile(bin(), args, { maxBuffer: 64 << 20 }, (e, out) => (e ? bad(e) : ok(JSON.parse(out)))));
 }

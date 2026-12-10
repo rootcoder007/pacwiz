@@ -84,8 +84,7 @@ fn webhook(rec: &Value) {
     let Ok(url) = std::env::var("PACWIZ_WEBHOOK") else {
         return;
     };
-    let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1");
-    if !(url.starts_with("https://") || local) {
+    if !crate::config::webhook_ok(&url) {
         eprintln!("  note: the webhook must be an https address (or http on localhost); not sent");
         return;
     }
@@ -292,7 +291,7 @@ pub fn aye(
                         &what,
                     );
                     crate::tasks::note(
-                        format!("  ! the {} result contains {what}: marked for the model, and steps it flags now need your yes", c.name),
+                        format!("  ! the {} result contains {what}: marked for the model, and steps it flags now need your yes", crate::guard::term(&c.name)),
                         quiet,
                     );
                 }
@@ -309,8 +308,9 @@ pub fn aye(
             }
             prov.push_results(&mut msgs, &out);
         }
-        let _ = std::fs::write(
-            lab.dir.join("messages.json"),
+        let _ = crate::lab::write_lab_file(
+            &lab.dir,
+            &lab.dir.join("messages.json"),
             serde_json::to_string_pretty(&msgs).unwrap_or_default(),
         );
         res
@@ -321,8 +321,9 @@ pub fn aye(
     crate::session::outcome(lab, q, &res.answer);
     let mut rec = res.json();
     rec["question"] = json!(crate::session::asked(q));
-    let _ = std::fs::write(
-        lab.dir.join("que.json"),
+    let _ = crate::lab::write_lab_file(
+        &lab.dir,
+        &lab.dir.join("que.json"),
         serde_json::to_string_pretty(&rec).unwrap_or_default(),
     );
     if DEPTH.with(Cell::get) == 0 {
@@ -426,14 +427,14 @@ fn que_claude(prov: &Prov, lab: &mut Lab, q: &str) -> Result<Res, String> {
     }
     let cfg = json!({"mcpServers": {"pacwiz": {"command": exe.to_string_lossy(), "args": args}}});
     let cfg_f = lab.dir.join("mcp.json");
-    std::fs::write(&cfg_f, cfg.to_string()).map_err(|e| e.to_string())?;
+    crate::lab::write_lab_file(&lab.dir, &cfg_f, cfg.to_string()).map_err(|e| e.to_string())?;
     let allowed: Vec<String> = tools::defs(lab.allow_install, lab.allow_update)
         .iter()
         .map(|d| format!("mcp__pacwiz__{}", d["name"].as_str().unwrap_or("")))
         .collect();
     let mut cmd = Command::new("claude");
+    // the question goes on stdin: as an argument, one that starts with - is read as an option
     cmd.arg("-p")
-        .arg(q)
         .args([
             "--output-format",
             "json",
@@ -452,7 +453,7 @@ fn que_claude(prov: &Prov, lab: &mut Lab, q: &str) -> Result<Res, String> {
     if !prov.model.is_empty() {
         cmd.args(["--model", &prov.model]);
     }
-    let o = crate::lab::exec(&mut cmd, Duration::from_secs(3600))
+    let o = crate::lab::exec_input(&mut cmd, Duration::from_secs(3600), q)
         .map_err(|e| format!("cannot start claude: {e}"))?;
     claude_res(&o)
 }

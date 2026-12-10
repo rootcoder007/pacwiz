@@ -237,14 +237,18 @@ fn go_deps(dir: &Path) -> Vec<Dep> {
     if !dir.join("go.mod").exists() {
         return vec![];
     }
-    let Ok(o) = std::process::Command::new("go")
-        .args(["list", "-m", "all"])
-        .current_dir(dir)
-        .output()
-    else {
+    // go reads the project's go.mod and go.work, which the model's code may have written: through
+    // lab::exec it is sandboxed during a tool call (CWE-653)
+    let Ok(o) = crate::lab::exec_max(
+        std::process::Command::new("go")
+            .args(["list", "-m", "all"])
+            .current_dir(dir),
+        std::time::Duration::from_secs(300),
+        16 << 20,
+    ) else {
         return vec![];
     };
-    String::from_utf8_lossy(&o.stdout)
+    o.stdout
         .lines()
         .skip(1) // the module itself
         .filter_map(|l| {
@@ -397,22 +401,24 @@ pub fn text(ds: &[Dep], vs: &[Vuln], why: &[String], dir: &Path) -> String {
             if v.rce { "RCE " } else { "" },
             v.severity,
             v.dep.eco,
-            v.dep.name,
-            v.dep.version,
+            crate::guard::term(&v.dep.name),
+            crate::guard::term(&v.dep.version),
             from(v, dir),
-            v.id,
+            crate::guard::term(&v.id),
             if v.cves.is_empty() {
                 String::new()
             } else {
-                format!(" ({})", v.cves.join(", "))
+                crate::guard::term(&format!(" ({})", v.cves.join(", ")))
             },
-            v.summary
+            // OSV's words, from the network: printable only (CWE-150)
+            crate::guard::term(&v.summary)
         );
         if !v.cwes.is_empty() {
-            s += &format!("    {}\n", v.cwes.join(", "));
+            s += &format!("    {}\n", crate::guard::term(&v.cwes.join(", ")));
         }
-        s += &match (&v.fixed, fix_command(v, dir)) {
-            (Some(f), Some(c)) => format!("    fixed in {f}: {}\n", c.join(" ")),
+        let fixed = v.fixed.as_deref().map(crate::guard::term);
+        s += &match (&fixed, fix_command(v, dir)) {
+            (Some(f), Some(c)) => format!("    fixed in {f}: {}\n", crate::guard::term(&c.join(" "))),
             (Some(f), None) if !from(v, dir).is_empty() => format!("    fixed in {f}: raise the pin{} and regenerate the lockfile\n", from(v, dir)),
             (Some(f), None) => format!("    fixed in {f}: no project environment here (.venv) for pacwiz to install it into; update it with your own tool\n"),
             _ => "    no fixed version yet: replace the package, or keep the vulnerable code path out of reach\n".into(),

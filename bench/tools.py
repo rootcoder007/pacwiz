@@ -113,7 +113,8 @@ if shutil.which("bwrap"):
                            "--unshare-pid", "--unshare-net", "--die-with-parent", "python3", "-c", "pass"]
 if shutil.which("npm"):
     pre = Path(tmp())
-    subprocess.run(["npm", "install", "--silent", "--prefix", str(pre), "@anthropic-ai/sandbox-runtime"],
+    # an exact version: the newest at run time would be code nobody looked at, run on CI
+    subprocess.run(["npm", "install", "--silent", "--prefix", str(pre), "@anthropic-ai/sandbox-runtime@0.0.83"],
                    capture_output=True, timeout=600)
     srt = pre / "node_modules/.bin/srt"
     if srt.exists():

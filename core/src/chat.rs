@@ -464,7 +464,8 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                             )
                         );
                     }
-                    Err(e) => eprintln!("  {e}\n"),
+                    // the provider's words: printable only (CWE-150)
+                    Err(e) => eprintln!("  {}\n", crate::guard::term(&e)),
                 }
             }
         }
@@ -537,8 +538,10 @@ fn side(home: &Path) -> Vec<(String, String)> {
         .iter()
         .rev()
         .filter_map(|l| {
-            let j: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(l.join("que.json")).ok()?).ok()?;
+            let j: serde_json::Value = serde_json::from_str(
+                &crate::lab::read_lab_file(l, &l.join("que.json"), crate::lab::SMALL_MAX).ok()?,
+            )
+            .ok()?;
             let q = j["question"]
                 .as_str()?
                 .split_whitespace()

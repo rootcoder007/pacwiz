@@ -13,9 +13,26 @@ require "open3"
 module Pacwiz
   VERSION = "0.1.0"
 
-  # The pacwiz program this client starts: PACWIZ_CORE when set, else "pacwiz" on PATH.
+  # The pacwiz program this client starts: PACWIZ_CORE when set, else pacwiz in an absolute PATH
+  # entry (never the current folder). Raises Errno::ENOENT when neither is there.
   def self.bin_path
-    ENV["PACWIZ_CORE"].to_s.empty? ? "pacwiz" : ENV["PACWIZ_CORE"]
+    core = ENV["PACWIZ_CORE"].to_s
+    return core unless core.empty?
+
+    # Only absolute entries: Windows looks in the current folder before PATH, so a bare "pacwiz"
+    # would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+    # On Windows only .exe and .com: a .cmd or .bat earlier on PATH would run through cmd.exe,
+    # which reads the arguments as commands of its own.
+    exts = Gem.win_platform? ? %w[.exe .com] : [""]
+    ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |d|
+      next unless File.absolute_path?(d)
+
+      exts.each do |e|
+        f = File.join(d, "pacwiz#{e}")
+        return f if File.file?(f) && File.executable?(f)
+      end
+    end
+    raise Errno::ENOENT, "pacwiz is not on PATH; install it or set PACWIZ_CORE"
   end
 
   # What a tool returned: its text, and whether it reported a failure.
@@ -53,7 +70,7 @@ module Pacwiz
       @lock = Mutex.new
       rpc("initialize", { "protocolVersion" => "2025-06-18" })
     rescue SystemCallError => e
-      raise Error, "cannot start #{Pacwiz.bin_path}: #{e.message}"
+      raise Error, "cannot start pacwiz: #{e.message}"
     end
 
     # The names of the tools this pacwiz offers, such as run, find, help.
@@ -112,7 +129,8 @@ module Pacwiz
     cmd = [bin_path, "aye", "--json", "-q"]
     cmd += ["-m", model] if model
     cmd << "--allow-install" if allow_install
-    out, err, st = Open3.capture3(*cmd, question)
+    # "--": a question that starts with "-" is the question, not an option
+    out, err, st = Open3.capture3(*cmd, "--", question)
     raise Error, "pacwiz aye failed: #{err.strip}" unless st.success?
 
     d = JSON.parse(out)

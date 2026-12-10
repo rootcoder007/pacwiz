@@ -7,9 +7,41 @@ require "tmpdir"
 require "fileutils"
 require "pacwiz"
 
+class PathTest < Minitest::Test
+  # a pacwiz in the current folder or a relative PATH entry is never the one started
+  def test_skips_relative_entries
+    name = Gem.win_platform? ? "pacwiz.EXE" : "pacwiz"
+    Dir.mktmpdir do |t|
+      %w[here there].each do |d|
+        FileUtils.mkdir(File.join(t, d))
+        File.write(File.join(t, d, name), "#!/bin/sh\n")
+        File.chmod(0o755, File.join(t, d, name))
+      end
+      saved = ENV.to_h.slice("PATH", "PATHEXT", "PACWIZ_CORE")
+      begin
+        ENV.delete("PACWIZ_CORE")
+        ENV["PATHEXT"] = ".EXE"
+        Dir.chdir(File.join(t, "here")) do
+          ENV["PATH"] = ["", ".", "here", File.join(t, "there")].join(File::PATH_SEPARATOR)
+          assert_equal File.join(t, "there", name), Pacwiz.bin_path
+          ENV["PATH"] = "."
+          assert_raises(Errno::ENOENT) { Pacwiz.bin_path }
+        end
+      ensure
+        %w[PATH PATHEXT PACWIZ_CORE].each { |k| ENV[k] = saved[k] }
+      end
+    end
+  end
+end
+
 class ConformanceTest < Minitest::Test
   def setup
-    skip "pacwiz program not found" unless system(Pacwiz.bin_path, "version", out: File::NULL, err: File::NULL)
+    found = begin
+      system(Pacwiz.bin_path, "version", out: File::NULL, err: File::NULL)
+    rescue SystemCallError
+      false
+    end
+    skip "pacwiz program not found" unless found
     @home = Dir.mktmpdir
     ENV["PACWIZ_HOME"] = @home
   end

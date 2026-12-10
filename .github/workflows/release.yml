@@ -30,13 +30,18 @@ jobs:
           persist-credentials: false
       - id: m
         env:
+          EVENT: ${{ github.event_name }}
           REFTYPE: ${{ github.ref_type }}
           REFNAME: ${{ github.ref_name }}
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -n 1)
-          if [ "$REFTYPE" = tag ]; then
+          # only the tag push publishes: started by hand, even on a tag, it stays a dry run
+          if [ "$EVENT" = push ] && [ "$REFTYPE" = tag ]; then
             sh packaging/vercheck.sh "$REFNAME"
             echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [ "$REFTYPE" = tag ]; then
+            sh packaging/vercheck.sh "$REFNAME"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             sh packaging/vercheck.sh
             echo "publish=false" >> "$GITHUB_OUTPUT"

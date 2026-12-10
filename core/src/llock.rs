@@ -8,15 +8,19 @@
 //!
 //! - Files: everything may be read and run, except the hidden credential paths (Landlock grants
 //!   only, so the launcher grants every sibling of each hidden path instead of its parent);
-//!   writing only in the policy's folders and /dev.
+//!   writing only in the policy's folders and /dev, never in a hidden or read-only path inside
+//!   them (granted the same way, sibling by sibling). Landlock ABI 3 (Linux 6.2) or later only:
+//!   before it, truncate() of any file is not covered, so works() says no.
 //! - Network: when the policy has none, no internet socket can be made at all, TCP or UDP
-//!   (seccomp refuses socket() for IPv4, IPv6 and raw packets); local sockets still work. Landlock
-//!   can limit TCP only by port, never by address, so the proxy for allowed sites is not offered
-//!   here: sandbox.rs uses bubblewrap for that, or gives no network.
-//! - Never, whatever the policy: ptrace and reading other processes' memory, loading kernel
-//!   modules or BPF, mounting, keyrings. On kernels with Landlock ABI 6 (Linux 6.12),
-//!   signals to processes outside the sandbox and abstract Unix sockets outside it are refused
-//!   too.
+//!   (seccomp refuses socket() for IPv4, IPv6 and raw packets). Landlock can limit TCP only by
+//!   port, never by address, so the proxy for allowed sites is not offered here: sandbox.rs uses
+//!   bubblewrap for that, or gives no network.
+//! - Never, whatever the policy: Unix sockets (D-Bus, docker.sock, X11 and the like reach
+//!   programs outside the sandbox; socketpair() still works), io_uring (it makes sockets without
+//!   socket()), ptrace and reading other processes' memory, loading kernel modules or BPF,
+//!   mounting, keyrings, and typing into the terminal (TIOCSTI, TIOCLINUX). The program also
+//!   gives up the controlling terminal. On kernels with Landlock ABI 6 (Linux 6.12), signals to
+//!   processes outside the sandbox and abstract Unix sockets outside it are refused too.
 
 use landlock::{
     path_beneath_rules, Access, AccessFs, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
@@ -27,41 +31,102 @@ use std::path::{Path, PathBuf};
 
 const ABI_: ABI = ABI::V6;
 
-/// Every path to grant reading under, so that nothing in `hide` is reachable: a directory with a
-/// hidden path below it is replaced by its entries, one level at a time.
-pub fn readable(hide: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(dir: &Path, hide: &[PathBuf], out: &mut Vec<PathBuf>) {
-        if hide.iter().any(|h| h == dir) {
+/// The kernel's Landlock ABI version, 0 when it has none (or it is turned off).
+pub fn abi() -> i64 {
+    // SAFETY: the documented version query: no ruleset, size 0, LANDLOCK_CREATE_RULESET_VERSION
+    let v = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<u8>(),
+            0usize,
+            1u32,
+        )
+    };
+    v.max(0)
+}
+
+/// Every path to grant under `root`, so that nothing in `skip` is reachable: a directory with a
+/// skipped path below it is replaced by its entries, one level at a time.
+fn grants(root: &Path, skip: &[PathBuf]) -> Vec<PathBuf> {
+    fn walk(dir: &Path, skip: &[PathBuf], out: &mut Vec<PathBuf>) {
+        if skip.iter().any(|h| h == dir) {
             return;
         }
-        if !hide.iter().any(|h| h.starts_with(dir)) {
+        if !skip.iter().any(|h| h.starts_with(dir)) {
+            // a link is granted where it points: never to a folder above a skipped path
+            if dir.is_symlink() {
+                match dir.canonicalize() {
+                    Ok(t) if !skip.iter().any(|h| h.starts_with(&t) || t.starts_with(h)) => {}
+                    _ => return,
+                }
+            }
             out.push(dir.to_path_buf());
             return;
         }
-        // a directory we cannot list: nothing below it is granted (it stays unreadable)
+        // a directory we cannot list: nothing below it is granted (it stays unreachable)
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
         for e in rd.flatten() {
-            walk(&e.path(), hide, out);
+            walk(&e.path(), skip, out);
         }
     }
     let mut out = vec![];
-    walk(Path::new("/"), hide, &mut out);
+    walk(root, skip, &mut out);
     out
 }
 
-fn landlock(write: &[PathBuf], hide: &[PathBuf]) -> Result<RulesetStatus, String> {
+/// The paths and, for any reached through a link (~/.config linked elsewhere, /home -> /var/home),
+/// where they really are: rules and skips compare names, so both must be listed.
+fn real(ps: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = ps.clone();
+    for p in ps {
+        if let Ok(c) = p.canonicalize() {
+            if c != p && !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// Every path to grant reading under, so that nothing in `hide` is reachable.
+pub fn readable(hide: &[PathBuf]) -> Vec<PathBuf> {
+    grants(Path::new("/"), hide)
+}
+
+/// Every path to grant writing under: the write folders without the hidden and read-only paths
+/// inside them, except that a write folder inside a read-only one (the lab in pacwiz's folder)
+/// is writable itself.
+pub fn writable(write: &[PathBuf], hide: &[PathBuf], ro: &[PathBuf]) -> Vec<PathBuf> {
+    let both: Vec<PathBuf> = hide.iter().chain(ro).cloned().collect();
+    let mut out = vec![];
+    for w in write.iter().filter(|p| p.exists()) {
+        let inside_ro = ro.iter().any(|r| w.starts_with(r) && w != r);
+        out.extend(grants(w, if inside_ro { hide } else { &both }));
+    }
+    out
+}
+
+fn landlock(write: &[PathBuf], hide: &[PathBuf], ro: &[PathBuf]) -> Result<RulesetStatus, String> {
+    if abi() < 3 {
+        return Err(
+            "landlock: the kernel's ABI is below 3 (Linux 6.2), which leaves truncate() open"
+                .into(),
+        );
+    }
+    let (write, hide, ro) = (real(write.to_vec()), real(hide.to_vec()), real(ro.to_vec()));
+    let (write, hide, ro) = (&write[..], &hide[..], &ro[..]);
     let all = AccessFs::from_all(ABI_);
     let read = AccessFs::from_read(ABI_);
-    let mut writable: Vec<PathBuf> = write.iter().filter(|p| p.exists()).cloned().collect();
-    writable.push("/dev".into());
+    let mut w = writable(write, hide, ro);
+    w.push("/dev".into());
     let st = Ruleset::default()
         .handle_access(all)
         .and_then(|r| r.scope(Scope::from_all(ABI_)))
         .and_then(|r| r.create())
         .and_then(|r| r.add_rules(path_beneath_rules(readable(hide), read)))
-        .and_then(|r| r.add_rules(path_beneath_rules(&writable, all)))
+        .and_then(|r| r.add_rules(path_beneath_rules(&w, all)))
         .and_then(|r| r.restrict_self())
         .map_err(|e| format!("landlock: {e}"))?;
     Ok(st.ruleset)
@@ -92,24 +157,34 @@ fn seccomp(net: bool) -> Result<(), String> {
         libc::SYS_request_key,
         libc::SYS_swapon,
         libc::SYS_swapoff,
+        // io_uring makes sockets without socket(), past the rules below
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
     ] {
         rules.insert(sc, vec![]); // matched whatever the arguments
     }
+    // argument `i` (its low 32 bits: the kernel reads domains and ioctl requests as int) is `v`
+    let is = |i: u8, v: u64| -> Result<SeccompRule, String> {
+        SeccompCondition::new(i, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, v)
+            .and_then(|c| SeccompRule::new(vec![c]))
+            .map_err(|e| e.to_string())
+    };
+    // Unix sockets always: a path like /run/user/UID/bus or docker.sock reaches a program outside
+    // that does what it is told (socketpair, a different call, stays for pipes between children)
+    let mut sock = vec![is(0, libc::AF_UNIX as u64)?];
     if !net {
-        let dom = |d: i32| -> Result<SeccompRule, String> {
-            SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, d as u64)
-                .and_then(|c| SeccompRule::new(vec![c]))
-                .map_err(|e| e.to_string())
-        };
-        rules.insert(
-            libc::SYS_socket,
-            vec![
-                dom(libc::AF_INET)?,
-                dom(libc::AF_INET6)?,
-                dom(libc::AF_PACKET)?,
-            ],
-        );
+        for d in [libc::AF_INET, libc::AF_INET6, libc::AF_PACKET] {
+            sock.push(is(0, d as u64)?);
+        }
     }
+    rules.insert(libc::SYS_socket, sock);
+    // typing into the terminal pacwiz runs in, as if the user had
+    #[allow(clippy::unnecessary_cast)] // u64 on glibc, int on musl
+    rules.insert(
+        libc::SYS_ioctl,
+        vec![is(1, libc::TIOCSTI as u64)?, is(1, libc::TIOCLINUX as u64)?],
+    );
     let arch = std::env::consts::ARCH
         .try_into()
         .map_err(|e: seccompiler::BackendError| e.to_string())?;
@@ -126,6 +201,23 @@ fn seccomp(net: bool) -> Result<(), String> {
     seccompiler::apply_filter(&prog).map_err(|e| format!("seccomp: {e}"))
 }
 
+/// Give up the controlling terminal, so /dev/tty no longer reaches the user's. lab::run_kept
+/// already starts the launcher in a session of its own, with no terminal; this covers a launcher
+/// started some other way (TIOCNOTTY from a non-leader drops only this process's terminal).
+fn drop_tty() {
+    // SAFETY: open/ioctl/close on a descriptor this function owns
+    unsafe {
+        let fd = libc::open(
+            c"/dev/tty".as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        );
+        if fd >= 0 {
+            libc::ioctl(fd, libc::TIOCNOTTY);
+            libc::close(fd);
+        }
+    }
+}
+
 /// The launcher: restrict this process, then become `prog`. Returns only on failure.
 pub fn launch(policy: &str, prog: &std::ffi::OsStr, args: &[std::ffi::OsString]) -> String {
     use std::os::unix::process::CommandExt;
@@ -140,11 +232,13 @@ pub fn launch(policy: &str, prog: &std::ffi::OsStr, args: &[std::ffi::OsString])
             .filter_map(|v| v.as_str().map(PathBuf::from))
             .collect()
     };
-    match landlock(&paths("write"), &paths("hide")) {
+    // partly enforced is fine from ABI 3 (checked in landlock()): what is missing is newer extras
+    match landlock(&paths("write"), &paths("hide"), &paths("ro")) {
         Ok(RulesetStatus::NotEnforced) => return "landlock is not enforced here".into(),
         Ok(_) => {}
         Err(e) => return e,
     }
+    drop_tty();
     if let Err(e) = seccomp(p["net"].as_bool().unwrap_or(false)) {
         return e;
     }
@@ -156,7 +250,8 @@ pub fn launch(policy: &str, prog: &std::ffi::OsStr, args: &[std::ffi::OsString])
     format!("cannot start {}: {}", prog.to_string_lossy(), c.exec())
 }
 
-/// Landlock and seccomp work here: a launcher started with the strictest policy runs `true`.
+/// Landlock (ABI 3 or later) and seccomp work here: a launcher started with the strictest policy
+/// runs `true`. The one place that decides whether Landlock is used.
 pub fn works() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
@@ -164,12 +259,13 @@ pub fn works() -> bool {
             return false;
         };
         // the marker proves a launcher ran the program: any other binary would exit without it
-        std::process::Command::new(me)
-            .args(["__landlock", r#"{"write":[],"hide":[],"net":false}"#, "--"])
-            .args(["/bin/sh", "-c", "echo pacwiz-landlock-ok"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"pacwiz-landlock-ok"))
+        abi() >= 3
+            && std::process::Command::new(me)
+                .args(["__landlock", r#"{"write":[],"hide":[],"net":false}"#, "--"])
+                .args(["/bin/sh", "-c", "echo pacwiz-landlock-ok"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"pacwiz-landlock-ok"))
     })
 }
 
@@ -185,27 +281,51 @@ mod tests {
         let t = std::env::temp_dir().join(format!("pacwiz-confine-{}", std::process::id()));
         if let Ok(dir) = std::env::var("PACWIZ_CONFINE_CHILD") {
             let t = PathBuf::from(dir);
-            match landlock(&[t.join("w")], &[t.join("hide")]) {
+            match landlock(&[t.join("w")], &[t.join("w/hide")], &[t.join("w/ro")]) {
                 Ok(RulesetStatus::NotEnforced) | Err(_) => std::process::exit(77),
                 Ok(_) => {}
             }
             seccomp(false).unwrap();
             let mut bad = vec![];
-            if std::fs::read_to_string(t.join("hide/secret")).is_ok() {
+            if std::fs::read_to_string(t.join("w/hide/secret")).is_ok() {
                 bad.push("read a hidden file");
+            }
+            if std::fs::write(t.join("w/hide/new"), "x").is_ok() {
+                bad.push("wrote in a hidden folder inside a writable one");
+            }
+            if std::fs::write(t.join("w/ro/new"), "x").is_ok() {
+                bad.push("wrote in a read-only folder inside a writable one");
+            }
+            if std::fs::read_to_string(t.join("w/ro/f")).is_err() {
+                bad.push("could not read a read-only file");
             }
             if std::fs::write(t.join("outside"), "x").is_ok() {
                 bad.push("wrote outside");
             }
-            if std::fs::write(t.join("w/inside"), "x").is_err() {
+            // w holds hidden and read-only paths, so only its other entries are granted
+            if std::fs::write(t.join("w/sub/inside"), "x").is_err() {
                 bad.push("could not write inside");
             }
             // SAFETY: plain syscalls with constant arguments
             if unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) } >= 0 {
                 bad.push("opened an internet socket");
             }
-            if unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) } < 0 {
-                bad.push("could not open a local socket");
+            if unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) } >= 0 {
+                bad.push("opened a Unix socket");
+            }
+            let mut sv = [0; 2];
+            if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sv.as_mut_ptr()) }
+                != 0
+            {
+                bad.push("could not make a socket pair");
+            }
+            // stdin is /dev/null: without the filter these fail with ENOTTY, with it EPERM
+            let ch = 0u8;
+            for req in [libc::TIOCSTI, libc::TIOCLINUX] {
+                let r = unsafe { libc::ioctl(0, req, &ch) };
+                if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+                    bad.push("a terminal ioctl that types was not refused");
+                }
             }
             // reading its own memory through process_vm_readv: allowed by the kernel, refused by
             // the filter (ptrace itself would leave the process stopped if it were let through)
@@ -227,9 +347,11 @@ mod tests {
             }
             std::process::exit(0);
         }
-        std::fs::create_dir_all(t.join("hide")).unwrap();
-        std::fs::create_dir_all(t.join("w")).unwrap();
-        std::fs::write(t.join("hide/secret"), "s").unwrap();
+        std::fs::create_dir_all(t.join("w/hide")).unwrap();
+        std::fs::create_dir_all(t.join("w/ro")).unwrap();
+        std::fs::create_dir_all(t.join("w/sub")).unwrap();
+        std::fs::write(t.join("w/hide/secret"), "s").unwrap();
+        std::fs::write(t.join("w/ro/f"), "r").unwrap();
         let o = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -242,7 +364,7 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(&t);
         if o.status.code() == Some(77) {
-            eprintln!("landlock is not enforced on this kernel: skipped");
+            eprintln!("landlock (ABI 3 or later) is not enforced on this kernel: skipped");
             return;
         }
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -256,9 +378,23 @@ mod tests {
     }
 
     #[test]
+    fn landlock_is_used_only_from_abi_3() {
+        if works() {
+            assert!(abi() >= 3, "abi {}", abi());
+        }
+    }
+
+    #[test]
     fn hidden_paths_are_never_under_a_grant() {
         let home = std::env::temp_dir().join(format!("pacwiz-ll-{}", std::process::id()));
-        for d in [".ssh", ".config/gh", ".config/other", "work/x"] {
+        for d in [
+            ".ssh",
+            ".config/gh",
+            ".config/other",
+            "work/x",
+            "pz/labs/1",
+            "pz/labs/2",
+        ] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         std::fs::write(home.join(".netrc"), "x").unwrap();
@@ -285,6 +421,37 @@ mod tests {
                 "{keep:?} not granted"
             );
         }
+        // writing in home (--here at home): not the hidden paths, not pacwiz's folder, but the
+        // lab inside it
+        let w = writable(
+            &[home.clone(), home.join("pz/labs/1")],
+            &[home.join(".ssh"), home.join("pz/labs/2")],
+            &[home.join("pz")],
+        );
+        let under = |p: &Path| w.iter().any(|g| p.starts_with(g));
+        assert!(under(&home.join("work/x")) && under(&home.join("pz/labs/1")));
+        assert!(!under(&home.join(".ssh")) && !under(&home.join("pz/labs/2")));
+        assert!(!under(&home.join("pz/config.json")), "{w:?}");
+        // a hidden path reached through a link is hidden where it really is too
+        std::fs::create_dir_all(home.join("real/gh")).unwrap();
+        std::os::unix::fs::symlink(home.join("real"), home.join("cfg")).unwrap();
+        let h = real(vec![home.join("cfg/gh")]);
+        assert!(
+            h.contains(&home.join("real/gh").canonicalize().unwrap()),
+            "{h:?}"
+        );
+        let g = readable(&h);
+        assert!(
+            !g.iter()
+                .any(|p| home.join("real/gh").canonicalize().unwrap().starts_with(p)),
+            "{g:?}"
+        );
+        // a grant follows a link, so a link to a folder above a hidden path is not granted
+        std::os::unix::fs::symlink(&home, home.join("up")).unwrap();
+        std::os::unix::fs::symlink("/usr", home.join("usr")).unwrap();
+        let g = readable(&hide);
+        assert!(!g.contains(&home.join("up")), "{g:?}");
+        assert!(g.contains(&home.join("usr")));
         let _ = std::fs::remove_dir_all(home);
     }
 }

@@ -246,7 +246,9 @@ pub fn aye(question: &str, model: Option<&str>, allow_install: bool) -> io::Resu
     if allow_install {
         cmd.arg("--allow-install");
     }
-    let out = cmd.arg(question).stderr(Stdio::inherit()).output()?;
+    // "--": a question that starts with "-" is the question, not an option
+    cmd.args(["--", question]);
+    let out = cmd.stderr(Stdio::inherit()).output()?;
     if !out.status.success() {
         return Err(other("pacwiz aye failed"));
     }

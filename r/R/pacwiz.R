@@ -4,11 +4,32 @@ exe <- function(name, windows = .Platform$OS.type == "windows") {
 
 bin_dir <- function() file.path(tools::R_user_dir("pacwiz", "data"), "bin")
 
+# name in an absolute PATH entry, never the current folder: Sys.which() on
+# Windows looks there first, so a pacwiz.exe left in the working directory
+# would run (CWE-427)
+on_path <- function(name, windows = .Platform$OS.type == "windows") {
+  # on Windows only .exe and .com: a .cmd or .bat earlier on PATH would run
+  # through cmd.exe, which reads the arguments as commands of its own
+  exts <- if (windows) c(".exe", ".com") else ""
+  abs <- if (windows) "^([A-Za-z]:[/\\\\]|[/\\\\]{2})" else "^/"
+  dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1]]
+  for (d in dirs[grepl(abs, dirs)]) {
+    for (e in exts) {
+      f <- file.path(d, paste0(name, e))
+      if (file.exists(f) && !dir.exists(f) &&
+            (windows || file.access(f, 1L) == 0L)) {
+        return(f)
+      }
+    }
+  }
+  ""
+}
+
 core <- function() {
   p <- getOption("pacwiz.core", Sys.getenv("PACWIZ_CORE"))
   if (nzchar(p) && file.exists(p)) return(normalizePath(p))
-  p <- Sys.which("pacwiz")
-  if (nzchar(p)) return(unname(p))
+  p <- on_path("pacwiz")
+  if (nzchar(p)) return(p)
   p <- file.path(bin_dir(), exe("pacwiz"))
   if (file.exists(p)) return(p)
   ""
@@ -104,7 +125,8 @@ aye <- function(question, model = NULL, install = FALSE, steps = 25L) {
   args <- c("aye", "--json", "-q", "--steps", as.character(as.integer(steps)))
   if (!is.null(model)) args <- c(args, "-m", model)
   if (isTRUE(install)) args <- c(args, "--allow-install")
-  r <- call_core(c(args, question))
+  # "--": a question that starts with "-" is the question, not an option
+  r <- call_core(c(args, "--", question))
   if (r$status != 0L) stop(r$stderr, call. = FALSE)
   structure(jsonlite::fromJSON(r$stdout), class = "pacwiz_aye")
 }
@@ -306,24 +328,30 @@ sha256_of <- function(f, which = Sys.which,
   if (native) {
     return(unname(get("sha256sum", asNamespace("tools"))(f)))
   }
+  # a sum is hex: anything else (a broken wrapper's error, such as Strawberry
+  # Perl's shasum.bat without perl on the PATH) means the next tool is tried
+  hex <- function(x) {
+    if (length(x) && isTRUE(grepl("^[0-9a-fA-F]+$", x))) x else NA_character_
+  }
   # GNU tools put a backslash before the sum of a file whose name has one
   # (every Windows path)
   first <- function(x) {
     if (!length(x)) return(NA_character_)
-    sub("^\\\\", "", sub("[[:space:]].*$", "", trimws(x[1])))
+    hex(sub("^\\\\", "", sub("[[:space:]].*$", "", trimws(x[1]))))
   }
   # each tool by the path found, so a stand-in can take its place in tests
+  got <- NA_character_
   s <- which("sha256sum")
-  if (nzchar(s)) return(first(system2(s, shQuote(f), stdout = TRUE)))
+  if (nzchar(s)) got <- first(system2(s, shQuote(f), stdout = TRUE))
   s <- which("shasum")
-  if (nzchar(s)) {
-    return(first(system2(s, c("-a", "256", shQuote(f)), stdout = TRUE)))
+  if (is.na(got) && nzchar(s)) {
+    got <- first(system2(s, c("-a", "256", shQuote(f)), stdout = TRUE))
   }
   # Windows: certutil prints a heading, then the sum in spaced pairs
   s <- which("certutil")
-  if (nzchar(s)) {
+  if (is.na(got) && nzchar(s)) {
     out <- system2(s, c("-hashfile", shQuote(f), "SHA256"), stdout = TRUE)
-    return(gsub(" ", "", out[2], fixed = TRUE))
+    got <- hex(gsub(" ", "", out[2], fixed = TRUE))
   }
-  NA_character_
+  got
 }

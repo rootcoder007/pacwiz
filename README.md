@@ -76,7 +76,7 @@ Work done in a copy that is behind can undo, on push, work already on GitHub; wo
 | | |
 |---|---|
 | **Systems** | Linux (x86_64, aarch64; glibc or musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): ready-built. FreeBSD, OpenBSD and NetBSD: built from source by the installer (CI builds and tests all three). |
-| **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 5.13 and later (Landlock and seccomp). On Linux, bubblewrap as well if model code should reach the sites in your `hosts` setting, or if your kernel is older. On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. |
+| **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 6.2 and later (Landlock and seccomp). On Linux, pacwiz uses bubblewrap when it is installed, and needs it for model code to reach the sites in your `hosts` setting or on an older kernel. With no working sandbox, model code does not run (`PACWIZ_SANDBOX=off` runs it without one). On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. |
 | **A model** (only for questions) | Ollama, on your machine or another; or an API key for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse, Amazon Bedrock (Amazon's open-weight Ergo) or OpenRouter; or Claude Code. The package manager, `repos`, `name`, `license`, `vulns` and `db` need none. |
 | **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv makes installs faster); Node.js 22.6+ (TypeScript runs natively from 22.6); Go; Rust; Java (a JDK, for the proxy agent); Ruby. `git` for `pacwiz repos`, `ssh` for `--on`. |
 | **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, each with the pacwiz program on `PATH`. |
@@ -123,7 +123,7 @@ Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/com
 
 There is no release yet, so they take the newest build of the main branch.
 
-**The sandbox needs nothing installed** on macOS, Windows or Linux 5.13 and later. On Linux, pacwiz uses the kernel's own Landlock and seccomp. Install bubblewrap too (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`) if model code should reach the sites in your `hosts` setting, or if your kernel is older.
+**The sandbox needs nothing installed** on macOS, Windows or Linux 6.2 and later, where pacwiz uses the kernel's own Landlock and seccomp. Install bubblewrap too (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`): pacwiz prefers it on Linux, it lets model code reach the sites in your `hosts` setting, and it is needed on an older kernel. Without a working sandbox, model code does not run.
 
 **To check what pacwiz can use on your machine,** run `pacwiz doctor`.
 
@@ -287,7 +287,7 @@ There are clients for Python, Go, TypeScript, Java, C++, Rust, Ruby and .NET in 
 A model can be wrong, and it can be fooled by text it reads. pacwiz limits what its code can do either way.
 
 - **The sandbox.** Code the model writes runs in the operating system's sandbox:
-  - Seatbelt on macOS, an AppContainer on Windows, and on Linux Landlock with seccomp (bubblewrap when code may reach allowed sites, or the kernel is older than 5.13);
+  - Seatbelt on macOS, an AppContainer on Windows, and on Linux bubblewrap, or Landlock with seccomp (Linux 6.2 and later) without it; with none, model code does not run;
   - it can write only to its lab;
   - it cannot read `~/.ssh`, cloud logins, browser profiles or `keys.env`;
   - its environment carries no key, token or password.

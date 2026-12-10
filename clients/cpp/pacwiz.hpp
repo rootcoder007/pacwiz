@@ -24,6 +24,7 @@
 #include <windows.h>
 #else
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -280,11 +281,59 @@ inline std::string dump(const Value& x) {
 }
 
 // ---------------------------------------------------------------- process
+#ifdef _WIN32
+namespace detail {
+inline std::wstring widen(const std::string& s);
+}
+#endif
+
 /// The pacwiz program the client starts.
-/// @return the environment variable `PACWIZ_CORE` when it is set, else `"pacwiz"`, found on `PATH`
+/// @return the environment variable `PACWIZ_CORE` when it is set, else `pacwiz` in an absolute
+///   `PATH` entry (never the current folder)
+/// @throws std::runtime_error when neither is there
 inline std::string bin() {
     const char* b = std::getenv("PACWIZ_CORE");
-    return b && *b ? b : "pacwiz";
+    if (b && *b) return b;
+    // Only absolute entries: Windows looks in the current folder before PATH, so a bare "pacwiz"
+    // would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+    const char* pv = std::getenv("PATH");
+    const std::string path = pv ? pv : "";
+#ifdef _WIN32
+    const char sep = ';';
+    // only .exe and .com: a .cmd or .bat earlier on PATH would run through cmd.exe, which reads
+    // the arguments as commands of its own
+    const std::string exts = ".exe;.com";
+#else
+    const char sep = ':';
+#endif
+    for (std::size_t i = 0; i <= path.size();) {
+        std::size_t j = path.find(sep, i);
+        if (j == std::string::npos) j = path.size();
+        const std::string d = path.substr(i, j - i);
+        i = j + 1;
+#ifdef _WIN32
+        auto slash = [](char c) { return c == '\\' || c == '/'; };
+        // C:\... or \\host\...
+        bool abs = (d.size() > 2 && d[1] == ':' && slash(d[2])) || (d.size() > 1 && slash(d[0]) && slash(d[1]));
+        if (!abs) continue;
+        for (std::size_t k = 0; k <= exts.size();) {
+            std::size_t m = exts.find(';', k);
+            if (m == std::string::npos) m = exts.size();
+            const std::string e = exts.substr(k, m - k);
+            k = m + 1;
+            if (e.empty()) continue;
+            const std::string f = d + "\\pacwiz" + e;
+            DWORD at = GetFileAttributesW(detail::widen(f).c_str());
+            if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY)) return f;
+        }
+#else
+        if (d.empty() || d[0] != '/') continue;
+        const std::string f = d + "/pacwiz";
+        struct stat st {};
+        if (stat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(f.c_str(), X_OK) == 0) return f;
+#endif
+    }
+    throw std::runtime_error("pacwiz is not on PATH; install it or set PACWIZ_CORE");
 }
 
 namespace detail {
@@ -561,6 +610,8 @@ inline Value aye(const std::string& question, const std::string& model = "", boo
     std::vector<std::string> a{bin(), "aye", "--json", "-q"};
     if (!model.empty()) { a.push_back("-m"); a.push_back(model); }
     if (allow_install) a.push_back("--allow-install");
+    // "--": a question that starts with "-" is the question, not an option
+    a.push_back("--");
     a.push_back(question);
     detail::Proc p(a);
     p.close_in();
