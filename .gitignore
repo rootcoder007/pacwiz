@@ -10,3 +10,4 @@ core/fuzz/artifacts/
 core/fuzz/coverage/
 tools/flowr/node_modules/
 integrations/vscode/node_modules/
+/DESIGN.md
