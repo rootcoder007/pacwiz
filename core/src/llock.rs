@@ -295,7 +295,7 @@ pub fn launch(policy: &str, prog: &std::ffi::OsStr, args: &[std::ffi::OsString])
 pub fn works() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
-        let Ok(me) = std::env::current_exe() else {
+        let Ok(me) = crate::sandbox::launcher() else {
             return false;
         };
         // the marker proves a launcher ran the program: any other binary would exit without it

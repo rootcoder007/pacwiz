@@ -345,7 +345,15 @@ fn pz_hide(pz: &Path, lab: &Path) -> Vec<PathBuf> {
 /// nothing they fetch is shared with code run outside the sandbox.
 fn lab_env(home: &Path, lab: &Path, here: bool) -> Vec<(String, std::ffi::OsString)> {
     let c = lab.join("cache");
+    // temporary files in the lab, not the shared /tmp: other users cannot see them, and under
+    // Landlock a /tmp holding a read-only or hidden path takes no new files directly (R makes its
+    // R_TempDir there and would not start)
+    let t = lab.join("tmp");
+    let _ = std::fs::create_dir_all(&t);
     let mut env: Vec<(String, std::ffi::OsString)> = [
+        ("TMPDIR", t.clone()),
+        ("TMP", t.clone()),
+        ("TEMP", t.clone()),
         // its own CARGO_HOME: ~/.cargo stays read-only, and its credentials and config unread
         ("CARGO_HOME", c.join("cargo")),
         ("GOPATH", c.join("go")),
@@ -519,6 +527,25 @@ pub fn policy(
         env: lab_env(home, lab, here),
         refuse,
     }
+}
+
+/// The program that starts sandboxed code: pacwiz itself (`__landlock`, `__sandbox`, `__relay`).
+/// In a test build the running binary is the test harness, which knows none of those commands,
+/// so tests use the pacwiz binary cargo builds beside it (target/<profile>/pacwiz); a full
+/// `cargo test` builds it, since the integration tests need it.
+pub fn launcher() -> std::io::Result<PathBuf> {
+    let me = std::env::current_exe()?;
+    #[cfg(test)]
+    {
+        let bin = me
+            .parent()
+            .and_then(|d| d.parent())
+            .map(|d| d.join(format!("pacwiz{}", std::env::consts::EXE_SUFFIX)));
+        if let Some(b) = bin.filter(|b| b.is_file()) {
+            return Ok(b);
+        }
+    }
+    Ok(me)
 }
 
 /// The policy of the tool call in progress on this thread, to carry onto threads it starts.
@@ -980,7 +1007,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         Some("appcontainer") => {
             // pacwiz starts itself as the launcher (winbox.rs): the AppContainer needs Win32 calls
             // that std::process::Command does not make
-            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let me = launcher().map_err(|e| e.to_string())?;
             let pj = serde_json::json!({"write": pol.write, "hide": pol.hide, "ro": pol.ro, "net": pol.net})
                 .to_string();
             let mut c = Command::new(me);
@@ -994,7 +1021,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         Some("landlock") => {
             // pacwiz starts itself as the launcher (llock.rs): it restricts itself, then becomes
             // the program
-            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let me = launcher().map_err(|e| e.to_string())?;
             let pj = serde_json::json!({"write": pol.write, "hide": pol.hide, "ro": pol.ro, "net": pol.net})
                 .to_string();
             let mut c = Command::new(me);
@@ -1012,7 +1039,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
             if let Some(p) = proxy {
                 // a network of its own has only loopback: the relay inside carries connections
                 // to the proxy's socket
-                let me = std::env::current_exe().map_err(|e| e.to_string())?;
+                let me = launcher().map_err(|e| e.to_string())?;
                 c.arg(me).arg("__relay").arg(&p.sock).arg("--");
             }
             // --share-net shares the session's abstract Unix sockets too (X11's
@@ -1022,7 +1049,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
             // temporary folder the sandbox replaces, abstract sockets stay reachable
             #[cfg(target_os = "linux")]
             if pol.net && crate::llock::abi() >= 6 {
-                let me = std::env::current_exe().map_err(|e| e.to_string())?;
+                let me = launcher().map_err(|e| e.to_string())?;
                 if !me.starts_with("/tmp") && !me.starts_with(std::env::temp_dir()) {
                     c.arg(me)
                         .arg("__landlock")
