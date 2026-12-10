@@ -184,7 +184,7 @@ fn ollama_local(home: &Path) -> Result<(), String> {
     } else {
         eprintln!("\n  Models that can call tools:");
         for (i, m) in tools.iter().enumerate() {
-            eprintln!("    {}  {:<32} {:>5.1} GB", i + 1, m.name, m.gb);
+            eprintln!("    {:>2}  {:<32} {:>5.1} GB", i + 1, m.name, m.gb);
         }
         let a = line("  which one", "1");
         let i = a
@@ -205,7 +205,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
         .unwrap_or_else(|_| "none".into());
     eprintln!("\nWhich model should answer questions?  (now: {now})");
     for (i, (what, needs)) in CHOICES.iter().enumerate() {
-        eprintln!("  {}  {what:<24} {needs}", i + 1);
+        eprintln!("  {:>2}  {what:<24} {needs}", i + 1);
     }
     let Some(c) = choice(&line("  1-12, or Enter to keep", "")) else {
         return Ok(());
