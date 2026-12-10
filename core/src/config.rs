@@ -51,6 +51,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
+        "allow_http",
+        "PACWIZ_ALLOW_HTTP",
+        "1 lets an API key go over plain http to another machine (a server address with http://); by default keys go only over https or to this machine",
+        "0",
+    ),
+    (
         "webhook",
         "PACWIZ_WEBHOOK",
         "an https address that gets each finished question's record (JSON, POST)",
@@ -65,7 +71,7 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     (
         "repos",
         "PACWIZ_REPO_ROOTS",
-        "folders `pacwiz repos` searches for copies of repositories, separated by :",
+        "folders `pacwiz repos` searches for copies of repositories, separated by : (; on Windows)",
         "~/work ~/src ~/code ~/projects ~/dev ~/git ~/repos",
     ),
     (

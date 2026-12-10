@@ -1,6 +1,7 @@
 name: bench
-# Nightly and by hand: runs every benchmark and acceptance test and commits the regenerated
-# BENCH.md when it changed (its own commit does not start another run: GITHUB_TOKEN pushes never do).
+# Nightly and by hand: runs every benchmark and acceptance test. The regenerated BENCH.md is the
+# run's result: shown on the run's summary page and kept with bench/out/ as the "bench" artifact.
+# Nothing is committed: main takes only signed commits that passed the required checks.
 # Numbers come only from these scripts; the machine they ran on is written at the top of each table.
 on:
   # nightly and by hand: the run takes long, and runs started by pushes cancelled each other
@@ -83,34 +84,10 @@ jobs:
           if [ -f bench/out/tools.md ]; then printf '\n' >> BENCH.md; cat bench/out/tools.md >> BENCH.md; fi
           # the recorded accuracy results, with their uncertainty (no model is called)
           python3 -I bench/accuracy/summary.py > bench/out/accuracy.md && { printf '\n'; cat bench/out/accuracy.md; } >> BENCH.md
+          cat BENCH.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench
           path: |
             BENCH.md
             bench/out/
-
-  commit:
-    # a commit made through the API with the workflow's token: GitHub signs it (Verified, by
-    # github-actions[bot]) and it starts no new runs
-    needs: bench
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bench
-          path: new
-      - name: commit BENCH.md if it changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          old=$(gh api "repos/$GITHUB_REPOSITORY/contents/BENCH.md?ref=main" --jq '.sha + " " + .content' 2>/dev/null || true)
-          sha=${old%% *}
-          if [ -n "$old" ] && [ "$(printf '%s' "${old#* }" | base64 -d 2>/dev/null)" = "$(cat new/BENCH.md)" ]; then
-            echo "no change"; exit 0
-          fi
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/BENCH.md" -f message="bench: regenerate BENCH.md" \
-            -f content="$(base64 -w0 new/BENCH.md)" -f branch=main ${sha:+-f sha="$sha"} --jq .commit.sha

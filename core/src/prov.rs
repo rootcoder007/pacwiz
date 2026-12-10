@@ -63,12 +63,73 @@ pub fn on_path(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Is `host` (a name or address, with no port) this machine?
+fn this_machine(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost")
+        || h.parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+/// The host of `url` ("scheme://user@host:port/path"), without its port.
+fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hp = auth.rsplit_once('@').map_or(auth, |x| x.1);
+    if hp.starts_with('[') {
+        hp.split_once(']')
+            .map_or(hp, |x| x.0)
+            .trim_start_matches('[')
+    } else {
+        hp.split(':').next().unwrap_or(hp)
+    }
+}
+
+/// A server address as given (OPENAI_BASE_URL and the like): with no scheme it gets https://,
+/// or http:// when it is this machine, never plain http to another one by default (CWE-319).
+pub fn with_scheme(base: &str) -> String {
+    let b = base.trim();
+    if b.is_empty() || b.contains("://") {
+        b.to_string()
+    } else if this_machine(url_host(b)) {
+        format!("http://{b}")
+    } else {
+        format!("https://{b}")
+    }
+}
+
+/// Ok when an API key may go to `url`: https, or plain http on this machine. Plain http to
+/// another machine shows the key to anyone on the path (CWE-319), so it is refused unless
+/// PACWIZ_ALLOW_HTTP=1 says this network is the user's own.
+pub fn key_safe(url: &str) -> Result<(), String> {
+    let plain = url
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"));
+    if !plain || this_machine(url_host(url)) {
+        return Ok(());
+    }
+    if std::env::var("PACWIZ_ALLOW_HTTP").is_ok_and(|v| v == "1") {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            eprintln!(
+                "  warning: sending an API key over plain http to {} (PACWIZ_ALLOW_HTTP=1)",
+                url_host(url)
+            );
+        });
+        return Ok(());
+    }
+    Err(format!(
+        "not sending the API key to {}: plain http to another machine would show it to anyone on the way. Use https://, or set PACWIZ_ALLOW_HTTP=1 if the network between is yours",
+        url_host(url)
+    ))
+}
+
 impl Prov {
     fn mk(kind: Kind, name: &str, base: &str, key: Option<String>, model: &str) -> Prov {
         Prov {
             kind,
             name: name.into(),
-            base: base.into(),
+            base: with_scheme(base),
             key,
             model: model.into(),
             num_ctx: 0,
@@ -85,6 +146,14 @@ impl Prov {
     }
 
     /// "provider:model", or None to detect what this machine has.
+    /// Tests: a provider that gives these replies in turn.
+    #[cfg(test)]
+    pub fn mock(replies: Vec<Value>) -> Prov {
+        let mut p = Prov::mk(Kind::Mock, "mock", "", None, "");
+        p.mock = replies;
+        p
+    }
+
     pub fn parse(spec: Option<&str>) -> Result<Prov, String> {
         let spec = match spec.map(String::from).or_else(|| env("PACWIZ_MODEL")) {
             Some(s) => s,
@@ -429,7 +498,10 @@ impl Prov {
             "content": r["text"],
             "tool_calls": r["calls"].as_array().map(|a| a.iter().map(|c| json!({"function": {"name": c["name"], "arguments": c["args"]}})).collect::<Vec<_>>()),
         });
-        let t = parse_compat(&msg, msgs.len());
+        let mut t = parse_compat(&msg, msgs.len());
+        // a script may say what each reply cost, to test token limits
+        t.tin = r["tin"].as_u64().unwrap_or(t.tin);
+        t.tout = r["tout"].as_u64().unwrap_or(t.tout);
         let mut keep = json!({"role": "assistant", "content": t.text});
         keep["tool_calls"] = json!(t.calls.iter().map(|c| json!({"id": c.id, "function": {"name": c.name, "arguments": c.args.to_string()}})).collect::<Vec<_>>());
         msgs.push(keep);
@@ -471,6 +543,11 @@ pub fn parse_compat(msg: &Value, n: usize) -> Turn {
 
 /// POST JSON with retries on 429/5xx and network errors (1, 2, 4 s, or the server's retry-after).
 fn post(url: &str, hdr: &[(String, String)], body: &Value) -> Result<Value, String> {
+    let secret =
+        |k: &str| k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("x-api-key");
+    if hdr.iter().any(|(k, _)| secret(k)) {
+        key_safe(url)?;
+    }
     let mut wait = 1u64;
     for attempt in 0..4 {
         // an error status is a response here, not an Err: its body says what went wrong
@@ -602,5 +679,48 @@ mod tests {
         assert!(Prov::parse(Some("nope:x"))
             .unwrap_err()
             .contains("unknown provider"));
+    }
+
+    #[test]
+    fn keys_go_only_over_https_or_to_this_machine() {
+        for (given, want) in [
+            ("api.example.com/v1", "https://api.example.com/v1"),
+            ("zeus:11434", "https://zeus:11434"),
+            ("localhost:8080/v1", "http://localhost:8080/v1"),
+            ("127.0.0.1:11434", "http://127.0.0.1:11434"),
+            ("[::1]:8080", "http://[::1]:8080"),
+            ("0.0.0.0:11434", "http://0.0.0.0:11434"),
+            ("http://zeus:11434", "http://zeus:11434"),
+            ("https://x", "https://x"),
+            ("", ""),
+        ] {
+            assert_eq!(with_scheme(given), want, "{given}");
+        }
+        assert_eq!(url_host("https://u:p@h.example:8443/v1?x"), "h.example");
+        assert_eq!(url_host("http://[::1]:80/x"), "::1");
+        assert_eq!(url_host("h"), "h");
+        for ok in [
+            "https://api.example.com/v1",
+            "http://localhost:11434",
+            "HTTP://127.0.0.1/x",
+            "http://[::1]:8080",
+        ] {
+            assert!(key_safe(ok).is_ok(), "{ok}");
+        }
+        if std::env::var_os("PACWIZ_ALLOW_HTTP").is_none() {
+            for bad in [
+                "http://api.example.com/v1",
+                "HTTP://zeus:11434",
+                "http://localhost.evil.com/",
+            ] {
+                let e = key_safe(bad).unwrap_err();
+                assert!(e.starts_with("not sending the API key to "), "{e}");
+            }
+            // the request is refused before anything is sent
+            let hdr = vec![("Authorization".to_string(), "Bearer k".to_string())];
+            assert!(post("http://192.0.2.1:9/v1", &hdr, &json!({}))
+                .unwrap_err()
+                .contains("plain http"));
+        }
     }
 }

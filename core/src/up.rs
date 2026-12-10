@@ -605,10 +605,16 @@ pub fn check(sel: &[String]) -> Vec<Found> {
 }
 
 fn check_managers(sel: &[String]) -> Vec<Found> {
-    let ms: Vec<Mgr> = found()
-        .into_iter()
-        .filter(|m| sel.is_empty() || sel.iter().any(|s| s == m.name))
-        .collect();
+    run_checks(
+        found()
+            .into_iter()
+            .filter(|m| sel.is_empty() || sel.iter().any(|s| s == m.name))
+            .collect(),
+    )
+}
+
+/// Each manager's check on a thread of its own.
+fn run_checks(ms: Vec<Mgr>) -> Vec<Found> {
     let hs: Vec<_> = ms
         .into_iter()
         .map(|m| {
@@ -756,7 +762,11 @@ pub fn safe_name(n: &str) -> bool {
 }
 
 pub fn apply(home: &Path, sel: &[String]) -> Result<bool, String> {
-    let fs = check(sel);
+    apply_found(home, sel, check(sel))
+}
+
+/// Apply what `fs` found: managers named in `sel` (or all but heavy ones), root ones only printed.
+fn apply_found(home: &Path, sel: &[String], fs: Vec<Found>) -> Result<bool, String> {
     let (txt, js) = report(&fs);
     eprint!("{txt}");
     let dir = home.join("up");
@@ -948,5 +958,241 @@ mod tests {
             );
             assert_eq!(ms.iter().filter(|x| x.name == m.name).count(), 1);
         }
+    }
+
+    #[test]
+    fn more_parsers() {
+        assert_eq!(
+            p_cargo("Package  Installed  Latest  Needs update\nripgrep  v14.0.0  v14.1.0  Yes\nfd  v9  v9  No\nx  Yes\n"),
+            vec![it("ripgrep", "v14.0.0", "v14.1.0")]
+        );
+        assert_eq!(
+            p_tlmgr("update:   amsmath    [123k]: local:    76000, source:    76773\nother line\n"),
+            vec![it("amsmath", "76000", "76773")]
+        );
+        assert!(p_arrow("a 1 => 2\na 1 -> 2 3\n").is_empty());
+        assert_eq!(p_ws2("a 1\nb\n"), vec![it("a", "", "1")]);
+        assert_eq!(p_ws2h("Name Version\na 1\n"), vec![it("a", "", "1")]);
+        assert_eq!(p_ws3("a 1 x\nb 2\nc 3 y z\n"), vec![it("a", "", "1")]);
+        assert_eq!(
+            p_softup("Software Update found:\n* Label: macOS 15.2-24C101\n\tTitle: macOS\n"),
+            vec![it("macOS 15.2-24C101", "", "")]
+        );
+        assert_eq!(
+            p_lines("Name Id Version\n----\n\nNo installed package found\n2 upgrades available.\nScoop is up to date\n  git  \n-x\n"),
+            vec![it("git", "", "")]
+        );
+    }
+
+    #[test]
+    fn names_that_are_safe_to_pass_back() {
+        for ok in ["ripgrep", "@scope/pkg", "a.b_c+d:e-1", &"a".repeat(214)] {
+            assert!(safe_name(ok), "{ok}");
+        }
+        for bad in ["", "-rf", "--all", "a b", "a;b", "a$(x)", &"a".repeat(215)] {
+            assert!(!safe_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn managers_found_and_the_github_lines() {
+        let all = mgrs();
+        assert!(all.len() > 10 && all.iter().any(|m| m.name == "r"));
+        let f = found();
+        assert!(f.iter().all(|m| on_path(m.bin)));
+        assert_eq!(
+            f.len(),
+            all.iter().filter(|m| on_path(m.bin)).count(),
+            "every manager on PATH, and only those"
+        );
+        assert_eq!(github_mgr("git").what, "git clones behind their remote");
+        assert_eq!(github_mgr("github").what, "packages installed from GitHub");
+        assert!(check(&["no-such-manager".into()]).is_empty());
+    }
+
+    fn mgr(
+        name: &'static str,
+        check: &'static [&'static str],
+        apply: &'static [&'static str],
+        root: bool,
+        heavy: bool,
+    ) -> Mgr {
+        Mgr {
+            name,
+            bin: "sh",
+            what: "test",
+            check,
+            parse: p_tabs,
+            apply,
+            root,
+            heavy,
+        }
+    }
+
+    fn found_of(m: Mgr, out: Option<Out>, n: usize) -> Found {
+        let items = (0..n).map(|i| it(&format!("p{i}"), "1", "2")).collect();
+        Found { mgr: m, out, items }
+    }
+
+    #[test]
+    fn the_report_says_each_state() {
+        let ok = || Some(Out::default());
+        let fs = vec![
+            found_of(mgr("a", &[], &[], false, false), None, 0),
+            found_of(
+                mgr("b", &[], &[], true, false),
+                Some(Out {
+                    timed_out: true,
+                    ..Default::default()
+                }),
+                0,
+            ),
+            found_of(mgr("c", &[], &[], false, true), ok(), 14),
+            found_of(
+                mgr("d", &[], &[], false, false),
+                Some(Out {
+                    status: 1,
+                    stderr: "x\n  it broke \n".into(),
+                    ..Default::default()
+                }),
+                0,
+            ),
+            // npm and dnf say "something is outdated" with a failing status
+            found_of(
+                mgr("npm", &[], &[], false, false),
+                Some(Out {
+                    status: 1,
+                    ..Default::default()
+                }),
+                0,
+            ),
+            found_of(
+                mgr("dnf", &[], &[], false, false),
+                Some(Out {
+                    status: 100,
+                    ..Default::default()
+                }),
+                0,
+            ),
+            found_of(mgr("e", &[], &[], false, false), ok(), 0),
+            found_of(
+                mgr("f", &[], &[], false, false),
+                Some(Out {
+                    status: 1,
+                    ..Default::default()
+                }),
+                2,
+            ),
+        ];
+        let (txt, js) = report(&fs);
+        let state = |i: usize| js["managers"][i]["state"].as_str().unwrap().to_string();
+        assert_eq!(state(0), "cannot list updates; --apply updates everything");
+        assert_eq!(state(1), "check timed out");
+        assert_eq!(state(2), "14 outdated");
+        assert_eq!(state(3), "check failed: it broke");
+        assert_eq!(state(4), "up to date");
+        assert_eq!(state(5), "up to date");
+        assert_eq!(state(6), "up to date");
+        assert_eq!(state(7), "2 outdated");
+        assert_eq!(js["total"], 16);
+        assert_eq!(js["managers"][1]["root"], true);
+        assert!(txt.contains("[needs root]") && txt.contains("[only when named]"));
+        assert!(txt.contains("p11") && !txt.contains("p12 ") && txt.contains("... and 2 more\n"));
+        assert!(txt.contains("p0") && txt.contains("1 → 2"));
+        assert!(
+            txt.ends_with("\n16 updates found across 8 package managers.\n"),
+            "{txt}"
+        );
+        assert!(!txt.contains('\x1b'));
+        // twelve exactly: no "more" line; an item with no versions: no arrow
+        let (t12, _) = report(&[found_of(mgr("g", &[], &[], false, false), ok(), 12)]);
+        assert!(!t12.contains("more"));
+        let mut bare = found_of(mgr("h", &[], &[], false, false), ok(), 0);
+        bare.items.push(it("lonely", "", ""));
+        assert!(!report(&[bare]).0.contains('→'));
+        // in colour
+        let (ct, _) = report_c(&fs, true);
+        assert!(
+            ct.contains("\x1b[1;38;2;224;83;58m14 outdated\x1b[0m"),
+            "{ct}"
+        );
+        assert!(ct.contains("\x1b[38;2;126;198;124mup to date\x1b[0m"));
+        assert!(ct.contains("\x1b[2mcheck timed out\x1b[0m"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checks_run_and_updates_apply_where_asked() {
+        let fs = run_checks(vec![
+            mgr(
+                "one",
+                &["sh", "-c", "printf 'x\\t1\\t2\\n'"],
+                &["true"],
+                false,
+                false,
+            ),
+            mgr("none", &[], &["true"], false, false),
+            mgr("gone", &["/no/such/program"], &["true"], false, false),
+        ]);
+        assert_eq!(fs[0].items, vec![it("x", "1", "2")]);
+        assert!(fs[1].out.is_none());
+        let gone = fs[2].out.as_ref().unwrap();
+        assert_eq!(gone.status, -1);
+        assert!(!gone.stderr.is_empty());
+
+        let home = std::env::temp_dir().join(format!("pacwiz-up-{}", crate::lab::now_id()));
+        let applied = |home: &Path| -> Value {
+            let d = home.join("up");
+            let stamp = std::fs::read_to_string(d.join("last")).unwrap();
+            assert!(d.join(format!("{stamp}-before.json")).exists());
+            serde_json::from_str(
+                &std::fs::read_to_string(d.join(format!("{stamp}-applied.json"))).unwrap(),
+            )
+            .unwrap()
+        };
+        let ok = || Some(Out::default());
+        // one that works, one up to date (skipped), one that fails
+        let r = apply_found(
+            &home,
+            &[],
+            vec![
+                found_of(mgr("good", &[], &["true"], false, false), ok(), 1),
+                found_of(mgr("same", &[], &["false"], false, false), ok(), 0),
+                found_of(mgr("bad", &[], &["false"], false, false), ok(), 1),
+            ],
+        );
+        assert_eq!(r, Ok(false));
+        assert_eq!(
+            applied(&home),
+            json!([{"manager": "good", "ok": true}, {"manager": "bad", "ok": false}])
+        );
+        // a manager that cannot list updates is updated anyway; heavy ones only when named;
+        // root ones are printed, never run (nobody to say yes)
+        let r = apply_found(
+            &home,
+            &["big".into()],
+            vec![
+                found_of(mgr("all", &[], &["true"], false, false), None, 0),
+                found_of(mgr("big", &[], &["true"], false, true), ok(), 1),
+                found_of(mgr("huge", &[], &["false"], false, true), ok(), 1),
+                found_of(mgr("rooty", &[], &["false"], true, false), ok(), 1),
+            ],
+        );
+        assert_eq!(r, Ok(true));
+        assert_eq!(
+            applied(&home),
+            json!([{"manager": "all", "ok": true}, {"manager": "big", "ok": true}])
+        );
+        assert_eq!(days_since(&home), Some(0));
+        let three_days = std::time::SystemTime::now() - Duration::from_secs(3 * 86_400 + 60);
+        std::fs::File::options()
+            .write(true)
+            .open(home.join("up").join("last"))
+            .unwrap()
+            .set_modified(three_days)
+            .unwrap();
+        assert_eq!(days_since(&home), Some(3));
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(days_since(&home), None);
     }
 }

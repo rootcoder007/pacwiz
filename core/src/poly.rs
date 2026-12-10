@@ -1003,6 +1003,13 @@ fn registry_url(p: &str) -> Option<(&'static str, String)> {
 }
 
 fn look(p: &str) -> Look {
+    // tests only: names that stand for a missing and an unusual package, without the network
+    #[cfg(test)]
+    match p {
+        "test:missing" => return Look::Missing,
+        "test:odd" => return Look::Odd("new".into()),
+        _ => {}
+    }
     let Some((reg, url)) = registry_url(p) else {
         return Look::Fine;
     };

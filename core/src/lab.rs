@@ -762,4 +762,196 @@ mod tests {
         assert!(same, "{rep}");
         let _ = fs::remove_dir_all(home);
     }
+
+    #[test]
+    fn what_the_model_reads_of_a_run() {
+        let o = |stdout: &str, stderr: &str, status: i32, timed_out: bool| Out {
+            status,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            secs: 3.2,
+            timed_out,
+        };
+        assert_eq!(o("a\n", "", 0, false).text(), "a");
+        assert_eq!(o("", "E\n", 0, false).text(), "--- messages ---\nE");
+        assert_eq!(o("a", "E", 0, false).text(), "a\n--- messages ---\nE");
+        assert_eq!(
+            o("a", " \n", 0, false).text(),
+            "a",
+            "blank messages are none"
+        );
+        assert_eq!(o("a", "", 1, false).text(), "a\n[exit status 1]");
+        assert_eq!(
+            o("a", "", 0, true).text(),
+            "a\n[killed after 3 s time limit]"
+        );
+        assert_eq!(o("", "", 0, false).text(), "(no output)");
+        assert!(o("", "", 0, false).ok() && !o("", "", 1, false).ok() && !o("", "", 0, true).ok());
+    }
+
+    #[test]
+    fn clip_cuts_the_middle_exactly() {
+        assert_eq!(clip("abcdefghij", 4), "ab\n[... 6 bytes cut ...]\nij");
+        // two-byte characters: both cuts move outwards to a character boundary
+        assert_eq!(clip("ééééé", 6), "é\n[... 6 bytes cut ...]\né");
+    }
+
+    #[test]
+    fn paths_names_and_places() {
+        assert_eq!(rpath(Path::new("C:\\a\\b")), "\"C:/a/b\"");
+        match std::env::var_os("PACWIZ_HOME") {
+            Some(h) => assert_eq!(home(), PathBuf::from(h)),
+            None => assert!(
+                home().ends_with("pacwiz") && home().is_absolute(),
+                "{:?}",
+                home()
+            ),
+        }
+        assert_eq!(
+            rscript(),
+            std::env::var("PACWIZ_RSCRIPT").unwrap_or("Rscript".into())
+        );
+        assert_eq!(
+            cran(),
+            std::env::var("PACWIZ_CRAN").unwrap_or("https://cloud.r-project.org".into())
+        );
+        let l = Lab::open(tmp_home("id").join("lab-7"), false).unwrap();
+        assert_eq!(l.id(), "lab-7");
+        for line in [
+            "* installing *source* package 'x'",
+            "* DONE (x)",
+            "ERROR: compilation failed",
+            "x.c:1: fatal error: y.h",
+            "Warning: installation of package 'x' had non-zero exit status",
+        ] {
+            assert!(progress(line), "{line}");
+        }
+        assert!(!progress("installing") && !progress("  * DONE"));
+    }
+
+    #[test]
+    fn install_code_by_source() {
+        assert!(install_code("lib", &["github:not a spec".into()]).is_err());
+        assert!(install_code("lib", &["bad user/pkg".into()]).is_err());
+        let cran_only = install_code("lib", &["fixest".into()]).unwrap();
+        assert!(cran_only.contains("want <- c(\"fixest\")") && !cran_only.contains("remotes"));
+        let both = install_code("lib", &["u/pkg".into(), "github:o/r@v1".into()]).unwrap();
+        assert!(both.contains("\"https://u.r-universe.dev\""), "{both}");
+        assert!(both.contains("for (g in c(\"o/r@v1\"))") && both.contains("install_github"));
+    }
+
+    #[test]
+    fn steps_are_numbered_and_recorded() {
+        let mut l = Lab::open(tmp_home("rec").join("lab"), false).unwrap();
+        assert_eq!((l.next_step(), l.next_step()), (1, 2));
+        let out = Out {
+            status: 0,
+            stdout: "42".into(),
+            stderr: String::new(),
+            secs: 1.23456,
+            timed_out: false,
+        };
+        l.record(
+            2,
+            "run",
+            &json!({"code": "6*7"}),
+            &out,
+            vec!["R 4.5".into()],
+        );
+        let r: Value =
+            serde_json::from_str(fs::read_to_string(l.dir.join("log.jsonl")).unwrap().trim())
+                .unwrap();
+        assert_eq!(r["step"], 2);
+        assert_eq!(r["tool"], "run");
+        assert_eq!(r["stdout"], "42");
+        assert_eq!(r["secs"], 1.235);
+        assert_eq!(r["pkgs"][0], "R 4.5");
+        // a lab whose folder is gone says so instead of running
+        let gone = l.dir.clone();
+        fs::remove_dir_all(&gone).unwrap();
+        let o = l.run_r("run", "1", &json!({}));
+        assert_eq!(o.status, -1);
+        assert!(o.stderr.starts_with("cannot write lab files"), "{o:?}");
+    }
+
+    #[test]
+    fn replay_says_which_steps_changed() {
+        if !have_r() {
+            return;
+        }
+        let home = tmp_home("replay2");
+        let src = home.join("old");
+        fs::create_dir_all(&src).unwrap();
+        let rec = |step: u32, tool: &str, input: Value, status: i32, stdout: &str| {
+            json!({"step": step, "tool": tool, "input": input, "status": status, "stdout": stdout})
+                .to_string()
+        };
+        let log = [
+            rec(1, "install", json!({"pkgs": ["1bad"]}), 2, ""),
+            "not json".to_string(),
+            rec(2, "find", json!({}), 0, ""),
+            rec(3, "run", json!({"code": "cat(1)"}), 0, "1"),
+            rec(4, "run", json!({"code": "cat(2)"}), 0, "3"),
+            rec(5, "run", json!({"code": "stop('x')"}), 0, ""),
+        ]
+        .join("\n");
+        fs::write(src.join("log.jsonl"), log).unwrap();
+        let (rep, same) = replay(&home, &src).unwrap();
+        assert!(!same, "{rep}");
+        assert!(rep.contains("step 1 install: same"), "{rep}");
+        assert!(!rep.contains("step 2"), "{rep}");
+        assert!(rep.contains("step 3 run: same"), "{rep}");
+        assert!(
+            rep.contains("step 4 run: DIFFERENT") && rep.contains("  before: 3\n  now:    2"),
+            "{rep}"
+        );
+        assert!(
+            rep.contains("step 5 run: DIFFERENT"),
+            "a step that worked and now fails: {rep}"
+        );
+        fs::write(
+            src.join("log.jsonl"),
+            rec(1, "run", json!({"code": "cat(1)"}), 0, "1"),
+        )
+        .unwrap();
+        assert!(replay(&home, &src).unwrap().1);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn formula_cells_are_found_where_a_spreadsheet_would_run_them() {
+        let d = tmp_home("cells");
+        let before = std::time::SystemTime::now() - Duration::from_secs(5);
+        fs::write(
+            d.join("a.csv"),
+            "x,y\n=1+1,2\n-3,+4\n-x,@\n\"=HYPERLINK()\",=\n",
+        )
+        .unwrap();
+        fs::write(d.join("b.tsv"), "a\t+cmd\n").unwrap();
+        fs::write(d.join("c.txt"), "=1\n").unwrap();
+        fs::create_dir_all(d.join("lib")).unwrap();
+        fs::write(d.join("lib").join("x.csv"), "=1\n").unwrap();
+        fs::create_dir_all(d.join("1/2/3")).unwrap();
+        fs::write(d.join("1/2/3/deep.csv"), "=1\n").unwrap();
+        fs::create_dir_all(d.join("1/2/3/4")).unwrap();
+        fs::write(d.join("1/2/3/4/deeper.csv"), "=1\n").unwrap();
+        fs::write(d.join("many.csv"), "=a,=b,=c,=d\n").unwrap();
+        let mut f = formula_cells(&d, before);
+        f.sort();
+        assert_eq!(
+            f,
+            [
+                "1/2/3/deep.csv: =1",
+                "a.csv: =1+1 | -x | \"=HYPERLINK()\"",
+                "b.tsv: +cmd",
+                "many.csv: =a | =b | =c",
+            ]
+        );
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        assert!(
+            formula_cells(&d, later).is_empty(),
+            "only files changed since"
+        );
+        let _ = fs::remove_dir_all(d);
+    }
 }

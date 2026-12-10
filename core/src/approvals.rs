@@ -441,6 +441,7 @@ pub fn no_network(out: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prov::Prov;
 
     #[test]
     fn risks_found_by_kind() {
@@ -482,5 +483,314 @@ mod tests {
         assert_eq!(parse_verdict("no json here").0, "ask");
         assert!(no_network("Error: Could not resolve host: example.com"));
         assert!(!no_network("all good"));
+    }
+
+    /// approvals read PACWIZ_APPROVALS and PACWIZ_CONFIRM: tests that set them, one at a time
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn set_mode(approvals: Option<&str>, confirm: Option<&str>) {
+        match approvals {
+            Some(v) => std::env::set_var("PACWIZ_APPROVALS", v),
+            None => std::env::remove_var("PACWIZ_APPROVALS"),
+        }
+        match confirm {
+            Some(v) => std::env::set_var("PACWIZ_CONFIRM", v),
+            None => std::env::remove_var("PACWIZ_CONFIRM"),
+        }
+    }
+
+    fn lab(install: bool) -> Lab {
+        let d = std::env::temp_dir().join(format!("pacwiz-approvals-{}", crate::lab::now_id()));
+        Lab::open(d, install).unwrap()
+    }
+
+    fn decisions(l: &Lab) -> Vec<Value> {
+        std::fs::read_to_string(l.dir.join("decisions.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|x| serde_json::from_str(x).unwrap())
+            .collect()
+    }
+
+    fn model_says(decision: &str, why: &str) -> Prov {
+        let reply = json!({"decision": decision, "why": why}).to_string();
+        Prov::mock(vec![json!({ "text": reply })])
+    }
+
+    #[test]
+    fn the_mode_comes_from_the_setting_and_confirm_means_ask() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        for (a, c, want) in [
+            (None, None, "auto"),
+            (Some("ask"), None, "ask"),
+            (Some("off"), None, "off"),
+            (Some("auto"), None, "auto"),
+            (Some("nonsense"), None, "auto"),
+            (Some("off"), Some("1"), "ask"),
+            (Some("off"), Some("0"), "off"),
+        ] {
+            set_mode(a, c);
+            assert_eq!(mode(), want, "{a:?} {c:?}");
+        }
+        set_mode(None, None);
+    }
+
+    #[test]
+    fn the_question_is_known_only_while_it_runs() {
+        let p = model_says("allow", "x");
+        {
+            let _c = Ctx::new("what is the mean?", &p);
+            assert_eq!(
+                CTX.with(|c| c.borrow().as_ref().map(|(q, _)| q.clone())),
+                Some("what is the mean?".into())
+            );
+        }
+        assert!(CTX.with(|c| c.borrow().is_none()), "cleared on drop");
+    }
+
+    #[test]
+    fn the_second_opinion_is_read_from_the_check_model() {
+        let args = json!({"lang": "r", "code": "system('ls')"});
+        let r = vec!["runs other programs (system()".to_string()];
+        for (d, why) in [("allow", "it lists the lab"), ("deny", "not needed")] {
+            assert_eq!(
+                judge("q", &model_says(d, why), "run", &args, &r),
+                (d.to_string(), why.to_string())
+            );
+        }
+        let unclear = Prov::mock(vec![json!({"text": "hmm"})]);
+        assert_eq!(judge("q", &unclear, "run", &args, &r).0, "ask");
+    }
+
+    #[test]
+    fn steps_are_shown_as_the_user_would_read_them() {
+        let short = show("run", &json!({"lang": "python", "code": "a = 1\nprint(a)"}));
+        assert_eq!(short, "run python:\n    a = 1\n    print(a)");
+        assert_eq!(
+            show("run", &json!({"code": "x"})),
+            "run r:\n    x",
+            "R when no language is given"
+        );
+        let long: String = (0..40).map(|i| format!("l{i}\n")).collect();
+        let s = show("run", &json!({"lang": "r", "code": long}));
+        assert!(
+            s.contains("    l29") && !s.contains("l30") && s.ends_with("\n    ..."),
+            "{s}"
+        );
+        let thirty: String = (0..30).map(|i| format!("l{i}\n")).collect();
+        assert!(!show("run", &json!({"code": thirty})).ends_with("..."));
+        assert_eq!(
+            show("install", &json!({"pkgs": ["a", "b"]})),
+            r#"install ["a","b"]"#
+        );
+        assert_eq!(show("update", &json!({"x": 1})), r#"update {"x":1}"#);
+    }
+
+    #[test]
+    fn each_decision_is_one_line_in_the_lab() {
+        let l = lab(false);
+        log(&l, "run r", true, "you", "");
+        log(&l, "install x", false, "check model", "not needed");
+        let d = decisions(&l);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0]["step"], "run r");
+        assert_eq!(d[0]["allowed"], true);
+        assert_eq!(d[1]["by"], "check model");
+        assert_eq!(d[1]["why"], "not needed");
+        assert!(d[1]["t"].as_u64().unwrap() > 1_700_000_000);
+        let _ = std::fs::remove_dir_all(&l.dir);
+    }
+
+    #[test]
+    fn who_decides_each_step() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let risky = json!({"lang": "r", "code": "system('ls')"});
+        let deletes = json!({"lang": "r", "code": "unlink('x')"});
+        let plain = json!({"lang": "r", "code": "mean(1:3)"});
+        let by = |l: &Lab| decisions(l).last().unwrap()["by"].clone();
+
+        // tools that change nothing are never asked about, in any mode
+        set_mode(Some("ask"), None);
+        let l = lab(false);
+        assert_eq!(check(&l, "find", &json!({})), Ok(()));
+        assert!(decisions(&l).is_empty());
+        // ask: every run waits for a yes, and with nobody to say it, it is declined
+        let e = check(&l, "run", &plain).unwrap_err();
+        assert!(e.starts_with("the user declined"), "{e}");
+        assert_eq!(by(&l), "you");
+        assert!(check(&l, "update", &json!({})).is_err());
+
+        // off: everything goes
+        set_mode(Some("off"), None);
+        assert_eq!(check(&l, "run", &deletes), Ok(()));
+        assert_eq!(by(&l), "approvals off");
+
+        // auto: nothing risky goes ahead; something risky with nobody to judge it is asked
+        set_mode(None, None);
+        assert_eq!(check(&l, "run", &plain), Ok(()));
+        assert_eq!(by(&l), "no risk found");
+        assert!(check(&l, "run", &risky).is_err());
+        let last = decisions(&l).pop().unwrap();
+        assert_eq!(last["by"], "you");
+        assert!(
+            last["why"]
+                .as_str()
+                .unwrap()
+                .contains("runs other programs"),
+            "{last}"
+        );
+
+        // the check model may allow what is not grave, and may stop anything
+        {
+            let p = model_says("allow", "it lists the lab");
+            let _c = Ctx::new("q", &p);
+            assert_eq!(check(&l, "run", &risky), Ok(()));
+            assert_eq!(by(&l), "check model");
+        }
+        {
+            let p = model_says("allow", "fine");
+            let _c = Ctx::new("q", &p);
+            assert!(
+                check(&l, "run", &deletes).is_err(),
+                "deleting is the user's call"
+            );
+            assert_eq!(by(&l), "you");
+        }
+        {
+            let p = model_says("deny", "off topic");
+            let _c = Ctx::new("q", &p);
+            let e = check(&l, "run", &risky).unwrap_err();
+            assert_eq!(e, "the safety check stopped this step: off topic");
+            assert_eq!(by(&l), "check model");
+        }
+        {
+            let p = model_says("ask", "unsure");
+            let _c = Ctx::new("q", &p);
+            assert!(check(&l, "run", &risky).is_err());
+            let w = decisions(&l).pop().unwrap()["why"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(w.starts_with("unsure (runs other programs"), "{w}");
+        }
+        // once outside material looked like orders, the check model allows nothing by itself
+        l.tainted.store(true, std::sync::atomic::Ordering::Relaxed);
+        {
+            let p = model_says("allow", "fine");
+            let _c = Ctx::new("q", &p);
+            assert!(check(&l, "run", &risky).is_err());
+        }
+        set_mode(None, None);
+        let _ = std::fs::remove_dir_all(&l.dir);
+    }
+
+    #[test]
+    fn package_names_are_looked_up_before_an_install() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        set_mode(Some("off"), None);
+        let l = lab(true);
+        for pkgs in [json!(["ggplot2", "test:missing"]), json!("test:missing")] {
+            let e = check(&l, "install", &json!({ "pkgs": pkgs })).unwrap_err();
+            assert!(e.starts_with("not in its registry: test:missing."), "{e}");
+            assert_eq!(decisions(&l).last().unwrap()["by"], "registry check");
+        }
+        assert_eq!(check(&l, "install", &json!({"pkgs": ["ggplot2"]})), Ok(()));
+        // a new or little-used package is the user's call even when the check model says yes
+        set_mode(None, None);
+        {
+            let p = model_says("allow", "fine");
+            let _c = Ctx::new("q", &p);
+            assert!(check(&l, "install", &json!({"pkgs": ["test:odd"]})).is_err());
+            let w = decisions(&l).pop().unwrap()["why"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(w.contains("a new or little-used package: test:odd"), "{w}");
+            assert_eq!(check(&l, "install", &json!({"pkgs": ["ggplot2"]})), Ok(()));
+        }
+        // without installs allowed the lab refuses them itself: no lookup here
+        let l2 = lab(false);
+        set_mode(Some("off"), None);
+        assert_eq!(
+            check(&l2, "install", &json!({"pkgs": ["test:missing"]})),
+            Ok(())
+        );
+        set_mode(None, None);
+        let _ = std::fs::remove_dir_all(&l.dir);
+        let _ = std::fs::remove_dir_all(&l2.dir);
+    }
+
+    #[test]
+    fn permissions_the_model_asks_for() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let mut l = lab(false);
+        // nobody to say yes: each is refused with the flag that turns it on
+        set_mode(None, None);
+        for (what, flag) in [
+            ("net", "--net"),
+            ("install", "--allow-install"),
+            ("here", "--here"),
+            ("update", "--allow-update"),
+        ] {
+            let (m, err) = request(&mut l, what, "for data", "");
+            assert!(err && m.contains(flag), "{what}: {m}");
+            assert_eq!(decisions(&l).last().unwrap()["by"], "you");
+            assert_eq!(decisions(&l).last().unwrap()["allowed"], false);
+        }
+        assert!(!l.allow_net && !l.allow_install && !l.here && !l.allow_update);
+        let (m, err) = request(&mut l, "root", "x", "");
+        assert!(err && m.starts_with("unknown permission \"root\""), "{m}");
+        // approvals off: each is granted, and only that one
+        set_mode(Some("off"), None);
+        let (m, err) = request(&mut l, "net", "for data", "");
+        assert_eq!((m.as_str(), err), ("net allowed for this session", false));
+        assert!(l.allow_net && !l.allow_install && !l.here && !l.allow_update);
+        assert_eq!(decisions(&l).last().unwrap()["by"], "approvals off");
+        request(&mut l, "install", "x", "");
+        assert!(l.allow_install && !l.here && !l.allow_update);
+        request(&mut l, "here", "x", "");
+        assert!(l.here && !l.allow_update);
+        request(&mut l, "update", "x", "");
+        assert!(l.allow_update);
+        for what in ["net", "install", "here", "update"] {
+            assert_eq!(
+                request(&mut l, what, "x", ""),
+                (format!("{what} is already allowed"), false)
+            );
+        }
+        // one site
+        set_mode(None, None);
+        let mut l = lab(false);
+        for bad in ["", "  ", "a/b", "a b", "a:443"] {
+            assert!(
+                request(&mut l, "host", "x", bad)
+                    .0
+                    .starts_with("give the host name"),
+                "{bad:?}"
+            );
+        }
+        if cfg!(unix) {
+            let (m, err) = request(&mut l, "host", "data", "data.example");
+            assert!(
+                err && m.contains("pacwiz config set hosts data.example"),
+                "{m}"
+            );
+            assert_eq!(
+                decisions(&l).last().unwrap()["step"],
+                "permission host data.example: data"
+            );
+        }
+        l.allow_net = true;
+        assert_eq!(
+            request(&mut l, "host", "x", "data.example"),
+            ("data.example can already be reached".into(), false)
+        );
+        let _ = std::fs::remove_dir_all(&l.dir);
+    }
+
+    #[test]
+    fn the_permission_tool_is_offered_only_when_something_is_left() {
+        assert!(def(true).is_none());
+        assert_eq!(def(false).unwrap()["name"], "permission");
     }
 }
