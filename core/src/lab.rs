@@ -1168,6 +1168,11 @@ mod tests {
 
     #[test]
     fn r_timeout_and_replay() {
+        // replay runs steps sandboxed; on Windows the sandbox's launcher is pacwiz itself, which in
+        // a unit test is the test binary (tests/sandbox.rs runs the real one end to end)
+        if cfg!(windows) {
+            return;
+        }
         if !have_r() {
             return;
         }
@@ -1257,7 +1262,8 @@ mod tests {
         // one in a session of its own escapes the group and keeps stdout open for 30 s
         if crate::prov::on_path("setsid") {
             let mut c = Command::new("sh");
-            c.args(["-c", "echo hi; (setsid sleep 30 &) ; exit 0"]);
+            // a moment for setsid to leave the group before the step ends (else it dies with it)
+            c.args(["-c", "echo hi; (setsid sleep 30 &) ; sleep 1; exit 0"]);
             let t = Instant::now();
             let o = exec(&mut c, Duration::from_secs(60)).unwrap();
             assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
@@ -1473,6 +1479,11 @@ mod tests {
 
     #[test]
     fn replay_says_which_steps_changed() {
+        // replay runs steps sandboxed; on Windows the sandbox's launcher is pacwiz itself, which in
+        // a unit test is the test binary (tests/sandbox.rs runs the real one end to end)
+        if cfg!(windows) {
+            return;
+        }
         if !have_r() {
             return;
         }
