@@ -279,58 +279,108 @@ fn ollama_local(home: &Path) -> Result<(), String> {
         );
         return Ok(());
     };
-    let mut tools: Vec<&ollama::Model> = ms.iter().filter(|m| m.tools()).collect();
-    // the ones on this machine first, so Enter does not pick a cloud model
-    tools.sort_by_key(|m| ollama::is_cloud(&m.name));
-    let name = if tools.is_empty() {
+    eprintln!("\n  Where should the model run?");
+    let places = [
+        "On this machine   private and free".to_string(),
+        "In the cloud      bigger models, on ollama.com (needs an Ollama account)".to_string(),
+    ];
+    let Some(place) = menu(&places, 0) else {
+        return Ok(());
+    };
+    let cloud = place == 1;
+    let name = if cloud {
+        pick_cloud(&ms)
+    } else {
+        pick_here(&ms)?
+    };
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let model = format!("ollama:{name}");
+    if let Err(e) = save(home, "model", &model) {
+        eprintln!("  {e}");
+        if !cloud || !sys::yes("  Sign in to Ollama now?") {
+            return Err(format!("{model} was not saved"));
+        }
+        sys::run_attached(&["ollama".into(), "signin".into()]);
+        line("  press Enter once you have signed in", "");
+        save(home, "model", &model)?;
+    }
+    eprintln!("  model: {model}");
+    Ok(())
+}
+
+/// A model that runs on this machine: one that is here, or a name typed and downloaded. With
+/// none here that can call tools, offers to download one.
+fn pick_here(ms: &[ollama::Model]) -> Result<Option<String>, String> {
+    let here: Vec<&ollama::Model> = ms
+        .iter()
+        .filter(|m| m.tools() && !ollama::is_cloud(&m.name))
+        .collect();
+    if here.is_empty() {
         const PICK: &str = "qwen3.5:4b";
-        eprintln!("\n  None of your Ollama models can call tools, which pacwiz needs.");
+        eprintln!("\n  No model on this machine can call tools, which pacwiz needs.");
         if !sys::yes(&format!("  Download {PICK} now (about 3 GB)?")) {
             eprintln!(
                 "  Later: `ollama pull {PICK}`, then `pacwiz config set model ollama:{PICK}`."
             );
-            return Ok(());
+            return Ok(None);
         }
         if !sys::run_attached(&["ollama".into(), "pull".into(), PICK.into()]) {
             return Err(format!("ollama pull {PICK} failed"));
         }
-        PICK.to_string()
-    } else {
-        eprintln!("\n  Which model? (these can call tools, which pacwiz needs)");
-        let mut rows: Vec<String> = tools
-            .iter()
-            .map(|m| {
-                let size = if ollama::is_cloud(&m.name) {
-                    "cloud".to_string()
-                } else {
-                    format!("{:.1} GB", m.gb)
-                };
-                format!("{:<32} {size:>8}", crate::guard::term(&m.name))
-            })
-            .collect();
-        rows.push("Another one (type its name)".into());
-        match menu(&rows, 0) {
-            Some(i) if i < tools.len() => tools[i].name.clone(),
-            Some(_) => {
-                let name = line("  model name, e.g. qwen3.5:4b", "");
-                if name.is_empty() {
-                    return Ok(());
-                }
-                let ready = ms.iter().any(|m| m.name == name)
-                    || ollama::is_cloud(&name)
+        return Ok(Some(PICK.to_string()));
+    }
+    eprintln!("\n  Which model? (these can call tools, which pacwiz needs)");
+    let mut rows: Vec<String> = here
+        .iter()
+        .map(|m| format!("{:<32} {:>5.1} GB", crate::guard::term(&m.name), m.gb))
+        .collect();
+    rows.push("Another one (type its name)".into());
+    Ok(match menu(&rows, 0) {
+        Some(i) if i < here.len() => Some(here[i].name.clone()),
+        Some(_) => {
+            let name = line("  model name, e.g. qwen3.5:4b", "");
+            let ready = !name.is_empty()
+                && (ms.iter().any(|m| m.name == name)
                     || (sys::yes(&format!("  You do not have {name}. Download it now?"))
-                        && sys::run_attached(&["ollama".into(), "pull".into(), name.clone()]));
-                if !ready {
-                    return Ok(());
-                }
-                name
-            }
-            None => return Ok(()),
+                        && sys::run_attached(&["ollama".into(), "pull".into(), name.clone()])));
+            ready.then_some(name)
         }
-    };
-    save(home, "model", &format!("ollama:{name}"))?;
-    eprintln!("  model: ollama:{name}");
-    Ok(())
+        None => None,
+    })
+}
+
+/// A cloud model: those already added, then ollama.com's list, or a name typed.
+fn pick_cloud(ms: &[ollama::Model]) -> Option<String> {
+    let mut names: Vec<String> = ms
+        .iter()
+        .filter(|m| m.tools() && ollama::is_cloud(&m.name))
+        .map(|m| m.name.clone())
+        .collect();
+    for n in ollama::catalogue() {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    // a list taller than the terminal cannot be redrawn; the rest can be typed
+    names.truncate(15);
+    eprintln!("\n  Which cloud model?");
+    let mut rows: Vec<String> = names.iter().map(|n| crate::guard::term(n)).collect();
+    rows.push("Another one (type its name)".into());
+    match menu(&rows, 0)? {
+        i if i < names.len() => Some(names[i].clone()),
+        _ => {
+            let name = line("  model name, e.g. gpt-oss:120b", "");
+            (!name.is_empty()).then(|| {
+                if ollama::is_cloud(&name) {
+                    name
+                } else {
+                    ollama::cloud_name(&name)
+                }
+            })
+        }
+    }
 }
 
 fn pick_model(home: &Path) -> Result<(), String> {
