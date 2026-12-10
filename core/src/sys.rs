@@ -184,20 +184,42 @@ pub fn interactive() -> bool {
     std::io::stderr().is_terminal() && std::env::var_os("PACWIZ_NO_PROMPT").is_none()
 }
 
-/// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe.
+/// Set by `pacwiz serve`: its stdin and stdout are the MCP client's, and whoever may sit at the
+/// terminal did not start the step being asked about.
+pub static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask a yes/no question on the terminal itself, so it works even when stdin is a pipe or
+/// stderr goes to a file.
 pub fn ask(q: &str) -> bool {
     // a test never waits on the terminal of whoever runs it: nobody says yes
     if cfg!(test) || !crate::tasks::can_ask() {
         return false; // a background task: only the foreground talks to the user
     }
-    eprint!("{q} [y/N] ");
-    let _ = std::io::stderr().flush();
+    // under serve, or with neither stdin nor stderr a terminal (run by another program), the
+    // person at the terminal is not the one who asked for the step: nobody is asked (CWE-1021)
+    if SERVING.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("PACWIZ_NO_PROMPT").is_some()
+        || !(std::io::stdin().is_terminal() || std::io::stderr().is_terminal())
+    {
+        return false;
+    }
+    // asked and answered on the terminal itself: `pacwiz ... 2>log` still shows the question
     #[cfg(unix)]
-    let line = std::fs::File::open("/dev/tty")
-        .ok()
-        .and_then(|f| std::io::BufReader::new(f).lines().next()?.ok());
+    let (r, w) = ("/dev/tty", "/dev/tty");
     #[cfg(not(unix))]
-    let line = std::io::stdin().lock().lines().next().and_then(|l| l.ok());
+    let (r, w) = ("CONIN$", "CONOUT$");
+    let (Ok(mut out), Ok(inp)) = (
+        std::fs::OpenOptions::new().write(true).open(w),
+        std::fs::File::open(r),
+    ) else {
+        return false;
+    };
+    let _ = write!(out, "{q} [y/N] ");
+    let _ = out.flush();
+    let line = std::io::BufReader::new(inp)
+        .lines()
+        .next()
+        .and_then(|l| l.ok());
     matches!(
         line.as_deref().map(str::trim),
         Some("y" | "Y" | "yes" | "Yes")

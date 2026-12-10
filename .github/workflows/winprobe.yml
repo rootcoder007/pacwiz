@@ -21,6 +21,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: build
         working-directory: core
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: probe
         run: python .github/winprobe.py core/target/release/pacwiz.exe

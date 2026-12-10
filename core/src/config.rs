@@ -211,6 +211,17 @@ pub fn apply(home: &Path) {
     }
 }
 
+/// A webhook address: https, or plain http only to this machine. The host is parsed, so
+/// http://localhost.evil.tld/ and http://localhost:80@evil.tld/ are refused (CWE-319).
+pub fn webhook_ok(url: &str) -> bool {
+    let low = url
+        .get(..8)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    low == "https://"
+        || (low.starts_with("http://") && crate::prov::this_machine(crate::prov::url_host(url)))
+}
+
 fn check(key: &str, val: &str) -> Result<(), String> {
     let num = |lo: u64, hi: u64| match val.parse::<u64>() {
         Ok(n) if (lo..=hi).contains(&n) => Ok(()),
@@ -228,11 +239,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         "max_tokens" => num(0, 1_000_000_000),
         "timeout" => num(5, 86_400),
         "ctx" => num(1024, 2_097_152),
-        "webhook"
-            if !(val.starts_with("https://")
-                || val.starts_with("http://localhost")
-                || val.starts_with("http://127.0.0.1")) =>
-        {
+        "webhook" if !webhook_ok(val) => {
             Err("webhook must be an https address (or http on localhost)".into())
         }
         "cran" | "url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
@@ -426,6 +433,27 @@ pub fn doctor(home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhooks_go_by_https_or_to_this_machine() {
+        for ok in [
+            "http://localhost:8080/x",
+            "http://127.0.0.1/x",
+            "https://anything",
+            "http://[::1]/h",
+        ] {
+            assert!(webhook_ok(ok), "{ok}");
+        }
+        for bad in [
+            "http://localhost.evil.tld/",
+            "http://localhost:80@evil.tld/",
+            "http://127.0.0.1.evil.tld/",
+            "http://evil.tld/",
+            "ftp://localhost/",
+        ] {
+            assert!(!webhook_ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn set_get_unset_and_validation() {

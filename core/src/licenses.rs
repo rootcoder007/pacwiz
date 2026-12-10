@@ -245,7 +245,7 @@ pub fn parse(e: &str) -> Vec<Vec<String>> {
     if e.is_empty() {
         return vec![vec!["unknown".into()]];
     }
-    // No nested parentheses; real-world dependency licences are flat
+    // no nested parentheses; real-world dependency licences are flat
     let alts: Vec<&str> = e
         .split(" OR ")
         .flat_map(|a| a.split('|'))
@@ -392,11 +392,13 @@ pub fn licence_file(dir: &Path) -> Option<std::path::PathBuf> {
     v.into_iter().next()
 }
 
+/// The project's tools (cargo, its venv's python) read its config and may be replaced by whoever
+/// can write the folder, which can be the model's code: through lab::exec they run sandboxed
+/// during a tool call, as the model's own code does (CWE-653). From the command line they run as
+/// you, on the project you named.
 fn out(cmd: &mut Command) -> Option<String> {
-    let o = cmd.output().ok()?;
-    o.status
-        .success()
-        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+    let o = crate::lab::exec_max(cmd, std::time::Duration::from_secs(300), 64 << 20).ok()?;
+    o.ok().then_some(o.stdout)
 }
 
 /// The project's own licence, from its manifest or LICENSE file.
@@ -476,14 +478,58 @@ pub fn own(dir: &Path) -> Option<String> {
     None
 }
 
+/// Whether the project's rust-toolchain(.toml) names a toolchain by folder: rustup would run
+/// that folder's cargo, which whoever writes the project wrote.
+fn toolchain_path(dir: &Path) -> bool {
+    ["rust-toolchain.toml", "rust-toolchain"].iter().any(|f| {
+        std::fs::read_to_string(dir.join(f)).is_ok_and(|s| {
+            s.lines().any(|l| {
+                l.trim_start()
+                    .strip_prefix("path")
+                    .is_some_and(|r| r.trim_start().starts_with('='))
+            })
+        })
+    })
+}
+/// The toolchain rustup runs for you outside any project, else stable.
+fn own_toolchain() -> String {
+    Command::new("rustup")
+        .arg("default")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .next()
+                .map(String::from)
+        })
+        .unwrap_or_else(|| "stable".into())
+}
 /// Every dependency the project's own package manager has resolved, with the licence it records.
 /// Returns the dependencies and, per ecosystem that could not be read, why.
 pub fn deps(dir: &Path) -> (Vec<Dep>, Vec<String>) {
     let mut v = vec![];
     let mut why = vec![];
-    if dir.join("Cargo.toml").exists() {
+    if dir.join("Cargo.toml").exists() && toolchain_path(dir) {
+        why.push(
+            "Rust: rust-toolchain.toml names a folder (path = ...) whose cargo would run as you; \
+             not read"
+                .into(),
+        );
+    } else if dir.join("Cargo.toml").exists() {
+        // a project's .cargo/config.toml may name a rustc or a wrapper for cargo to run: the
+        // environment wins over it, so cargo runs the real rustc (to learn its version) only;
+        // RUSTUP_TOOLCHAIN wins over its rust-toolchain.toml the same way
         match out(Command::new("cargo")
             .args(["metadata", "--format-version", "1"])
+            .env("RUSTUP_TOOLCHAIN", own_toolchain())
+            .env("RUSTC", "rustc")
+            .env("CARGO_BUILD_RUSTC", "rustc")
+            .env("RUSTC_WRAPPER", "")
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "")
             .current_dir(dir))
         {
             Some(s) => {
@@ -750,7 +796,9 @@ pub fn dated(text: &str) -> Option<Dated> {
                 x.parse::<i32>()
                     .ok()
                     .or_else(|| words.iter().find(|y| y.0 == x).map(|y| y.1))
-            })?;
+            })
+            // "999999999 years" is no date: it would overflow the year (CWE-190)
+            .filter(|n| (0..=100).contains(n))?;
         if !l.contains("year") || !l.contains("release") {
             return None;
         }
@@ -830,9 +878,13 @@ pub fn resolve(
 ) -> (Option<String>, String) {
     let change = match d.when {
         When::On(x) => Some(x),
-        When::YearsAfterRelease(n) => {
-            release.map(|(y, m, dd)| (y + n, m, if m == 2 && dd == 29 { 28 } else { dd }))
-        }
+        When::YearsAfterRelease(n) => release.and_then(|(y, m, dd)| {
+            Some((
+                y.checked_add(n)?,
+                m,
+                if m == 2 && dd == 29 { 28 } else { dd },
+            ))
+        }),
     };
     let to = if d.to.is_empty() {
         "its Change License".to_string()
@@ -959,17 +1011,19 @@ pub fn text(r: &Report) -> String {
                 | Verdict::Unknown(w) => w.as_str(),
                 Verdict::Fine => "",
             };
+            // names, versions and licences come from registries and project files: printable only
+            let t = crate::guard::term;
             s += &format!(
                 "  {} {} {}  [{}]  {}\n",
                 d.eco,
-                d.name,
-                d.version,
+                t(&d.name),
+                t(&d.version),
                 if d.license.is_empty() {
-                    "none"
+                    "none".into()
                 } else {
-                    &d.license
+                    t(&d.license)
                 },
-                why
+                t(why)
             );
         }
     }
@@ -1611,6 +1665,13 @@ mod tests {
             "not counted from a release"
         );
         assert_eq!(d("2030-01-01"), Some(When::On((2030, 1, 1))));
+        // a year count that would overflow the year is no date (CWE-190)
+        assert_eq!(d("2147483647 years after release"), None);
+        assert_eq!(d("101 years after release"), None);
+        assert_eq!(
+            d("100 years after release"),
+            Some(When::YearsAfterRelease(100))
+        );
     }
 
     #[test]
@@ -1631,7 +1692,13 @@ mod tests {
             .contains("2026-02-28"));
         let (now, why) = resolve(&t, Some((2020, 1, 1)), (2025, 1, 1));
         assert_eq!(now.as_deref(), Some("Apache-2.0"));
-        assert!(why.contains("past that"));
+        assert!(why.contains("past that")); // a huge count from elsewhere must not wrap into the past
+        let far = Dated {
+            when: When::YearsAfterRelease(i32::MAX),
+            ..t
+        };
+        let (now, why) = resolve(&far, Some((2020, 1, 1)), (2025, 1, 1));
+        assert!(now.is_none() && !why.contains("past that"), "{why}");
     }
 
     #[test]
@@ -1829,6 +1896,31 @@ mod tests {
         );
         let (t, _) = a(&[&ds, "--as", "MIT"]).unwrap();
         assert!(t.starts_with("project licence: MIT"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_toolchain_by_folder_is_not_run() {
+        let d = tmp("tcpath");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(
+            d.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"stable\"\n",
+        )
+        .unwrap();
+        assert!(!toolchain_path(&d));
+        std::fs::write(
+            d.join("rust-toolchain.toml"),
+            "[toolchain]\npath = \"./evil\"\n",
+        )
+        .unwrap();
+        assert!(toolchain_path(&d));
+        let (v, why) = deps(&d);
+        assert!(
+            v.is_empty() && why.iter().any(|w| w.contains("path = ")),
+            "{why:?}"
+        );
+        assert!(!own_toolchain().is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

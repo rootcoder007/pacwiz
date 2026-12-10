@@ -97,6 +97,8 @@ pub fn handle(st: &mut State, line: &str) -> Option<Value> {
 }
 
 pub fn serve(mut st: State) -> io::Result<()> {
+    // the client is on stdin and stdout: nobody at a terminal is asked (see sys::ask)
+    crate::sys::SERVING.store(true, std::sync::atomic::Ordering::Relaxed);
     let stdin = io::stdin();
     let mut out = io::stdout().lock();
     for line in stdin.lock().lines() {

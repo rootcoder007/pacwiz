@@ -117,6 +117,60 @@ fn batch_files_get_their_arguments_as_text() {
     let _ = std::fs::remove_dir_all(&t);
 }
 
+/// With a writable folder that holds hidden and read-only ones (`--here` in the home folder),
+/// the hidden one cannot be read and the read-only one cannot be written; the rest can.
+#[test]
+fn hidden_and_read_only_inside_a_writable_folder() {
+    let t = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("sbx-ro-{}", std::process::id()));
+    for d in ["hide", "ro", "ro/lab"] {
+        std::fs::create_dir_all(t.join(d)).unwrap();
+    }
+    std::fs::write(t.join("hide").join("secret"), "SECRET").unwrap();
+    let pol = serde_json::json!({
+        "write": [t.join("ro").join("lab"), &t],
+        "hide": [t.join("hide")],
+        "ro": [t.join("ro")],
+        "net": false,
+    })
+    .to_string();
+    let run = |line: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacwiz"))
+            .args(["__sandbox", &pol, "--", "cmd", "/C"])
+            .args(line.split(' '))
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    run(&format!("echo ok> {}", t.join("x").display()));
+    assert!(t.join("x").exists(), "the writable folder is writable");
+    run(&format!("echo no> {}", t.join("ro").join("y").display()));
+    assert!(
+        !t.join("ro").join("y").exists(),
+        "the read-only folder is not"
+    );
+    run(&format!(
+        "echo ok> {}",
+        t.join("ro").join("lab").join("z").display()
+    ));
+    assert!(
+        t.join("ro").join("lab").join("z").exists(),
+        "the lab inside it is"
+    );
+    let got = run(&format!("type {}", t.join("hide").join("secret").display()));
+    assert!(
+        !got.contains("SECRET"),
+        "the hidden folder is unreadable: {got}"
+    );
+    let _ = std::fs::remove_dir_all(&t);
+}
+
 /// What `icacls` says about a folder, for the failure message.
 fn acl(p: &std::path::Path) -> String {
     Command::new("icacls")

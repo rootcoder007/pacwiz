@@ -28,6 +28,14 @@
     "Python"
   ],
   "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "pacwiz.path"
+      ]
+    }
+  },
   "activationEvents": [],
   "contributes": {
     "mcpServerDefinitionProviders": [
@@ -42,6 +50,7 @@
         "pacwiz.path": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "The pacwiz program. Empty: `pacwiz` from PATH."
         }
       }

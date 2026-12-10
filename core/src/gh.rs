@@ -47,11 +47,15 @@ fn run(c: &mut Command, secs: u64) -> Out {
 
 fn git() -> Command {
     let mut c = Command::new("git");
+    // no hooks on merge (a copy whose own config runs programs is not read at all:
+    // repos::runs_commands)
     c.args([
         "-c",
         "core.fsmonitor=false",
         "-c",
         "protocol.ext.allow=never",
+        "-c",
+        &crate::repos::no_hooks(),
     ])
     // never wait for someone to type: no password prompt, no SSH host-key or passphrase prompt
     .env("GIT_TERMINAL_PROMPT", "0")

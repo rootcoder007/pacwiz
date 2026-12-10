@@ -11,11 +11,14 @@ use std::ffi::{c_void, OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, ProgressInvokeNever, SetEntriesInAclW,
-    TreeSetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
-    SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    TreeSetNamedSecurityInfoW, ACCESS_MODE, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+    NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID,
+    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -38,10 +41,10 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, ReleaseMutex, ResumeThread, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, STARTUPINFOW,
+    InitializeProcThreadAttributeList, ReleaseMutex, ResumeThread, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 
 const NAME: &str = "pacwiz.sandbox";
@@ -49,6 +52,11 @@ const NAME: &str = "pacwiz.sandbox";
 // how generic bits are mapped when the grant is copied down to them
 const GENERIC_ALL: u32 = 0x001F_01FF; // FILE_ALL_ACCESS
 const READ_EXECUTE: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
+                                       // what a read-only folder refuses: writing data, attributes, deleting, changing its rights
+                                       // (not SYNCHRONIZE or READ_CONTROL, which reading needs)
+const NO_WRITE: u32 = 0x000D_0156;
+// what a hidden folder refuses: everything but SYNCHRONIZE
+const NO_ACCESS: u32 = 0x000F_01FF;
 const INTERNET_CLIENT: &str = "S-1-15-3-1";
 const SE_GROUP_ENABLED: u32 = 4;
 
@@ -95,11 +103,9 @@ pub fn quote_batch(a: &OsStr) -> Result<Vec<u16>, String> {
             "{s:?} cannot be passed safely to a .bat or .cmd program (cmd.exe would read it)"
         ));
     }
+    // cmd.exe has no backslash escapes: what is between the quotes is what the batch file gets
     let mut out = vec![b'"' as u16];
     out.extend(a.encode_wide());
-    // a trailing backslash would escape the closing quote for the C runtime
-    let trailing = out.iter().rev().take_while(|&&c| c == b'\\' as u16).count();
-    out.extend(std::iter::repeat_n(b'\\' as u16, trailing));
     out.push(b'"' as u16);
     Ok(out)
 }
@@ -128,7 +134,7 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
     }
     // a file deep in a big tree (Temp) may refuse the change: say so and go on, not recorded,
     // so the next start tries again; the program then meets a plain "access denied" if it matters
-    if let Err(e) = grant_tree(path, sid, mask) {
+    if let Err(e) = grant_tree(path, sid, mask, GRANT_ACCESS) {
         eprintln!("  note: sandbox access for {e}");
         return Ok(());
     }
@@ -137,7 +143,15 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn grant_tree(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
+/// Refuse the container `mask` on `path` and everything under it: for a hidden or read-only
+/// folder inside one it may write (`--here` in a project). Set at every launch, not recorded: a
+/// reset access list must not leave it off. A deny that cannot be set stops the launch: the
+/// program would otherwise reach what it must not.
+fn deny(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
+    grant_tree(path, sid, mask, DENY_ACCESS)
+}
+
+fn grant_tree(path: &Path, sid: PSID, mask: u32, mode: ACCESS_MODE) -> Result<(), String> {
     let p = wide(path.as_os_str());
     // SAFETY: pointers come from the calls themselves and are freed with LocalFree once
     unsafe {
@@ -161,7 +175,7 @@ fn grant_tree(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
         }
         let ea = EXPLICIT_ACCESS_W {
             grfAccessPermissions: mask,
-            grfAccessMode: GRANT_ACCESS,
+            grfAccessMode: mode,
             grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: null_mut(),
@@ -325,7 +339,12 @@ impl Letters {
             if m as isize == 0 {
                 return Err(format!("drive letters: mutex ({})", GetLastError()));
             }
-            WaitForSingleObject(m, 10_000);
+            // only a mutex this thread holds may be released: on a timeout or a failure, stop
+            let w = WaitForSingleObject(m, 10_000);
+            if w != WAIT_OBJECT_0 && w != WAIT_ABANDONED {
+                CloseHandle(m);
+                return Err(format!("drive letters: another launch holds them ({w})"));
+            }
             let used = GetLogicalDrives();
             let mut got = None;
             for (i, l) in (b'D'..=b'Z').rev().map(|l| (l - b'A', l)) {
@@ -359,21 +378,23 @@ impl Letters {
 
     /// `p` under its folder's letter, when one was given (the longest folder wins).
     fn swap(&self, p: &Path) -> PathBuf {
-        let low = |x: &Path| x.to_string_lossy().replace('/', "\\").to_lowercase();
-        let ps = low(p);
+        // ASCII case folding only, so a length measured on the folder is a length in `p` too:
+        // to_lowercase() changes the byte length of some letters (İ, the Kelvin sign), and an
+        // offset taken from it cut `p` in the wrong place or inside a character (CWE-135)
+        let norm = |x: &Path| x.to_string_lossy().replace('/', "\\");
+        let ps = norm(p);
+        let under = |d: &Path| {
+            let d = norm(d);
+            let d = d.trim_end_matches('\\');
+            let n = d.len();
+            let head = ps.get(..n).is_some_and(|h| h.eq_ignore_ascii_case(d));
+            (head && matches!(ps.as_bytes().get(n), None | Some(b'\\'))).then_some(n)
+        };
         self.0
             .iter()
-            .filter(|(_, d, _)| {
-                let ds = low(d);
-                let ds = ds.trim_end_matches('\\');
-                ps == ds || ps.starts_with(&format!("{ds}\\"))
-            })
-            .max_by_key(|(_, d, _)| low(d).len())
-            .map(|(l, d, _)| {
-                let rest =
-                    &p.to_string_lossy().replace('/', "\\")[low(d).trim_end_matches('\\').len()..];
-                PathBuf::from(format!("{l}\\{}", rest.trim_start_matches('\\')))
-            })
+            .filter_map(|(l, d, _)| under(d).map(|n| (l, n)))
+            .max_by_key(|x| x.1)
+            .map(|(l, n)| PathBuf::from(format!("{l}\\{}", ps[n..].trim_start_matches('\\'))))
             .unwrap_or_else(|| p.to_path_buf())
     }
 
@@ -414,6 +435,34 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         .unwrap_or_default();
     for w in writes.iter().filter(|w| w.exists()) {
         grant(w, sid, GENERIC_ALL)?;
+    }
+    // hidden and read-only folders matter only inside a writable one: elsewhere the container
+    // has no access to begin with
+    let list = |k: &str| -> Vec<PathBuf> {
+        pol[k]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(PathBuf::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // names compared as Windows does, without regard to case; never a deny in the labs folder,
+    // where it would stay on a lab for good
+    let labs = crate::lab::home().join("labs");
+    let inside = |p: &PathBuf| {
+        p.exists()
+            && !crate::sandbox::under(p, &labs)
+            && writes
+                .iter()
+                .any(|w| crate::sandbox::under(p, w) && !crate::sandbox::under(w, p))
+    };
+    for h in list("hide").iter().filter(|p| inside(p)) {
+        deny(h, sid, NO_ACCESS)?;
+    }
+    for r in list("ro").iter().filter(|p| inside(p)) {
+        deny(r, sid, NO_WRITE)?;
     }
     // the container's temporary folder lives in the first writable folder (the lab)
     if let Some(lab) = writes.first() {
@@ -527,6 +576,11 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
     let batch = exe
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("bat") || x.eq_ignore_ascii_case("cmd"));
+    if batch {
+        // its own path goes through cmd.exe too: always quoted (& or ( in a folder name would
+        // split it), and refused with what cmd.exe expands even in quotes
+        line = quote_batch(exe.as_os_str())?;
+    }
     for a in &args {
         line.push(b' ' as u16);
         if batch {
@@ -587,17 +641,32 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
                 GetLastError()
             ));
         }
-        // the program (and anything it starts) dies when this launcher does
+        // the program (and anything it starts) dies when this launcher does; if the job cannot
+        // be made so, the program never runs: it would outlive pacwiz (CWE-252)
         let job: HANDLE = CreateJobObjectW(null(), null());
         let mut lim: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
         lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &lim as *const _ as *const c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        AssignProcessToJobObject(job, pi.hProcess);
+        let jobbed = !job.is_null()
+            && SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &lim as *const _ as *const c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) != 0
+            && AssignProcessToJobObject(job, pi.hProcess) != 0;
+        if !jobbed {
+            let e = GetLastError();
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            if !job.is_null() {
+                CloseHandle(job);
+            }
+            return Err(format!(
+                "{}: could not tie it to pacwiz's lifetime (job object, {e}): not started",
+                exe.display()
+            ));
+        }
         ResumeThread(pi.hThread);
         WaitForSingleObject(pi.hProcess, INFINITE);
         let mut code = 1u32;
@@ -614,6 +683,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn letters_swap_by_ascii_case_only() {
+        let l = Letters(vec![(
+            "Q:".into(),
+            PathBuf::from("C:\\Users\\İx\\R"),
+            vec![],
+        )]);
+        // same folder in another ASCII case: swapped, the rest kept as it was
+        assert_eq!(
+            l.swap(Path::new("c:/users/İx/R/library/Kelvin\u{212a}")),
+            PathBuf::from("Q:\\library\\Kelvin\u{212a}")
+        );
+        assert_eq!(l.swap(Path::new("C:\\Users\\İx\\R")), PathBuf::from("Q:\\"));
+        // to_lowercase() made İ three bytes and K one: neither a panic nor a wrong cut
+        for p in [
+            "C:\\Users\\i\u{307}x\\R\\a",
+            "C:\\Users\\İx\\Rx",
+            "C:\\\u{212a}",
+        ] {
+            assert_eq!(l.swap(Path::new(p)), PathBuf::from(p), "{p}");
+        }
+        std::mem::forget(l); // no letter was defined: nothing to remove
+    }
+
+    #[test]
     fn arguments_quote_like_the_c_runtime() {
         let q = |s: &str| String::from_utf16(&quote(OsStr::new(s))).unwrap();
         assert_eq!(q("plain"), "plain");
@@ -628,7 +721,11 @@ mod tests {
         let b = |s: &str| quote_batch(OsStr::new(s)).map(|v| String::from_utf16(&v).unwrap());
         assert_eq!(b("install"), Ok("\"install\"".into()));
         assert_eq!(b("a b"), Ok("\"a b\"".into()));
-        assert_eq!(b("C:\\x\\"), Ok("\"C:\\x\\\\\"".into()));
+        assert_eq!(
+            b("C:\\x\\"),
+            Ok("\"C:\\x\\\"".into()),
+            "a trailing backslash as it is"
+        );
         // in quotes these are text: one argument, not a second command
         assert_eq!(b("a&calc|x<y>z^(w)"), Ok("\"a&calc|x<y>z^(w)\"".into()));
         for bad in ["%PATH%", "a%b", "!x!", "a\"b", "a\nb", "a\rb"] {

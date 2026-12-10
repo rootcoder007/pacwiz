@@ -47,7 +47,7 @@ pub fn respond(ev: &Value, lab: &mut Lab, approve: &dyn Fn(&str) -> bool) -> Opt
             let name = ev["name"].as_str().unwrap_or("");
             let (text, err) = match name.strip_prefix(PREFIX) {
                 Some(t) => {
-                    eprintln!("  > {name} {}", brief(&ev["input"]));
+                    eprintln!("  > {} {}", crate::guard::term(name), brief(&ev["input"]));
                     crate::tools::call(lab, t, &ev["input"])
                 }
                 None => (format!("{name} is not a pacwiz tool"), true),
@@ -60,7 +60,7 @@ pub fn respond(ev: &Value, lab: &mut Lab, approve: &dyn Fn(&str) -> bool) -> Opt
         "agent.tool_use" | "agent.mcp_tool_use" if ev["evaluated_permission"] == "ask" => {
             let what = format!(
                 "the agent wants to use {}: {}",
-                ev["name"].as_str().unwrap_or("a tool"),
+                crate::guard::term(ev["name"].as_str().unwrap_or("a tool")),
                 brief(&ev["input"])
             );
             let ok = approve(&what);
@@ -71,8 +71,9 @@ pub fn respond(ev: &Value, lab: &mut Lab, approve: &dyn Fn(&str) -> bool) -> Opt
     }
 }
 
+/// A short, printable form of what the agent sent (its words can carry escape sequences).
 fn brief(v: &Value) -> String {
-    v.to_string().chars().take(160).collect()
+    crate::guard::term(&v.to_string().chars().take(160).collect::<String>())
 }
 
 struct Api {
@@ -112,12 +113,22 @@ impl Api {
         })
     }
 
+    fn moved(&self, r: &ureq::http::Response<ureq::Body>) -> Result<(), String> {
+        if r.status().is_redirection() {
+            Err(crate::prov::moved(&self.base, r))
+        } else {
+            Ok(())
+        }
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}/v1/sessions/{}{path}", self.base, self.session)
     }
 
+    /// The key, on a request that follows no redirect (see prov::keyed): a 3xx is an error.
     fn auth<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-        r.header(&self.key.0, &self.key.1)
+        crate::prov::keyed(r, &self.base)
+            .header(&self.key.0, &self.key.1)
             .header("anthropic-version", VERSION)
             .header("anthropic-beta", BETA)
     }
@@ -128,8 +139,8 @@ impl Api {
             .timeout_global(Some(Duration::from_secs(60)))
             .build()
             .send_json(json!({"events": [ev]}))
-            .map(|_| ())
             .map_err(|e| format!("sending the result failed: {e}"))
+            .and_then(|r| self.moved(&r))
     }
 
     /// Every event so far, oldest first (all pages).
@@ -145,12 +156,11 @@ impl Api {
             if let Some(p) = &page {
                 r = r.query("page", p);
             }
-            let v: Value = r
+            let r = r
                 .call()
-                .map_err(|e| format!("listing the session's events failed: {e}"))?
-                .into_body()
-                .read_json()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("listing the session's events failed: {e}"))?;
+            self.moved(&r)?;
+            let v: Value = r.into_body().read_json().map_err(|e| e.to_string())?;
             out.extend(v["data"].as_array().cloned().unwrap_or_default());
             match v["next_page"].as_str() {
                 Some(p) if !p.is_empty() => page = Some(p.to_string()),
@@ -200,6 +210,7 @@ pub fn run(session: &str, lab: &mut Lab) -> Result<(), String> {
             .header("accept", "text/event-stream")
             .call()
             .map_err(|e| format!("opening the event stream failed: {e}"))?;
+        api.moved(&stream)?;
         for ev in unanswered(&api.history()?) {
             if let Some(id) = ev["id"].as_str() {
                 seen.insert(id.to_string());
@@ -219,7 +230,7 @@ pub fn run(session: &str, lab: &mut Lab) -> Result<(), String> {
                 "agent.message" => {
                     for b in ev["content"].as_array().into_iter().flatten() {
                         if let Some(t) = b["text"].as_str() {
-                            println!("{t}");
+                            println!("{}", crate::guard::term(t));
                         }
                     }
                 }

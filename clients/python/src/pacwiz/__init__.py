@@ -22,14 +22,38 @@ __version__ = "0.1.0"
 __all__ = ["Pacwiz", "Result", "Answer", "aye", "bin_path"]
 
 
+def _on_path(name: str) -> Optional[str]:
+    # Only absolute PATH entries, never the current folder: Windows looks there before PATH, so
+    # a bare "pacwiz" would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+    # On Windows only .exe and .com: a .cmd or .bat earlier on PATH would run through cmd.exe,
+    # which reads the arguments as commands of its own.
+    exts = [".exe", ".com"] if os.name == "nt" else [""]
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        # Windows keeps an entry with spaces in quotes; the shell strips them
+        d = d.strip('"')
+        if not os.path.isabs(d):
+            continue
+        for e in exts:
+            f = os.path.join(d, name + e)
+            if os.path.isfile(f) and os.access(f, os.X_OK):
+                return f
+    return None
+
+
 def bin_path() -> str:
     """The pacwiz program this client starts.
 
     Returns:
-        The environment variable ``PACWIZ_CORE`` when it is set, else ``"pacwiz"``, found on
-        ``PATH``.
+        The environment variable ``PACWIZ_CORE`` when it is set, else ``pacwiz`` found in an
+        absolute ``PATH`` entry (never the current folder).
+
+    Raises:
+        FileNotFoundError: Neither is there.
     """
-    return os.environ.get("PACWIZ_CORE") or "pacwiz"
+    p = os.environ.get("PACWIZ_CORE") or _on_path("pacwiz")
+    if not p:
+        raise FileNotFoundError("pacwiz is not on PATH; install it or set PACWIZ_CORE")
+    return p
 
 
 @dataclass(frozen=True)
@@ -96,12 +120,12 @@ class Pacwiz:
     """
 
     def __init__(self, allow_install: bool = False) -> None:
-        cmd = [bin_path(), "serve"] + (["--allow-install"] if allow_install else [])
         try:
+            cmd = [bin_path(), "serve"] + (["--allow-install"] if allow_install else [])
             self._p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        text=True, encoding="utf-8", bufsize=1)
         except OSError as e:
-            raise RuntimeError(f"cannot start {bin_path()}: {e}") from e
+            raise RuntimeError(f"cannot start pacwiz: {e}") from e
         self._id = 0
         self._lock = threading.Lock()
         self._rpc("initialize", {"protocolVersion": "2025-06-18"})
@@ -230,7 +254,8 @@ def aye(question: str, model: Optional[str] = None, allow_install: bool = False)
         cmd += ["-m", model]
     if allow_install:
         cmd.append("--allow-install")
-    out = subprocess.run(cmd + [question], capture_output=True, text=True, encoding="utf-8")
+    # "--": a question that starts with "-" is the question, not an option
+    out = subprocess.run(cmd + ["--", question], capture_output=True, text=True, encoding="utf-8")
     if out.returncode != 0:
         raise RuntimeError(f"pacwiz aye failed: {out.stderr.strip()}")
     d = json.loads(out.stdout)

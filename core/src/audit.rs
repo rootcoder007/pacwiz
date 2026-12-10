@@ -144,7 +144,12 @@ pub fn run(home: &Path) -> (String, bool) {
     let mut events: Vec<Value> = vec![];
     if let Ok(rd) = std::fs::read_dir(home.join("labs")) {
         for e in rd.flatten() {
-            if let Ok(t) = std::fs::read_to_string(e.path().join("decisions.jsonl")) {
+            // a lab is the model's to write: a link there to /dev/zero or a FIFO must not hang the audit
+            if let Ok(t) = crate::lab::read_lab_file(
+                &e.path(),
+                &e.path().join("decisions.jsonl"),
+                crate::lab::LOG_MAX,
+            ) {
                 events.extend(
                     t.lines()
                         .filter_map(|l| serde_json::from_str::<Value>(l).ok()),

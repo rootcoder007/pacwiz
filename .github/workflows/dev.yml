@@ -49,7 +49,7 @@ jobs:
         shell: bash
         working-directory: core
         run: |
-          cargo build --release --target ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
           cp target/${{ matrix.target }}/release/pacwiz$ext ../${{ matrix.asset }}
           cd ..

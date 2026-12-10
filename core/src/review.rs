@@ -120,7 +120,7 @@ pub fn review(dir: &Path) -> Result<Report, String> {
         &review_code(&d, &rpath(&out_f)),
         &json!({ "package": dir }),
     );
-    let res = std::fs::read_to_string(&out_f).map_err(|_| {
+    let res = crate::lab::read_lab_file(&lab.dir, &out_f, crate::lab::SMALL_MAX).map_err(|_| {
         format!(
             "the review did not finish: {}",
             crate::lab::clip(format!("{}\n{}", o.stdout, o.stderr).trim(), 2000)

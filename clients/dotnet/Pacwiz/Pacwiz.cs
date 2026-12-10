@@ -35,9 +35,33 @@ public sealed class Client : IDisposable
     readonly object _lock = new();
     int _id;
 
-    /// <summary>The pacwiz program this client starts: PACWIZ_CORE when set, else "pacwiz" on PATH.</summary>
-    public static string BinPath =>
-        Environment.GetEnvironmentVariable("PACWIZ_CORE") is { Length: > 0 } p ? p : "pacwiz";
+    /// <summary>The pacwiz program this client starts: PACWIZ_CORE when set, else pacwiz in an
+    /// absolute PATH entry (never the current folder).</summary>
+    /// <exception cref="InvalidOperationException">Neither is there.</exception>
+    public static string BinPath
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("PACWIZ_CORE") is { Length: > 0 } p) return p;
+            // Only absolute entries: Windows looks in the current folder before PATH, so a bare
+            // "pacwiz" would run a pacwiz.exe left in whatever folder this runs from (CWE-427).
+            var win = OperatingSystem.IsWindows();
+            // On Windows only .exe and .com: a .cmd or .bat earlier on PATH would run through
+            // cmd.exe, which reads the arguments as commands of its own.
+            var exts = win ? new[] { ".exe", ".com" } : new[] { "" };
+            const UnixFileMode x = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            {
+                if (!Path.IsPathFullyQualified(d)) continue;
+                foreach (var e in exts)
+                {
+                    var f = Path.Combine(d, "pacwiz" + e);
+                    if (File.Exists(f) && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(f) & x) != 0)) return f;
+                }
+            }
+            throw new InvalidOperationException("pacwiz is not on PATH; install it or set PACWIZ_CORE");
+        }
+    }
 
     /// <summary>Start <c>pacwiz serve</c> and open its MCP session.</summary>
     /// <param name="allowInstall">Let <see cref="Install"/> add packages to the lab's own library.</param>
@@ -138,6 +162,8 @@ public sealed class Client : IDisposable
         foreach (var a in new[] { "aye", "--json", "-q" }) psi.ArgumentList.Add(a);
         if (model is not null) { psi.ArgumentList.Add("-m"); psi.ArgumentList.Add(model); }
         if (allowInstall) psi.ArgumentList.Add("--allow-install");
+        // "--": a question that starts with "-" is the question, not an option
+        psi.ArgumentList.Add("--");
         psi.ArgumentList.Add(question);
         using var p = Process.Start(psi)!;
         var err = p.StandardError.ReadToEndAsync();

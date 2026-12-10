@@ -200,13 +200,50 @@ fn backup(f: &Path) -> Result<(), String> {
 }
 
 fn write(f: &Path, t: &str) -> Result<(), String> {
+    // a config kept as a link (dotfiles) stays one: the file it points to is written
+    let f = &if std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_symlink()) {
+        // a link to a file not made yet (a fresh dotfiles checkout) cannot be canonicalized:
+        // its target, read relative to the link's folder, is made
+        match std::fs::canonicalize(f) {
+            Ok(p) => p,
+            Err(_) => {
+                let t = std::fs::read_link(f).map_err(|e| format!("{}: {e}", f.display()))?;
+                f.parent().map_or(t.clone(), |p| p.join(&t))
+            }
+        }
+    } else {
+        f.to_path_buf()
+    };
     if let Some(p) = f.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     backup(f)?;
-    // through a temporary file: the agent never reads a half-written file
+    // through a temporary file: the agent never reads a half-written file. It is made new with
+    // the config's own mode (0600 for a new one): these files hold API keys, and a rename must
+    // not leave them readable by others (CWE-732)
     let tmp = f.with_extension("pacwiz-tmp");
-    std::fs::write(&tmp, t).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let m = std::fs::metadata(f).map_or(0o600, |m| m.permissions().mode() & 0o777);
+        o.mode(m);
+        m
+    };
+    let mut w = o
+        .open(&tmp)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::io::Write::write_all(&mut w, t.as_bytes())
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    // the umask may have taken bits the original had
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = w.set_permissions(std::fs::Permissions::from_mode(mode));
+    }
+    drop(w);
     std::fs::rename(&tmp, f).map_err(|e| format!("{}: {e}", f.display()))
 }
 
@@ -529,6 +566,45 @@ pub fn cli(args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_keeps_its_mode_and_its_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::sys::private_temp_dir("pacwiz-test-connect").unwrap();
+        let real = d.join("real.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = d.join("config.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write(&link, "{\"a\":1}").unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&real), 0o600);
+        // a link to a file not there yet: the target is made, the link kept
+        let dl = d.join("dangling.json");
+        std::os::unix::fs::symlink("dots/later.json", &dl).unwrap();
+        write(&dl, "{}").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.join("dots/later.json")).unwrap(),
+            "{}"
+        );
+        assert!(std::fs::symlink_metadata(&dl)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let new = d.join("sub").join("new.json");
+        write(&new, "{}").unwrap();
+        assert_eq!(mode(&new), 0o600, "a new config is yours only");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write(&real, "{}").unwrap();
+        assert_eq!(mode(&real), 0o640, "the original's mode is kept");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn agent(id: &str) -> &'static Agent {
         AGENTS.iter().find(|a| a.id == id).unwrap()

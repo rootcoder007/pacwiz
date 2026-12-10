@@ -2,7 +2,7 @@
 //! with uv when it is there, else python -m venv) and its own node_modules (lab/node). Code runs in
 //! a new process per call, with the same time limit and record as R.
 
-use crate::lab::{exec, Lab, Out};
+use crate::lab::{exec, read_lab_file, write_lab_file, Lab, Out, SMALL_MAX};
 use crate::prov::on_path;
 use serde_json::{json, Value};
 use std::fs;
@@ -212,10 +212,12 @@ fn ensure_dir(lab: &Lab, name: &str, bin: &str, what: &str) -> Result<PathBuf, S
     Ok(d)
 }
 
+/// Up to 60 lines a lab tool prints. Sandboxed through exec: cargo, go and gem read the lab's
+/// own config and plugins, which the model's code can write.
 fn lines_of(mut c: Command) -> Vec<String> {
-    c.output()
+    exec(&mut c, Duration::from_secs(120))
         .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
+            o.stdout
                 .lines()
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty())
@@ -253,14 +255,14 @@ pub fn has_py(lab: &Lab, module: &str) -> bool {
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         });
+    // the lab's python is the model's to replace: run it as the model's code runs (CWE-653)
     name_ok
         && py_exe(lab).exists()
-        && Command::new(py_exe(lab))
-            .args(["-c", &format!("import {module}")])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+        && exec(
+            Command::new(py_exe(lab)).args(["-I", "-c", &format!("import {module}")]),
+            Duration::from_secs(60),
+        )
+        .is_ok_and(|o| o.ok())
 }
 
 pub fn py_exe(lab: &Lab) -> PathBuf {
@@ -326,7 +328,8 @@ fn ensure_node(lab: &Lab) -> Result<(), String> {
     fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let pj = d.join("package.json");
     if !pj.exists() {
-        fs::write(
+        write_lab_file(
+            &lab.dir,
             &pj,
             r#"{"name":"pacwiz-lab","private":true,"type":"module"}"#,
         )
@@ -363,7 +366,7 @@ fn node_versions(lab: &Lab) -> Vec<String> {
             String::from_utf8_lossy(&o.stdout).trim()
         ));
     }
-    let pj: Value = fs::read_to_string(node_dir(lab).join("package.json"))
+    let pj: Value = read_lab_file(&lab.dir, &node_dir(lab).join("package.json"), SMALL_MAX)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
@@ -373,11 +376,26 @@ fn node_versions(lab: &Lab) -> Vec<String> {
         .flatten()
         .map(|(k, _)| k)
     {
-        let p: Value = fs::read_to_string(
-            node_dir(lab)
+        // the lab's package.json is the model's to write: a name is one folder, or @scope/one,
+        // never .. or a path out of node_modules (read_lab_file refuses links on the way)
+        let parts: Vec<&str> = name.split('/').collect();
+        let ok = match parts[..] {
+            [n] => !n.starts_with('@'),
+            [s, n] => s.len() > 1 && s.starts_with('@') && !n.starts_with('@'),
+            _ => false,
+        } && parts
+            .iter()
+            .all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains(['\\', ':']));
+        if !ok {
+            continue;
+        }
+        let p: Value = read_lab_file(
+            &lab.dir,
+            &node_dir(lab)
                 .join("node_modules")
                 .join(name)
                 .join("package.json"),
+            SMALL_MAX,
         )
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -402,7 +420,9 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             let f = lab.dir.join(format!("{n:03}-run.py"));
             let w = lab.dir.join(format!("{n:03}-run.wrap.py"));
             let pk = lab.dir.join(format!("{n:03}-run.pkgs"));
-            if let Err(e) = fs::write(&f, code).and_then(|_| fs::write(&w, PY_WRAP)) {
+            if let Err(e) = write_lab_file(&lab.dir, &f, code)
+                .and_then(|_| write_lab_file(&lab.dir, &w, PY_WRAP))
+            {
                 return fail(e.to_string());
             }
             let mut c = if lab.here {
@@ -438,7 +458,7 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             };
             c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
             let out = exec(&mut c, lab.timeout).unwrap_or_else(|e| fail(e.to_string()));
-            let pkgs: Vec<String> = fs::read_to_string(&pk)
+            let pkgs: Vec<String> = read_lab_file(&lab.dir, &pk, SMALL_MAX)
                 .map(|s| s.lines().map(String::from).collect())
                 .unwrap_or_default();
             lab.record(n, "run", &input, &out, pkgs);
@@ -451,7 +471,7 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
             let n = lab.next_step();
             let ts = lang == "typescript";
             let f = node_dir(lab).join(format!("{n:03}-run.{}", if ts { "mts" } else { "mjs" }));
-            if let Err(e) = fs::write(&f, code) {
+            if let Err(e) = write_lab_file(&lab.dir, &f, code) {
                 return fail(e.to_string());
             }
             let mut c = Command::new("node");
@@ -525,22 +545,25 @@ pub fn run(lab: &mut Lab, lang: &str, code: &str) -> Out {
                 code.to_string()
             };
             let n = lab.next_step();
-            let _ = fs::create_dir_all(file.parent().unwrap_or(&dir));
-            if let Err(e) = fs::write(&file, &body) {
+            let _ = crate::lab::make_dirs(&lab.dir, file.parent().unwrap_or(&dir));
+            if let Err(e) = write_lab_file(&lab.dir, &file, &body) {
                 return fail(e.to_string());
             }
-            let _ = fs::write(
-                lab.dir.join(format!(
+            let _ = write_lab_file(
+                &lab.dir,
+                &lab.dir.join(format!(
                     "{n:03}-run.{}",
                     file.extension().and_then(|x| x.to_str()).unwrap_or("txt")
                 )),
                 &body,
             );
             if lang == "go" {
-                let _ = Command::new("go")
-                    .args(["mod", "tidy", "-e"])
-                    .current_dir(&dir)
-                    .output();
+                let _ = exec(
+                    Command::new("go")
+                        .args(["mod", "tidy", "-e"])
+                        .current_dir(&dir),
+                    lab.timeout,
+                );
             }
             let mut c = Command::new(&cmd[0]);
             c.args(&cmd[1..]).current_dir(&dir);
@@ -664,12 +687,11 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
                 // an environment made without pip (Debian, Ubuntu): installs need uv or the venv package
                 Ok(())
                     if !on_path("uv")
-                        && !Command::new(py_exe(lab))
-                            .args(["-m", "pip", "--version"])
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status()
-                            .is_ok_and(|s| s.success()) =>
+                        && !exec(
+                            Command::new(py_exe(lab)).args(["-m", "pip", "--version"]),
+                            Duration::from_secs(60),
+                        )
+                        .is_ok_and(|o| o.ok()) =>
                 {
                     fail("installing Python packages needs uv (https://docs.astral.sh/uv/) or pip in Python's venv (Debian, Ubuntu: apt install python3-venv)".into())
                 }
@@ -835,7 +857,7 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
         if let Ok(dd) = &d {
             // the lab's pom lists every artifact so far; Maven copies them with their dependencies
             let pom = dd.join("pom.xml");
-            let mut deps: Vec<String> = fs::read_to_string(dd.join("deps.txt"))
+            let mut deps: Vec<String> = read_lab_file(&lab.dir, &dd.join("deps.txt"), SMALL_MAX)
                 .map(|s| s.lines().map(String::from).collect())
                 .unwrap_or_default();
             for x in &mvn {
@@ -843,7 +865,7 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
                     deps.push(x.clone());
                 }
             }
-            let _ = fs::write(dd.join("deps.txt"), deps.join("\n"));
+            let _ = write_lab_file(&lab.dir, &dd.join("deps.txt"), deps.join("\n"));
             let body: String = deps
                 .iter()
                 .map(|g| {
@@ -851,8 +873,12 @@ pub fn install(lab: &mut Lab, pkgs: &[String]) -> Out {
                     format!("<dependency><groupId>{}</groupId><artifactId>{}</artifactId><version>{}</version></dependency>\n", p[0], p[1], p[2])
                 })
                 .collect();
-            let _ = fs::write(&pom, format!("{POM_HEAD}{body}</dependencies></project>\n"));
-            let _ = fs::create_dir_all(dd.join("lib"));
+            let _ = write_lab_file(
+                &lab.dir,
+                &pom,
+                format!("{POM_HEAD}{body}</dependencies></project>\n"),
+            );
+            let _ = crate::lab::make_dirs(&lab.dir, &dd.join("lib"));
         }
         if on_path("mvn") {
             merge(
@@ -927,7 +953,7 @@ pub fn help(lab: &mut Lab, lang: &str, pkg: &str, topic: &str) -> Out {
             let d = node_dir(lab).join("node_modules").join(pkg);
             let readme = ["README.md", "readme.md", "Readme.md", "README"]
                 .iter()
-                .find_map(|f| fs::read_to_string(d.join(f)).ok());
+                .find_map(|f| read_lab_file(&lab.dir, &d.join(f), SMALL_MAX).ok());
             match readme {
                 Some(t) => Out { stdout: crate::lab::clip(&t, 30_000), ..Default::default() },
                 None => fail(format!("{pkg} is not installed in this lab (install npm:{pkg} first), or has no README")),
@@ -935,7 +961,8 @@ pub fn help(lab: &mut Lab, lang: &str, pkg: &str, topic: &str) -> Out {
         }
         "go" => {
             let target = if topic.is_empty() { pkg.to_string() } else { format!("{pkg}.{topic}") };
-            if !target.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)) || target.contains("..") {
+            // a leading - would be one of go doc's options
+            if !target.bytes().all(|c| c.is_ascii_alphanumeric() || b"._/-".contains(&c)) || target.contains("..") || target.starts_with('-') {
                 return fail(format!("not a Go package: {target:?}"));
             }
             match ensure_go(lab) {

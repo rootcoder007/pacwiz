@@ -1,12 +1,37 @@
 // Conformance checks shared by every client. Run: node --test --experimental-strip-types pacwiz.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Pacwiz, aye } from "./pacwiz.ts";
+import { delimiter, join } from "node:path";
+import { Pacwiz, aye, bin } from "./pacwiz.ts";
 
 process.env.PACWIZ_HOME = mkdtempSync(join(tmpdir(), "jz-"));
+
+test("a pacwiz in the current folder or a relative PATH entry is never the one started", () => {
+  const t = mkdtempSync(join(tmpdir(), "jz-"));
+  const name = process.platform === "win32" ? "pacwiz.EXE" : "pacwiz";
+  for (const d of ["here", "there"]) {
+    mkdirSync(join(t, d));
+    writeFileSync(join(t, d, name), "#!/bin/sh\n");
+    chmodSync(join(t, d, name), 0o755);
+  }
+  const saved = { cwd: process.cwd(), path: process.env.PATH, core: process.env.PACWIZ_CORE, ext: process.env.PATHEXT };
+  process.chdir(join(t, "here"));
+  delete process.env.PACWIZ_CORE;
+  process.env.PATHEXT = ".EXE";
+  try {
+    process.env.PATH = ["", ".", "here", join(t, "there")].join(delimiter);
+    assert.equal(bin(), join(t, "there", name));
+    process.env.PATH = ".";
+    assert.throws(bin, /not on PATH/);
+  } finally {
+    process.chdir(saved.cwd);
+    process.env.PATH = saved.path;
+    if (saved.core === undefined) delete process.env.PACWIZ_CORE; else process.env.PACWIZ_CORE = saved.core;
+    if (saved.ext === undefined) delete process.env.PATHEXT; else process.env.PATHEXT = saved.ext;
+  }
+});
 
 test("conformance", async () => {
   const j = await Pacwiz.start();

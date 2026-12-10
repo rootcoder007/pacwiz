@@ -14,8 +14,21 @@ $url = switch ($version) {
   default { "https://github.com/$repo/releases/download/v$($version.TrimStart('v'))/$asset" }
 }
 if ($version -eq 'latest') {
-  # no real release yet: the newest build of main (the dev pre-release)
-  try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri $url | Out-Null } catch { $url = "https://github.com/$repo/releases/download/dev/$asset" }
+  # no real release yet (a 404): the newest build of main (the dev pre-release). Any other
+  # failure is an error: a network fault must not swap the release for dev.
+  try { Invoke-WebRequest -UseBasicParsing -Method Head -Uri $url | Out-Null }
+  catch {
+    $r = $_.Exception.Response
+    if (-not $r -or [int]$r.StatusCode -ne 404) { throw "could not reach $url`: $($_.Exception.Message)" }
+    # the 404 cannot tell no release from a release without this platform: GitHub's API can
+    $api = 0
+    try { $api = [int](Invoke-WebRequest -UseBasicParsing -Method Head -Uri "https://api.github.com/repos/$repo/releases/latest").StatusCode }
+    catch { if ($_.Exception.Response) { $api = [int]$_.Exception.Response.StatusCode } }
+    if ($api -ge 200 -and $api -lt 300) { throw "the latest release has no $asset; set PACWIZ_VERSION=dev for the newest build of main" }
+    if ($api -ne 404) { throw "could not ask GitHub whether there is a release (HTTP $api)" }
+    $url = "https://github.com/$repo/releases/download/dev/$asset"
+    Write-Host 'Note: no release yet, so this installs the newest build of main (the dev pre-release).' -ForegroundColor Yellow
+  }
 }
 $dir = Join-Path $env:LOCALAPPDATA 'pacwiz\bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -52,7 +65,8 @@ if ($got.ToLower() -ne $want.ToLower()) {
 $check = 'sha256 ok'
 if (Get-Command cosign -ErrorAction SilentlyContinue) {
   $issuer = 'https://token.actions.githubusercontent.com'
-  $wf = "^https://github.com/$repo/\.github/workflows"
+  # dots escaped: each would match any character in a regular expression
+  $wf = "^https://github\.com/$([regex]::Escape($repo))/\.github/workflows"
   if ($url -like '*/releases/download/dev/*') {
     Invoke-WebRequest -UseBasicParsing -Uri "$url.sigstore.json" -OutFile "$tmp.bundle"
     & cosign verify-blob --bundle "$tmp.bundle" --certificate-oidc-issuer $issuer --certificate-identity-regexp "$wf/dev\.yml@refs/heads/main$" $tmp *> $null
@@ -63,7 +77,7 @@ if (Get-Command cosign -ErrorAction SilentlyContinue) {
     $base = $url.Substring(0, $url.LastIndexOf('/'))
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile "$tmp.sums"
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.sigstore.json" -OutFile "$tmp.bundle"
-    & cosign verify-blob --bundle "$tmp.bundle" --certificate-oidc-issuer $issuer --certificate-identity-regexp "$wf/release\.yml@refs/tags/v" "$tmp.sums" *> $null
+    & cosign verify-blob --bundle "$tmp.bundle" --certificate-oidc-issuer $issuer --certificate-identity-regexp "$wf/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$" "$tmp.sums" *> $null
     $listed = Get-Content "$tmp.sums" | Where-Object { ($_ -split '\s+')[0] -eq $got.ToLower() -and ($_ -split '\s+')[-1].TrimStart('*') -eq $asset }
     $ok = ($LASTEXITCODE -eq 0) -and $listed
     Remove-Item "$tmp.sums", "$tmp.bundle"

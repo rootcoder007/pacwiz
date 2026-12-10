@@ -33,7 +33,9 @@ type Client struct {
 }
 
 // Bin returns the pacwiz program the client starts: the environment variable PACWIZ_CORE when
-// it is set, else "pacwiz", found on PATH.
+// it is set, else "pacwiz", found on PATH. exec refuses a pacwiz found in the current folder or
+// through a relative PATH entry (exec.ErrDot, Go 1.19+), so a pacwiz.exe left in the folder
+// this runs from is never started on Windows.
 func Bin() string {
 	if b := os.Getenv("PACWIZ_CORE"); b != "" {
 		return b
@@ -195,7 +197,8 @@ func Aye(question, model string, allowInstall bool) (Answer, error) {
 	if allowInstall {
 		args = append(args, "--allow-install")
 	}
-	cmd := exec.Command(Bin(), append(args, question)...)
+	// "--": a question that starts with "-" is the question, not an option
+	cmd := exec.Command(Bin(), append(args, "--", question)...)
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
 	if err != nil {

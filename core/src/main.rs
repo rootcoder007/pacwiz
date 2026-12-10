@@ -154,6 +154,11 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "--allow-update" => o.allow_update = true,
             "--data" => o.data = Some(PathBuf::from(val()?)),
             "--push" => o.push = true,
+            // the end of options: what follows is text, even a question that looks like one (CWE-88)
+            "--" => {
+                o.rest.extend(it.by_ref().cloned());
+                break;
+            }
             s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
             _ => o.rest.push(a.clone()),
         }
@@ -645,11 +650,15 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 .unwrap_or_default();
             v.sort_by_key(|e| e.file_name());
             for e in v {
-                let q = std::fs::read_to_string(e.path().join("que.json"))
-                    .ok()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    .and_then(|j| j["question"].as_str().map(String::from))
-                    .unwrap_or_default();
+                let q = pacwiz::lab::read_lab_file(
+                    &e.path(),
+                    &e.path().join("que.json"),
+                    pacwiz::lab::SMALL_MAX,
+                )
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|j| j["question"].as_str().map(String::from))
+                .unwrap_or_default();
                 println!(
                     "{}  {}",
                     e.file_name().to_string_lossy(),
@@ -958,4 +967,19 @@ fn sandbox_launch() -> Result<ExitCode, String> {
 #[cfg(not(windows))]
 fn sandbox_launch() -> Result<ExitCode, String> {
     Err("__sandbox is the Windows sandbox launcher".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_two_dashes_everything_is_text() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let o = opts(&a(&["aye", "--json", "--", "--net", "-x"])).unwrap();
+        assert!(o.json && !o.net);
+        assert_eq!(o.rest, ["aye", "--net", "-x"]);
+        assert!(opts(&a(&["aye", "--net"])).unwrap().net);
+        assert!(opts(&a(&["aye", "-x"])).is_err());
+    }
 }

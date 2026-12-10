@@ -45,8 +45,10 @@ stopifnot(
   is.na(ns$sha256_of(f, which = function(x) "", native = FALSE)),
   ns$exe("pacwiz", windows = TRUE) == "pacwiz.exe"
 )
+# a system tool gives the same sum, or none when it is broken, never a wrong one
+same_or_none <- function(x) is.na(x) || identical(x, sum1)
 if (nzchar(Sys.which("sha256sum"))) {
-  stopifnot(identical(ns$sha256_of(f, native = FALSE), sum1))
+  stopifnot(same_or_none(ns$sha256_of(f, native = FALSE)))
 }
 if (.Platform$OS.type == "unix") {
   certutil <- file.path(tempdir(), "certutil")
@@ -57,17 +59,25 @@ if (.Platform$OS.type == "unix") {
   stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01cd"))
   # GNU sha256sum on a Windows path: a backslash before the sum
   gnu <- file.path(tempdir(), "sha256sum")
-  writeLines(c("#!/bin/sh", "printf '%s\\n' '\\ab01  C:\\x'"), gnu)  # printf: dash's echo reads \\a as a bell
+  # printf: dash's echo would read \\a as a bell
+  writeLines(c("#!/bin/sh", "printf '%s\\n' '\\ab01  C:\\x'"), gnu)
   Sys.chmod(gnu, "755")
   only <- function(x) if (x == "sha256sum") gnu else ""
   stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01"))
+  # a tool that prints an error, not a sum, gives no sum, and the next is
+  # tried (Strawberry Perl's shasum.bat without perl)
+  bad <- file.path(tempdir(), "shasum")
+  writeLines(c("#!/bin/sh", "echo \"Can't find perl on PATH\""), bad)
+  Sys.chmod(bad, "755")
+  two <- function(x) switch(x, shasum = bad, certutil = certutil, "")
+  stopifnot(identical(ns$sha256_of(f, two, native = FALSE), "ab01cd"))
   # and a tool that prints nothing gives no sum
   writeLines("#!/bin/sh", gnu)
   stopifnot(is.na(ns$sha256_of(f, only, native = FALSE)))
 }
 if (nzchar(Sys.which("shasum"))) {
   only <- function(x) if (x == "shasum") Sys.which(x) else ""
-  stopifnot(identical(ns$sha256_of(f, only, native = FALSE), sum1))
+  stopifnot(same_or_none(ns$sha256_of(f, only, native = FALSE)))
 }
 
 # never downloads without asking, unless allowed
@@ -132,6 +142,20 @@ stopifnot(identical(normalizePath(ns$core()),
                     normalizePath(file.path(fake, ns$exe("pacwiz")))))
 Sys.setenv(PATH = path)
 options(opc)
+
+# never one in the current folder or a relative PATH entry
+here <- file.path(tempdir(), "here")
+dir.create(here)
+file.create(file.path(here, ns$exe("pacwiz")))
+Sys.chmod(file.path(here, ns$exe("pacwiz")), "755")
+wd <- setwd(here)
+Sys.setenv(PATH = paste("", ".", "here", sep = .Platform$path.sep))
+stopifnot(identical(ns$on_path("pacwiz"), ""))
+Sys.setenv(PATH = paste(".", fake, sep = .Platform$path.sep))
+stopifnot(identical(normalizePath(ns$on_path("pacwiz")),
+                    normalizePath(file.path(fake, ns$exe("pacwiz")))))
+Sys.setenv(PATH = path)
+setwd(wd)
 
 # The client's side of each call, against a stand-in for the program (a
 # shell script, so not on Windows): arguments, input, output, exit codes.

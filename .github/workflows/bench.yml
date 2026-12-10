@@ -51,7 +51,12 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libuv1-dev libgdal-dev libgeos-dev libproj-dev libudunits2-dev libgit2-dev libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev libharfbuzz-dev libfribidi-dev
       - name: build pacwiz
         working-directory: core
-        run: cargo build --release
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacwiz-bin
+          path: core/target/release/pacwiz
+          if-no-files-found: error
       - name: R tools for the benchmark scripts
         run: Rscript -e 'install.packages(c("jsonlite", "remotes"))'
       - name: R peers (load time, size)
@@ -68,21 +73,74 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: against other tools (sandboxes, installers, update checks)
         run: python3 -I bench/tools.py core/target/release/pacwiz || echo "tools.py did not finish; BENCH.md says so"
+      - name: BENCH.md, without the accuracy section (the report job adds it)
+        run: |
+          Rscript bench/bench.R core/target/release/pacwiz
+          if [ -f bench/out/tools.md ]; then printf '\n' >> BENCH.md; cat bench/out/tools.md >> BENCH.md; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-part
+          path: |
+            BENCH.md
+            bench/out/
+
+  accuracy:
+    # The one job with OLLAMA_API_KEY: apart from base R, none of the packages, peers or tools the
+    # bench job installs run here, so none of them can read the key.
+    needs: bench
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the questions are about R's own data sets (mtcars, iris): base R, no packages
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacwiz-bin
+          path: ${{ runner.temp }}/bin
       - name: answer accuracy, pacwiz on Ollama's cloud (needs the OLLAMA_API_KEY secret)
         env:
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
-          PACWIZ_BIN: ${{ github.workspace }}/core/target/release/pacwiz
+          PACWIZ_BIN: ${{ runner.temp }}/bin/pacwiz
+          PACWIZ_NO_PROMPT: "1"
         run: |
           if [ -z "$OLLAMA_API_KEY" ]; then echo "no OLLAMA_API_KEY secret: accuracy not run"; exit 0; fi
+          chmod +x "$PACWIZ_BIN"
           cd bench/accuracy
           rm -f results-ci.jsonl
           python3 -I run.py --agents pw --out results-ci.jsonl
           python3 -I run.py --agents pw --files files2 --qs qs2.json --out results-ci.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accuracy
+          path: bench/accuracy/results-ci.jsonl
+          if-no-files-found: ignore
+
+  report:
+    # BENCH.md whole: the bench job's part, then the accuracy results with their uncertainty
+    # (summary.py reads the recorded results; no model is called). Runs when accuracy failed too.
+    needs: [bench, accuracy]
+    if: ${{ !cancelled() && needs.bench.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-part
+          path: .
+      - name: the accuracy results of this run, when there are any
+        if: ${{ needs.accuracy.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: accuracy
+          path: bench/accuracy
+        continue-on-error: true
       - name: BENCH.md
         run: |
-          Rscript bench/bench.R core/target/release/pacwiz
-          if [ -f bench/out/tools.md ]; then printf '\n' >> BENCH.md; cat bench/out/tools.md >> BENCH.md; fi
-          # the recorded accuracy results, with their uncertainty (no model is called)
           python3 -I bench/accuracy/summary.py > bench/out/accuracy.md && { printf '\n'; cat bench/out/accuracy.md; } >> BENCH.md
           cat BENCH.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

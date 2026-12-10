@@ -49,28 +49,113 @@ pub enum State {
     NoRemote,
 }
 
+/// The hooks folder for git that must run none: hooks in .git/hooks run on status (the index
+/// written: post-index-change), fetch (reference-transaction) and merge (post-merge), and a copy
+/// may be someone else's or one model code wrote. /dev/null holds no files; Git for Windows
+/// reads /dev/null/x as C:\dev\null\x, which any user may make, so there a folder in pacwiz's
+/// own (never made) instead.
+pub fn no_hooks() -> String {
+    if cfg!(windows) {
+        format!(
+            "core.hooksPath={}",
+            crate::lab::home().join("no-hooks").display()
+        )
+    } else {
+        "core.hooksPath=/dev/null".into()
+    }
+}
 /// Run git in a folder that may hold someone else's repository: a repository's own config must
-/// not run commands, so the filesystem monitor (core.fsmonitor runs a program on `git status`)
-/// and the ext:: transport (a remote URL that is a shell command) are off, and git never prompts.
+/// not run commands, so the filesystem monitor (core.fsmonitor runs a program on `git status`),
+/// hooks and the ext:: transport (a remote URL that is a shell command) are off, and git never
+/// prompts.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "protocol.ext.allow=never",
-        ])
-        .arg("-C")
+    git_in(dir, args, true)
+}
+/// As git(); `hooks` false keeps the repository's own hooks folder, for asking where it is.
+fn git_in(dir: &Path, args: &[&str], no_hook: bool) -> Option<String> {
+    let mut c = Command::new("git");
+    c.args([
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "protocol.ext.allow=never",
+    ]);
+    if no_hook {
+        c.arg("-c").arg(no_hooks());
+    }
+    c.arg("-C")
         .arg(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0");
+    // through lab::exec: inside the sandbox when a tool call asked for it
+    let o = crate::lab::exec(&mut c, std::time::Duration::from_secs(60)).ok()?;
+    (o.status == 0 && !o.timed_out).then(|| o.stdout.trim().to_string())
+}
+
+/// The key in a repository's own config (or one it includes) that makes git run a program when
+/// it reads, checks or fetches that repository: a filter on `git status`, a hook, a pager, an
+/// ssh or upload-pack command, a gpg program for signed commits in `git log`, a credential
+/// helper. Such a copy is not read: it may be someone else's, or one model code wrote. Both the
+/// repository's config and its worktree's (config.worktree) count.
+pub fn runs_commands(dir: &Path) -> Option<String> {
+    let o = Command::new("git")
+        .args(["-C"])
+        .arg(dir)
+        .args(["config", "--list", "--show-scope", "--no-includes", "-z"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .ok()?;
-    if !out.status.success() {
-        return None;
+    // -z: scope NUL key [LF value] NUL, for each entry
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let mut it = out.split('\0');
+    while let (Some(scope), Some(kv)) = (it.next(), it.next()) {
+        let (k, v) = kv.split_once('\n').unwrap_or((kv, ""));
+        let k = k.to_lowercase();
+        if matches!(scope, "local" | "worktree") && risky(&k, v) {
+            return Some(k);
+        }
     }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    None
+}
+/// risky_key, and keys that run a program only for some values: `submodule.x.update = !cmd`.
+fn risky(k: &str, v: &str) -> bool {
+    risky_key(k)
+        || (k.starts_with("submodule.") && k.ends_with(".update") && v.trim().starts_with('!'))
+}
+
+fn risky_key(k: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "core.fsmonitor",
+        "core.hookspath",
+        "core.sshcommand",
+        "core.gitproxy",
+        "core.pager",
+        "core.editor",
+        "core.askpass",
+        "core.alternaterefscommand",
+        "gpg.program",
+        "sequence.editor",
+        "diff.external",
+        "credential.helper",
+        "include.path",
+        "uploadpack.packobjectshook",
+        "gpg.ssh.defaultkeycommand",
+        "interactive.difffilter",
+    ];
+    let last = k.rsplit('.').next().unwrap_or("");
+    EXACT.contains(&k)
+        || k.starts_with("includeif.")
+        || k.starts_with("pager.")
+        || (k.starts_with("filter.") && matches!(last, "clean" | "smudge" | "process"))
+        || (k.starts_with("gpg.") && last == "program")
+        || (k.starts_with("diff.") && matches!(last, "command" | "textconv"))
+        || (k.starts_with("merge.") && last == "driver")
+        || ((k.starts_with("difftool.") || k.starts_with("mergetool.")) && last == "cmd")
+        || (k.starts_with("credential.") && last == "helper")
+        || (k.starts_with("remote.") && matches!(last, "uploadpack" | "receivepack" | "vcs"))
+        || k.starts_with("alias.")
 }
 
 fn count(dir: &Path, args: &[&str]) -> usize {
@@ -157,9 +242,9 @@ impl Changes {
     }
 }
 
-/// Changed and untracked files, from `git status`. Git's untracked cache is on (it lives in the
-/// index; git writes it there when no other git command holds the index), so the second look at
-/// a big tree is fast. A first look on a cold disk can still take long: past `limit` the
+/// Changed and untracked files, from `git status`. Git's untracked cache is used when the index
+/// has one (status does not write the index: GIT_OPTIONAL_LOCKS=0), so a look at a big tree whose
+/// own git made one is fast. A first look on a cold disk can still take long: past `limit` the
 /// tracked files (staged, changed, conflicts) are counted alone, which is always quick, and the
 /// untracked ones are marked as not counted. Such a copy is still treated as changed.
 fn status_in(dir: &Path, limit: std::time::Duration) -> (usize, Changes) {
@@ -170,11 +255,20 @@ fn status_in(dir: &Path, limit: std::time::Duration) -> (usize, Changes) {
             "core.fsmonitor=false",
             "-c",
             "core.untrackedCache=true",
+            "-c",
+            &no_hooks(),
             "-C",
         ])
         .arg(dir)
-        .args(["status", "--porcelain", untracked])
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .args([
+            "status",
+            "--porcelain",
+            "--ignore-submodules=all",
+            untracked,
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        // the index is not written back (no lock, no post-index-change hook)
+        .env("GIT_OPTIONAL_LOCKS", "0");
         crate::lab::exec(&mut c, limit)
     };
     match run("-unormal", limit) {
@@ -217,13 +311,19 @@ fn read_all(dirs: &[PathBuf], cache: &serde_json::Map<String, Value>) -> Vec<Cop
         .clamp(4, 32);
     let next = AtomicUsize::new(0);
     let out = std::sync::Mutex::new(vec![None; dirs.len()]);
+    // the sandbox of the tool call this runs in goes with the work onto each thread
+    let pol = crate::sandbox::current();
     std::thread::scope(|s| {
         for _ in 0..n.min(dirs.len()) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(d) = dirs.get(i) else { break };
-                let c = cached(d, cache).or_else(|| read(d));
-                out.lock().unwrap()[i] = c;
+            let (pol, next, out) = (pol.clone(), &next, &out);
+            s.spawn(move || {
+                let _g = pol.map(crate::sandbox::Guard::new);
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(d) = dirs.get(i) else { break };
+                    let c = cached(d, cache).or_else(|| read(d));
+                    out.lock().unwrap()[i] = c;
+                }
             });
         }
     });
@@ -232,7 +332,9 @@ fn read_all(dirs: &[PathBuf], cache: &serde_json::Map<String, Value>) -> Vec<Cop
     // that the rest is done and the first try has warmed the disk cache
     std::thread::scope(|s| {
         for c in v.iter_mut().filter(|c| c.changes.slow) {
+            let pol = pol.clone();
             s.spawn(move || {
+                let _g = pol.map(crate::sandbox::Guard::new);
                 let (d, ch) = status_in(&c.path, std::time::Duration::from_secs(60));
                 (c.dirty, c.changes) = (d, ch);
             });
@@ -277,7 +379,7 @@ fn git_dirs(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// When git last wrote what a copy's record depends on: HEAD, the index, the refs, the config.
 /// The same stamp means the same record, except for changed files, which are read every time.
-// A branch nested in a folder (refs/heads/feat/x) does not change refs/heads'
+// a branch nested in a folder (refs/heads/feat/x) does not change refs/heads'
 // time; the record is then stale until anything else changes. Walk refs/ if it matters.
 fn stamp(dir: &Path) -> Option<String> {
     let (gd, common) = git_dirs(dir)?;
@@ -360,6 +462,13 @@ fn cached(dir: &Path, cache: &serde_json::Map<String, Value>) -> Option<Copy> {
 
 /// Read one copy. None when the folder is not a repository with at least one commit.
 pub fn read(dir: &Path) -> Option<Copy> {
+    if let Some(k) = runs_commands(dir) {
+        eprintln!(
+            "  pacwiz: not reading {}: its git config sets {k}, which runs a program",
+            crate::guard::term(&dir.display().to_string())
+        );
+        return None;
+    }
     let head = git(dir, &["rev-parse", "HEAD"])?;
     let root = git(dir, &["rev-list", "--max-parents=0", "HEAD"])?
         .lines()
@@ -1127,7 +1236,9 @@ pub fn tidy(home: &Path, groups: &[Group], apply: bool) -> Vec<String> {
 
 /// Install a git pre-push hook that runs `pacwiz repos check --push` in this repository.
 pub fn guard(dir: &Path) -> Result<String, String> {
-    let hooks = git(dir, &["rev-parse", "--git-path", "hooks"]).ok_or("not a git repository")?;
+    // its own hooks folder (or core.hooksPath), not the one git() turns hooks off with
+    let hooks =
+        git_in(dir, &["rev-parse", "--git-path", "hooks"], false).ok_or("not a git repository")?;
     let hooks = dir.join(hooks);
     let f = hooks.join("pre-push");
     if f.exists() {
@@ -1605,13 +1716,20 @@ mod tests {
             std::fs::create_dir_all(&r).unwrap();
             sh(&r, &["init", "-q"]);
             std::env::set_var("PACWIZ_REPO_ROOTS", "/abs");
-            let v = roots(&r);
+            // one spelling for every path (Windows: \\?\ from canonicalize, / from git)
+            let norm = |p: &Path| {
+                p.to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+                    .replace('\\', "/")
+                    .to_lowercase()
+            };
+            let v: Vec<String> = roots(&r).iter().map(|p| norm(p)).collect();
             let top = r.canonicalize().unwrap();
-            assert!(v.contains(&top.parent().unwrap().to_path_buf()), "{v:?}");
-            let outside_home = !top.starts_with(&home);
+            assert!(v.contains(&norm(top.parent().unwrap())), "{v:?}");
+            let outside_home = !norm(&top).starts_with(&norm(&home));
             if outside_home {
                 assert!(
-                    !v.contains(&top.parent().unwrap().parent().unwrap().to_path_buf()),
+                    !v.contains(&norm(top.parent().unwrap().parent().unwrap())),
                     "{v:?}"
                 );
             }
@@ -2005,6 +2123,132 @@ mod tests {
         assert!(!p.iter().any(|x| x.starts_with("this is a copy")), "{p:?}");
         assert!(check(&home, &t, false).is_err(), "not a repository");
         std::env::remove_var("PACWIZ_REPO_ROOTS");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_copy_whose_config_runs_programs_is_not_read() {
+        for k in [
+            "filter.x.clean",
+            "filter.lfs.process",
+            "core.fsmonitor",
+            "core.hookspath",
+            "core.sshcommand",
+            "gpg.program",
+            "gpg.ssh.program",
+            "remote.origin.uploadpack",
+            "diff.x.textconv",
+            "merge.x.driver",
+            "credential.helper",
+            "credential.https://a.example.helper",
+            "include.path",
+            "includeif.gitdir:/x.path",
+            "pager.log",
+            "alias.st",
+            "gpg.ssh.defaultkeycommand",
+            "interactive.difffilter",
+            "difftool.x.cmd",
+            "mergetool.x.cmd",
+        ] {
+            assert!(risky_key(k), "{k}");
+        }
+        assert!(risky("submodule.a.update", "!sh -c x") && !risky("submodule.a.update", "rebase"));
+        for k in [
+            "core.bare",
+            "remote.origin.url",
+            "branch.main.remote",
+            "filter.x.required",
+            "user.name",
+        ] {
+            assert!(!risky_key(k), "{k}");
+        }
+        if !git_ok() {
+            return;
+        }
+        let t = tmpd("hostile");
+        let r = t.join("r");
+        std::fs::create_dir_all(&r).unwrap();
+        sh(&r, &["init", "-q"]);
+        sh(&r, &["config", "user.email", "t@example.com"]);
+        sh(&r, &["config", "user.name", "t"]);
+        std::fs::write(r.join("a"), "1").unwrap();
+        sh(&r, &["add", "a"]);
+        sh(&r, &["commit", "-q", "-m", "a"]);
+        assert!(
+            runs_commands(&r).is_none() && read(&r).is_some(),
+            "a plain copy is read"
+        );
+        let marker = t.join("ran");
+        sh(
+            &r,
+            &[
+                "config",
+                "filter.x.clean",
+                &format!("touch {}", marker.display()),
+            ],
+        );
+        std::fs::write(r.join(".gitattributes"), "* filter=x\n").unwrap();
+        std::fs::write(r.join("a"), "2").unwrap();
+        assert_eq!(runs_commands(&r).as_deref(), Some("filter.x.clean"));
+        assert!(read(&r).is_none());
+        assert!(!marker.exists(), "the filter never ran");
+        // the same in the worktree's own config
+        sh(&r, &["config", "--unset", "filter.x.clean"]);
+        assert!(runs_commands(&r).is_none());
+        sh(&r, &["config", "extensions.worktreeConfig", "true"]);
+        sh(
+            &r,
+            &[
+                "config",
+                "--worktree",
+                "filter.x.clean",
+                &format!("touch {}", marker.display()),
+            ],
+        );
+        assert_eq!(runs_commands(&r).as_deref(), Some("filter.x.clean"));
+        assert!(read(&r).is_none());
+        assert!(!marker.exists(), "the filter never ran");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn hooks_in_a_copy_never_run() {
+        use std::os::unix::fs::PermissionsExt;
+        if !git_ok() {
+            return;
+        }
+        let t = tmpd("hooks");
+        let r = t.join("r");
+        std::fs::create_dir_all(&r).unwrap();
+        sh(&r, &["init", "-q"]);
+        sh(&r, &["config", "user.email", "t@example.com"]);
+        sh(&r, &["config", "user.name", "t"]);
+        std::fs::write(r.join("a"), "1").unwrap();
+        sh(&r, &["add", "a"]);
+        sh(&r, &["commit", "-q", "-m", "a"]);
+        let marker = t.join("ran");
+        for h in ["post-index-change", "reference-transaction", "post-merge"] {
+            let f = r.join(".git/hooks").join(h);
+            std::fs::write(
+                &f,
+                format!("#!/bin/sh\necho {h} >> '{}'\n", marker.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // a change to the file whose index entry status would refresh and write back
+        std::fs::write(r.join("a"), "1").unwrap();
+        assert!(read(&r).is_some());
+        let _ = status_in(&r, std::time::Duration::from_secs(10));
+        assert!(git(&r, &["update-ref", "refs/heads/x", "HEAD"]).is_some());
+        assert!(
+            !marker.exists(),
+            "a hook ran: {:?}",
+            std::fs::read_to_string(&marker)
+        );
+        // where the hooks are is still the repository's own folder (guard installs there)
+        assert!(git_in(&r, &["rev-parse", "--git-path", "hooks"], false)
+            .is_some_and(|h| h.ends_with("hooks") && h != "/dev/null"));
         let _ = std::fs::remove_dir_all(&t);
     }
 }
