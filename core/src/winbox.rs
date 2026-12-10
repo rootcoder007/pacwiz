@@ -109,13 +109,16 @@ pub fn quote_batch(a: &OsStr) -> Result<Vec<u16>, String> {
 fn container_sid() -> Result<PSID, String> {
     let n = wide(OsStr::new(NAME));
     let mut sid: PSID = null_mut();
+    // one launch at a time: a second launch while the first is still creating the profile is
+    // told it exists, then fails to start its program (CreateProcess error 2) as the profile is
+    // not ready yet; that happened when launches started together on a machine without it
     // SAFETY: valid NUL-terminated strings and an out pointer; the SID lives for the process
-    unsafe {
-        if CreateAppContainerProfile(n.as_ptr(), n.as_ptr(), n.as_ptr(), null(), 0, &mut sid) < 0
-            && DeriveAppContainerSidFromAppContainerName(n.as_ptr(), &mut sid) < 0
-        {
-            return Err("cannot create or open the pacwiz AppContainer profile".into());
-        }
+    let ok = locked(|| unsafe {
+        CreateAppContainerProfile(n.as_ptr(), n.as_ptr(), n.as_ptr(), null(), 0, &mut sid) >= 0
+            || DeriveAppContainerSidFromAppContainerName(n.as_ptr(), &mut sid) >= 0
+    });
+    if !ok {
+        return Err("cannot create or open the pacwiz AppContainer profile".into());
     }
     Ok(sid)
 }
