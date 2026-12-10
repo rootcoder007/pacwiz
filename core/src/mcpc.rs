@@ -468,7 +468,7 @@ mod tests {
         assert!(s.wait(1, "x", Duration::from_secs(1)).is_err());
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
         // a line past LINE_MAX drops the server instead of growing without end
-        let mut s = sh("head -c 5000000 /dev/zero | tr '\\0' a; sleep 30");
+        let mut s = sh("dd if=/dev/zero bs=1000 count=5000 2>/dev/null | tr '\\0' a; sleep 30");
         let t = Instant::now();
         let e = s.wait(1, "x", Duration::from_secs(20)).unwrap_err();
         assert!(

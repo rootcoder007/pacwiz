@@ -1,23 +1,23 @@
 //! The Windows sandbox: an AppContainer, the isolation Windows gives Store apps. pacwiz starts
 //! itself as `pacwiz __sandbox POLICY -- PROGRAM ARGS...`; this launcher creates (or reuses) the
-//! pacwiz.sandbox AppContainer profile, grants it the folders the policy may write (and read access
-//! to the program's own install folder when that is inside your profile), and starts the program
-//! inside it, in a job that dies with the launcher. An AppContainer process cannot read your
+//! pacwiz.sandbox AppContainer profile, grants it the folders the policy may write for this launch
+//! (and read access to the program's own install folder when that is inside your profile), and
+//! starts the program inside it, in a job that dies with the launcher. An AppContainer process cannot read your
 //! profile, so credentials are out of reach without listing them; it has network only with the
 //! internetClient capability, given when the policy allows network.
 
 use serde_json::Value;
 use std::ffi::{c_void, OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, ProgressInvokeNever, SetEntriesInAclW,
     TreeSetNamedSecurityInfoW, ACCESS_MODE, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS,
-    NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID,
+    NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID,
     TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
@@ -32,7 +32,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     DDD_REMOVE_DEFINITION,
 };
 use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    GetStdHandle, SetConsoleCtrlHandler, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -41,10 +41,11 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, ReleaseMutex, ResumeThread, TerminateProcess,
+    InitializeProcThreadAttributeList, OpenProcess, ReleaseMutex, ResumeThread, TerminateProcess,
     UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
-    INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    INFINITE, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    STARTUPINFOW,
 };
 
 const NAME: &str = "pacwiz.sandbox";
@@ -141,6 +142,121 @@ fn grant(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
     let _ = std::fs::create_dir_all(crate::lab::home());
     let _ = std::fs::write(&book, format!("{done}{line}\n"));
     Ok(())
+}
+
+/// Write access for one launch: `--here`'s folder, the package folders that come with it, a lab
+/// outside pacwiz's labs folder. The container's SID is the same for every launch, so a grant left
+/// in place would let every later run write there, with or without --here. Each folder is listed
+/// with this launcher's process id in sandbox-held.txt before it is granted, and taken back when
+/// the launch ends (Drop: also on an error), unless another running launch holds it too; one
+/// listed by a launcher that is gone (killed on a time limit) is taken back by the next launch. A
+/// named mutex keeps launches from changing the list and the grants at once. A process id reused
+/// by another program keeps such a grant until that program ends too.
+struct Held {
+    sid: PSID,
+    mine: Vec<PathBuf>,
+}
+
+fn held_book() -> PathBuf {
+    crate::lab::home().join("sandbox-held.txt")
+}
+
+fn held_rows() -> Vec<(u32, PathBuf)> {
+    std::fs::read_to_string(held_book())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(p, d)| Some((p.parse().ok()?, PathBuf::from(d))))
+        .collect()
+}
+
+fn held_save(rows: &[(u32, PathBuf)]) {
+    let s: String = rows
+        .iter()
+        .map(|(p, d)| format!("{p}\t{}\n", d.display()))
+        .collect();
+    let _ = std::fs::create_dir_all(crate::lab::home());
+    let _ = std::fs::write(held_book(), s);
+}
+
+/// A process with this id is running.
+fn alive(pid: u32) -> bool {
+    // SAFETY: a handle opened here and closed here
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let w = WaitForSingleObject(h, 0);
+        CloseHandle(h);
+        w == WAIT_TIMEOUT
+    }
+}
+
+/// `f`, holding the mutex for the held list; without it (another launch hung for a minute) `f`
+/// runs anyway: taking a grant back must not wait on anything.
+fn locked<T>(f: impl FnOnce() -> T) -> T {
+    let name = wide(OsStr::new("Local\\pacwiz-sandbox-held"));
+    // SAFETY: a NUL-terminated name; the mutex is released only when this thread holds it
+    unsafe {
+        let m = CreateMutexW(null(), 0, name.as_ptr());
+        let got = !m.is_null()
+            && matches!(
+                WaitForSingleObject(m, 60_000),
+                WAIT_OBJECT_0 | WAIT_ABANDONED
+            );
+        let r = f();
+        if got {
+            ReleaseMutex(m);
+        }
+        if !m.is_null() {
+            CloseHandle(m);
+        }
+        r
+    }
+}
+
+impl Held {
+    fn take(sid: PSID, dirs: Vec<PathBuf>) -> Held {
+        let me = std::process::id();
+        locked(|| {
+            let (mut rows, dead): (Vec<_>, Vec<_>) = held_rows()
+                .into_iter()
+                .partition(|(p, _)| *p != me && alive(*p));
+            for (p, d) in dead {
+                let used = rows.iter().any(|(_, q)| *q == d) || dirs.contains(&d);
+                // one that cannot be taken back yet is tried again at the next launch
+                if !used && grant_tree(&d, sid, 0, REVOKE_ACCESS).is_err() && d.exists() {
+                    rows.push((p, d));
+                }
+            }
+            rows.extend(dirs.iter().map(|d| (me, d.clone())));
+            held_save(&rows);
+            for d in &dirs {
+                // as in grant(): the program then meets a plain "access denied" if it matters
+                if let Err(e) = grant_tree(d, sid, GENERIC_ALL, GRANT_ACCESS) {
+                    eprintln!("  note: sandbox access for {e}");
+                }
+            }
+        });
+        Held { sid, mine: dirs }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let me = std::process::id();
+        locked(|| {
+            let mut rows: Vec<_> = held_rows().into_iter().filter(|(p, _)| *p != me).collect();
+            for d in &self.mine {
+                let used = rows.iter().any(|(p, q)| q == d && alive(*p));
+                if !used && grant_tree(d, self.sid, 0, REVOKE_ACCESS).is_err() && d.exists() {
+                    rows.push((me, d.clone()));
+                }
+            }
+            held_save(&rows);
+        });
+    }
 }
 
 /// Refuse the container `mask` on `path` and everything under it: for a hidden or read-only
@@ -248,11 +364,38 @@ fn resolve(prog: &OsStr) -> PathBuf {
     p
 }
 
+/// What the launcher reads of the environment; tests pass their own.
+type Env<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
+
+fn sys_env(v: &str) -> Option<PathBuf> {
+    std::env::var_os(v)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Only a drive, folders and names: no `..` or `.` left to resolve.
+fn plain(p: &Path) -> bool {
+    p.components().all(|c| match c {
+        Component::Prefix(x) => matches!(x.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+        Component::RootDir | Component::Normal(_) => true,
+        _ => false,
+    })
+}
+
 /// The folder a program is installed in, when an app container cannot already read it: two
-/// levels above the program, never a drive root or a profile root (home, AppData, Local,
-/// Roaming, Programs, .cargo). Windows and Program Files are readable by every app container.
-fn install_dir(exe: &Path) -> Option<PathBuf> {
-    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+/// levels above the program. Never a drive root or one that is or holds a profile root (home,
+/// AppData, Local, Roaming, Programs, .cargo, scoop, go), nor one that is, holds or lies inside a
+/// folder in `keep_out` (pacwiz's folder, the hidden paths): the read grant stays for every later
+/// run. A program inside a folder the container may write gets nothing: it can reach that folder
+/// already, and two levels up from a lab is pacwiz's own folder. Windows and Program Files are
+/// readable by every app container.
+fn install_dir(exe: &Path, env: Env, writes: &[PathBuf], keep_out: &[PathBuf]) -> Option<PathBuf> {
+    use crate::sandbox::under;
+    // where it really is: a link or a `..` must not move the walk up somewhere else
+    let exe = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
+    if !plain(&exe) {
+        return None;
+    }
     let open: Vec<PathBuf> = [
         "SystemRoot",
         "ProgramFiles",
@@ -262,7 +405,7 @@ fn install_dir(exe: &Path) -> Option<PathBuf> {
     .iter()
     .filter_map(|v| env(v))
     .collect();
-    if open.iter().any(|o| exe.starts_with(o)) {
+    if open.iter().chain(writes).any(|o| under(&exe, o)) {
         return None;
     }
     let mut stops: Vec<PathBuf> = vec![];
@@ -285,7 +428,7 @@ fn install_dir(exe: &Path) -> Option<PathBuf> {
             });
         }
     }
-    let stop = |p: &Path| p.parent().is_none() || stops.iter().any(|s| s == p);
+    let stop = |p: &Path| p.parent().is_none() || stops.iter().any(|s| under(s, p));
     let mut d = exe.parent()?.to_path_buf();
     for _ in 0..2 {
         match d.parent() {
@@ -293,17 +436,62 @@ fn install_dir(exe: &Path) -> Option<PathBuf> {
             _ => break,
         }
     }
-    (!stop(&d)).then_some(d)
+    let bad = stop(&d) || keep_out.iter().any(|k| under(&d, k) || under(k, &d));
+    (!bad).then_some(d)
 }
 
 /// A Python virtual environment's launcher runs the interpreter named by `home` in pyvenv.cfg.
-fn venv_base(exe: &Path) -> Option<PathBuf> {
+/// The venv is in the lab, where model code can rewrite that file, so `home` counts only where a
+/// Python installer puts interpreters (base_ok).
+fn venv_base(exe: &Path, env: Env) -> Option<PathBuf> {
     let cfg = exe.parent()?.parent()?.join("pyvenv.cfg");
     let s = std::fs::read_to_string(cfg).ok()?;
-    s.lines()
+    let py = s
+        .lines()
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == "home")
-        .map(|(_, v)| PathBuf::from(v.trim()).join("python.exe"))
+        .map(|(_, v)| PathBuf::from(v.trim()).join("python.exe"))?;
+    base_ok(&py, env).then_some(py)
+}
+
+/// Folders Python installers put interpreters in: python.org's (Program Files, or Programs\Python
+/// for one user), uv's, pyenv-win's and conda's.
+fn python_roots(env: Env) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "UV_PYTHON_INSTALL_DIR",
+    ]
+    .iter()
+    .filter_map(|k| env(k))
+    .collect();
+    v.extend(env("LOCALAPPDATA").map(|l| l.join("Programs").join("Python")));
+    if let Some(a) = env("APPDATA") {
+        v.push(a.join("uv").join("python"));
+        v.push(a.join("uv").join("data").join("python"));
+    }
+    v.extend(env("PYENV_HOME").map(|p| p.join("versions")));
+    if let Some(h) = env("USERPROFILE") {
+        v.push(h.join(".pyenv").join("pyenv-win").join("versions"));
+        for c in ["miniconda3", "anaconda3", "miniforge3"] {
+            v.push(h.join(c));
+        }
+    }
+    v
+}
+
+/// A venv's base interpreter may be granted: a path on a local drive (a share, \\host\x, would
+/// be reached by canonicalize, and with it the user's NTLM hash), with no `..`, inside a Python
+/// installer's folder where it really is (a junction there pointing elsewhere does not count).
+fn base_ok(py: &Path, env: Env) -> bool {
+    let local = matches!(py.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
+    local
+        && plain(py)
+        && python_roots(env)
+            .iter()
+            .any(|r| crate::sandbox::under(py, r))
 }
 
 /// R's home: the folder above the program that holds library\base (bin\Rscript.exe or
@@ -433,9 +621,25 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
                 .collect()
         })
         .unwrap_or_default();
-    for w in writes.iter().filter(|w| w.exists()) {
-        grant(w, sid, GENERIC_ALL)?;
+    let labs = crate::lab::home().join("labs");
+    // never the real %TEMP%: the container's is the lab's (below), and a grant there would open
+    // every program's temporary files
+    let tmp = std::env::temp_dir();
+    let writes: Vec<PathBuf> = writes
+        .into_iter()
+        .filter(|w| !crate::sandbox::under(&tmp, w))
+        .collect();
+    // a lab in pacwiz's labs folder keeps its grant (recorded: granting a big tree again at every
+    // launch is slow); every other write folder is granted for this launch only (Held)
+    let mut once = vec![];
+    for (i, w) in writes.iter().enumerate().filter(|(_, w)| w.exists()) {
+        if i == 0 && crate::sandbox::under(w, &labs) {
+            grant(w, sid, GENERIC_ALL)?;
+        } else {
+            once.push(w.clone());
+        }
     }
+    let _held = Held::take(sid, once);
     // hidden and read-only folders matter only inside a writable one: elsewhere the container
     // has no access to begin with
     let list = |k: &str| -> Vec<PathBuf> {
@@ -450,7 +654,6 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
     };
     // names compared as Windows does, without regard to case; never a deny in the labs folder,
     // where it would stay on a lab for good
-    let labs = crate::lab::home().join("labs");
     let inside = |p: &PathBuf| {
         p.exists()
             && !crate::sandbox::under(p, &labs)
@@ -473,8 +676,11 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         }
     }
     let mut exe = resolve(prog);
-    for e in std::iter::once(exe.clone()).chain(venv_base(&exe)) {
-        if let Some(d) = install_dir(&e) {
+    // never pacwiz's folder or a hidden path, even to read: such a grant stays for good
+    let mut keep_out = list("hide");
+    keep_out.push(crate::lab::home());
+    for e in std::iter::once(exe.clone()).chain(venv_base(&exe, &sys_env)) {
+        if let Some(d) = install_dir(&e, &sys_env, &writes, &keep_out) {
             grant(&d, sid, READ_EXECUTE)?;
         }
     }
@@ -641,6 +847,9 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
                 GetLastError()
             ));
         }
+        // Ctrl+C reaches the program, which ends; the launcher waits for it, so this launch's
+        // grants are taken back (set only now: a child inherits the setting)
+        SetConsoleCtrlHandler(None, 1);
         // the program (and anything it starts) dies when this launcher does; if the job cannot
         // be made so, the program never runs: it would outlive pacwiz (CWE-252)
         let job: HANDLE = CreateJobObjectW(null(), null());
@@ -704,6 +913,88 @@ mod tests {
             assert_eq!(l.swap(Path::new(p)), PathBuf::from(p), "{p}");
         }
         std::mem::forget(l); // no letter was defined: nothing to remove
+    }
+
+    const VARS: &[(&str, &str)] = &[
+        ("USERPROFILE", "C:\\Users\\u"),
+        ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+        ("APPDATA", "C:\\Users\\u\\AppData\\Roaming"),
+        ("ProgramFiles", "C:\\Program Files"),
+        ("SystemRoot", "C:\\Windows"),
+    ];
+
+    fn env(k: &str) -> Option<PathBuf> {
+        VARS.iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| PathBuf::from(v))
+    }
+
+    /// pyvenv.cfg is the lab's, so model code writes its `home`: only an installer's folder counts
+    #[test]
+    fn a_venv_base_counts_only_in_a_python_installers_folder() {
+        for ok in [
+            "C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+            "c:\\users\\U\\appdata\\local\\programs\\python\\Python312\\python.exe",
+            "C:\\Program Files\\Python312\\python.exe",
+            "C:\\Users\\u\\miniconda3\\envs\\x\\python.exe",
+            "C:\\Users\\u\\AppData\\Roaming\\uv\\python\\cpython-3.12\\python.exe",
+        ] {
+            assert!(base_ok(Path::new(ok), &env), "{ok}");
+        }
+        for bad in [
+            "C:\\Users\\u\\.ssh\\python.exe",
+            "C:\\Users\\u\\AppData\\Roaming\\pacwiz\\python.exe",
+            "C:\\Users\\u\\python.exe",
+            "C:\\Users\\python.exe",
+            "C:\\Program Files\\..\\Users\\u\\.ssh\\python.exe",
+            "C:\\Users\\u\\AppData\\Local\\Programs\\Python\\..\\..\\python.exe",
+            "\\\\host\\share\\Program Files\\python.exe",
+            "python.exe",
+        ] {
+            assert!(!base_ok(Path::new(bad), &env), "{bad}");
+        }
+    }
+
+    #[test]
+    fn install_dirs_never_open_home_pacwiz_or_hidden_folders() {
+        let pz = PathBuf::from("C:\\Users\\u\\AppData\\Roaming\\pacwiz");
+        let keep = vec![
+            pz.clone(),
+            PathBuf::from("C:\\Users\\u\\.ssh"),
+            PathBuf::from("C:\\Users\\u\\work\\.secret"),
+        ];
+        let writes = vec![pz.join("labs").join("1"), PathBuf::from("Q:\\proj")];
+        let d = |e: &str| install_dir(Path::new(e), &env, &writes, &keep);
+        assert_eq!(
+            d("C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"),
+            Some(PathBuf::from(
+                "C:\\Users\\u\\AppData\\Local\\Programs\\Python"
+            ))
+        );
+        assert_eq!(
+            d("Q:\\apps\\R\\4.4\\bin\\R.exe"),
+            Some(PathBuf::from("Q:\\apps\\R"))
+        );
+        for bad in [
+            // the home folder, or what holds it
+            "C:\\Users\\u\\python.exe",
+            "C:\\Users\\python.exe",
+            // a hidden path, inside one, or holding one
+            "C:\\Users\\u\\.ssh\\keys\\x.exe",
+            "C:\\Users\\u\\.ssh\\a\\b\\c\\x.exe",
+            "C:\\Users\\u\\work\\tool\\x.exe",
+            // pacwiz's folder, and a lab (writable already: nothing above it)
+            "C:\\Users\\u\\AppData\\Roaming\\pacwiz\\tools\\bin\\x.exe",
+            "C:\\Users\\u\\AppData\\Roaming\\pacwiz\\labs\\1\\.venv\\Scripts\\python.exe",
+            "Q:\\proj\\bin\\tool.exe",
+            // profile roots, a drive root, a `..`, what every container reads
+            "C:\\Users\\u\\AppData\\Local\\x.exe",
+            "C:\\x.exe",
+            "C:\\Users\\u\\..\\v\\a\\b\\x.exe",
+            "C:\\Program Files\\Git\\bin\\git.exe",
+        ] {
+            assert_eq!(d(bad), None, "{bad}");
+        }
     }
 
     #[test]

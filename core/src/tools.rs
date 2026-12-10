@@ -118,6 +118,10 @@ fn call_raw(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         }
         text.push_str(&format!("\n[pacwiz: blocked {}: not among the sites this code may reach. If one is needed, call permission with what=host and that host, and say why.]", blocked.join(", ")));
     }
+    let packed = crate::egress::take_packed();
+    if !packed.is_empty() {
+        text.push_str(&format!("\n[pacwiz: {} sent a compressed reply to a request that carried a key, so the reply was not passed on (pacwiz must read replies to keep the key out of them). Ask for an uncompressed reply, e.g. the header Accept-Encoding: identity, or no compression option in your HTTP library.]", packed.join(", ")));
+    }
     let clear = crate::egress::take_clear();
     if !clear.is_empty() {
         text.push_str(&format!("\n[pacwiz: a request to {} used plain http, so it went without the real key: keys go only over https. Use https:// for that site.]", clear.join(", ")));

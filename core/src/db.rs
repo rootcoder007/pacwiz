@@ -161,21 +161,45 @@ def show(cur):
 import urllib.parse as up
 U = up.urlparse(T)
 import re as _re
-def code_only(sql, names=False):
-    """The SQL with comments and quoted text blanked (T-SQL and standard quoting: no backslash
-    escapes), so what is left is what runs. With names, quoted identifiers ("x", `x`, [x]) are
-    kept, unquoted: select "dblink_exec"(...) calls dblink_exec all the same."""
+def code_only(sql, names=False, esc=None):
+    """The SQL with comments and quoted text blanked, so what is left is what runs. With names,
+    quoted identifiers ("x", `x`, [x]) are kept, unquoted: select "dblink_exec"(...) calls
+    dblink_exec all the same. esc None: T-SQL and standard quoting, no backslash escapes. "e":
+    PostgreSQL and DuckDB (backslash escapes in E'...', $tag$...$tag$ strings, no [x]). "mysql":
+    backslash escapes in every string, # comments, -- only before a space, /*! ... */ runs.
+    "oracle": q'[...]' strings."""
     out, i, n = [], 0, len(sql)
+    word = lambda k: k >= 0 and (sql[k].isalnum() or sql[k] in "_$")
+    quotes = {None: "'\"[`", "e": "'\"", "mysql": "'\"`", "oracle": "'\"[`"}[esc]
     while i < n:
-        if sql.startswith("--", i):
+        if sql.startswith("--", i) and not (esc == "mysql" and i + 2 < n and not sql[i + 2].isspace()):
             j = sql.find("\n", i); i = n if j < 0 else j; out.append(" "); continue
+        if esc == "mysql" and sql[i] == '#':
+            j = sql.find("\n", i); i = n if j < 0 else j; out.append(" "); continue
+        if esc == "mysql" and sql.startswith(("/*!", "/*M!"), i):
+            # MySQL and MariaDB run what is inside
+            i = sql.index("!", i) + 1; out.append(" "); continue
         if sql.startswith("/*", i):
             j = sql.find("*/", i + 2); i = n if j < 0 else j + 2; out.append(" "); continue
         c = sql[i]
-        if c in "'\"[`":
+        if esc == "e" and c == "$" and not word(i - 1):
+            m = _re.match(r"\$([a-z_][a-z0-9_]*)?\$", sql[i:], _re.I)
+            if m:
+                j = sql.find(m.group(0), i + len(m.group(0)))
+                i = n if j < 0 else j + len(m.group(0)); out.append(" x "); continue
+        if esc == "oracle" and c in "qQ" and sql[i + 1:i + 2] == "'" and i + 2 < n and not word(i - 1):
+            d = sql[i + 2]
+            j = sql.find({"[": "]", "(": ")", "{": "}", "<": ">"}.get(d, d) + "'", i + 3)
+            # the q stays a word, as in the plain reading
+            i = n if j < 0 else j + 2; out.append(f" {c} x "); continue
+        if c in quotes:
             close = "]" if c == "[" else c
+            bs = (esc == "mysql" and c in "'\"") or (esc == "e" and c == "'" and i > 0
+                                                    and sql[i - 1] in "eE" and not word(i - 2))
             j = i + 1
             while j < n:
+                if bs and sql[j] == "\\":
+                    j += 2; continue
                 if sql[j] == close:
                     if j + 1 < n and sql[j + 1] == close:
                         j += 2; continue
@@ -190,7 +214,19 @@ def one_read(sql, kind, duck=False):
     """Refuse what could write or run more than one statement; the transaction is read-only
     where the database has that, and rolled back everywhere. duck: DuckDB runs it (its own
     files, data files, or PostgreSQL and MySQL through its extensions)."""
-    words = code_only(sql).lower().split()
+    # U&"d\0062link_exec" names dblink_exec in escapes no scan here reads
+    if _re.search(r'u&"', sql, _re.I):
+        raise SystemExit('this tool reads: U&"..." names are not taken; write the name plainly')
+    esc = "e" if duck else {"postgres": "e", "mysql": "mysql", "oracle": "oracle"}.get(kind)
+    def code_only_(s, names=False):
+        return code_only(s, names, esc)
+    # fail closed: when this database's quoting and the plain reading see different names, one of
+    # them hides something (E'\'', a backslash in a MySQL string, $$'$$)
+    if esc and any(set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only(sql, nm).lower()))
+                   != set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only_(sql, nm).lower())) for nm in (False, True)):
+        raise SystemExit("this tool reads: this SQL reads two ways (backslash escapes, $$ or q'' strings, "
+                         "comments with # or /*!); write quotes in strings doubled ('it''s') instead")
+    words = code_only_(sql).lower().split()
     first = words[0] if words else ""
     starts = ["select", "with", "values", "table", "show", "explain", "describe", "desc"]
     if duck:
@@ -208,10 +244,10 @@ def one_read(sql, kind, duck=False):
             raise SystemExit("this tool reads: EXPLAIN ANALYZE runs the statement; EXPLAIN alone")
         bad = {"copy", "export", "import", "attach", "detach", "install", "load", "pragma", "set",
                "reset", "call", "checkpoint"}
-        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only(sql).lower())))
+        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only_(sql).lower())))
         if hit:
             raise SystemExit(f"this tool reads: {', '.join(hit)} can write or change DuckDB itself")
-    names = set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only(sql, names=True).lower()))
+    names = set(_re.findall(r"[a-z_][a-z0-9_$]*", code_only_(sql, names=True).lower()))
     doors = {
         "postgres": {"dblink", "dblink_exec", "dblink_connect", "dblink_connect_u", "dblink_send_query",
                      "lo_export", "lo_import", "lo_unlink", "lo_put", "lo_create", "lo_creat", "lo_from_bytea",
@@ -238,8 +274,8 @@ def one_read(sql, kind, duck=False):
                "truncate", "grant", "revoke", "deny", "backup", "restore", "dbcc", "bulk", "openrowset",
                "opendatasource", "openquery", "shutdown", "kill", "reconfigure", "commit", "rollback",
                "begin", "save", "waitfor", "use", "set", "declare", "go", "readtext", "writetext", "updatetext"}
-        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only(sql).lower())))
-        if hit or _re.search(r"\bxp_|\bsp_", code_only(sql, names=True), _re.I):
+        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only_(sql).lower())))
+        if hit or _re.search(r"\bxp_|\bsp_", code_only_(sql, names=True), _re.I):
             raise SystemExit(f"this tool reads: {', '.join(hit) or 'xp_/sp_ procedures'} can write or run other statements")
 "#;
 
@@ -694,6 +730,18 @@ assert refused('select pg_catalog."lo_export"(1, \'/tmp/x\')', "postgres")
 assert refused("select `sys_exec`('id')", "mysql")
 assert refused('select "UTL_HTTP".request(\'http://x\') from dual', "oracle")
 assert not refused("select 'dblink_exec' as s", "postgres"), "a string is text"
+# backslash escapes, other quoting and comments hide nothing
+assert refused("select E'\\'', dblink_exec('h','drop table t'), ''", "postgres")
+assert refused("select '\\'', load_file('/etc/passwd'), ''", "mysql")
+assert refused('select U&"d\\0062link_exec"(\'h\',\'x\')', "postgres")
+assert refused("select $$'$$, dblink_exec('h','x'), $$'$$", "postgres")
+assert refused("select a[']'], dblink_exec('h','x'), ''", "postgres")
+assert refused("select 1 --x, load_file('/etc/passwd')", "mysql")
+assert refused("select 1 /*! , load_file('/etc/passwd') */", "mysql")
+assert refused("select 1 #'\n, load_file('/x'), '", "mysql")
+assert refused("select q'[']', utl_http.request('x'), '' from dual", "oracle")
+for q, k in [("select E'a\\tb' as s", "postgres"), ("select 'it''s'", "mysql"), ("select q'[a]' from dual", "oracle"), ("select 1 -- note", "mysql"), ("select price$ from t", "postgres")]:
+    assert not refused(q, k), (k, q)
 # DuckDB: its extensions' raw SQL, statements that write or reconfigure, and its own reads
 for k in ("duckdb", "file", "postgres", "mysql"):
     def r(q): 

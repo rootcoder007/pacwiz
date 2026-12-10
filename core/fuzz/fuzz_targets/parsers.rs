@@ -59,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = pacwiz::licenses::dated(s);
 
     // databases: the arguments reach Python as one JSON line of literals, never as code
-    if let Ok(c) = pacwiz::db::code("t.sqlite", "query", s, &pacwiz::db::Via::Driver) {
+    if let Ok(c) = pacwiz::db::code("t.sqlite", "query", s, &pacwiz::db::Via::Driver, "") {
         let first = c.lines().next().unwrap_or("");
         assert!(first.starts_with("T, A, X, KIND = \"t.sqlite\", \"query\", \""), "{first}");
     }
