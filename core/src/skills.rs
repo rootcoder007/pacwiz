@@ -207,6 +207,14 @@ pub fn parse_source(spec: &str) -> Result<(String, String, Option<String>), Stri
     ))
 }
 
+/// Is `p`, with every link followed, inside `root`?
+fn within(p: &Path, root: &Path) -> bool {
+    p.canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .is_some_and(|(p, r)| p.starts_with(r))
+}
+
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for e in fs::read_dir(from)?.flatten() {
@@ -270,31 +278,48 @@ fn tarball(url: &str, rf: Option<&str>, to: &Path) -> Result<(), String> {
 /// Returns the names installed. Each gets a SOURCE file saying where it came from.
 pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
     let (url, sub, rf) = parse_source(spec)?;
-    let tmp = std::env::temp_dir().join(format!("pacwiz-skill-{}", crate::lab::now_id()));
+    // a folder of its own (no one else can make or change it), the repository inside
+    let root = crate::sys::private_temp_dir("pacwiz-skill").map_err(|e| e.to_string())?;
+    let tmp = root.join("src");
+    let result = add_from(home, spec, &url, &sub, rf.as_deref(), &tmp);
+    let _ = fs::remove_dir_all(&root);
+    result
+}
+
+fn add_from(
+    home: &Path,
+    spec: &str,
+    url: &str,
+    sub: &str,
+    rf: Option<&str>,
+    tmp: &Path,
+) -> Result<Vec<String>, String> {
     if crate::prov::on_path("git") {
         let mut c = Command::new("git");
         c.args(["clone", "--quiet", "--depth", "1"]);
-        if let Some(r) = &rf {
+        if let Some(r) = rf {
             c.args(["--branch", r]);
         }
         let st = c
-            .arg(&url)
-            .arg(&tmp)
+            .arg("--")
+            .arg(url)
+            .arg(tmp)
             .env("GIT_TERMINAL_PROMPT", "0")
             .status()
             .map_err(|e| format!("cannot run git: {e}"))?;
         if !st.success() {
-            let _ = fs::remove_dir_all(&tmp);
             return Err(format!("git clone {url} failed"));
         }
     } else {
         // no git: GitHub serves every repository as an archive
-        tarball(&url, rf.as_deref(), &tmp).map_err(|e| {
-            let _ = fs::remove_dir_all(&tmp);
-            format!("{e} (or install git: pacwiz add git)")
-        })?;
+        tarball(url, rf, tmp).map_err(|e| format!("{e} (or install git: pacwiz add git)"))?;
     }
-    let base = tmp.join(&sub);
+    let base = tmp.join(sub);
+    // the path asked for stays inside what was fetched, even when the repository links it out
+    let inside = within(&base, tmp);
+    if !inside {
+        return Err(format!("{sub:?} is not a folder inside {url}"));
+    }
     let mut files = vec![];
     find_skill_files(&base, 0, &mut files);
     let dest = home.join("skills");
@@ -334,7 +359,7 @@ pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
         // the exact commit it came from, so what was checked is what stays
         let commit = std::process::Command::new("git")
             .args(["-C"])
-            .arg(&tmp)
+            .arg(tmp)
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()
@@ -344,7 +369,6 @@ pub fn add(home: &Path, spec: &str) -> Result<Vec<String>, String> {
         let _ = fs::write(to.join("SOURCE"), format!("{spec}\n{url}\n{commit}\n"));
         names.push(name);
     }
-    let _ = fs::remove_dir_all(&tmp);
     if names.is_empty() {
         return Err(format!("no SKILL.md found in {spec}"));
     }
@@ -426,5 +450,29 @@ mod tests {
         remove(&home, "demo").unwrap();
         assert!(!d.exists());
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn fetched_skills_stay_in_their_own_folder() {
+        let root = crate::sys::private_temp_dir("pacwiz-test-within").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = fs::metadata(&root).unwrap().permissions().mode();
+            assert_eq!(m & 0o777, 0o700, "{m:o}");
+        }
+        fs::create_dir_all(root.join("src/a")).unwrap();
+        assert!(within(&root.join("src/a"), &root.join("src")));
+        assert!(within(&root.join("src"), &root.join("src")));
+        assert!(!within(&root.join("src/missing"), &root.join("src")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(std::env::temp_dir(), root.join("src/out")).unwrap();
+            assert!(
+                !within(&root.join("src/out"), &root.join("src")),
+                "a link out of the tree"
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

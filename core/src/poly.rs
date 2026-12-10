@@ -245,7 +245,16 @@ fn py_dir(lab: &Lab) -> PathBuf {
 
 /// Is this Python module importable in the lab's environment?
 pub fn has_py(lab: &Lab, module: &str) -> bool {
-    py_exe(lab).exists()
+    // a module name only: it goes into Python code
+    let name_ok = !module.is_empty()
+        && module.split('.').all(|p| {
+            p.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    name_ok
+        && py_exe(lab).exists()
         && Command::new(py_exe(lab))
             .args(["-c", &format!("import {module}")])
             .stdout(std::process::Stdio::null())

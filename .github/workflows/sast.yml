@@ -79,4 +79,4 @@ jobs:
         working-directory: tools/flowr
         run: npm ci --no-audit --no-fund
       - name: flowR's linter over the R code
-        run: python3 -I tools/flowr/lint.py tools/flowr r/R
+        run: python3 -I tools/flowr/lint.py tools/flowr r/R bench bench/accuracy

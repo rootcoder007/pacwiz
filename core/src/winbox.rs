@@ -85,6 +85,25 @@ pub fn quote(a: &OsStr) -> Vec<u16> {
     out
 }
 
+/// One argument for a batch file: always in double quotes, inside which cmd.exe takes & | < > ^ ( )
+/// as text; refused when it holds what cmd.exe still reads there (% and ! expand, a quote ends
+/// the quoting, a line break ends the command), for which there is no escape that always holds.
+pub fn quote_batch(a: &OsStr) -> Result<Vec<u16>, String> {
+    let s = a.to_string_lossy();
+    if s.chars().any(|c| "%!\"".contains(c) || c.is_control()) {
+        return Err(format!(
+            "{s:?} cannot be passed safely to a .bat or .cmd program (cmd.exe would read it)"
+        ));
+    }
+    let mut out = vec![b'"' as u16];
+    out.extend(a.encode_wide());
+    // a trailing backslash would escape the closing quote for the C runtime
+    let trailing = out.iter().rev().take_while(|&&c| c == b'\\' as u16).count();
+    out.extend(std::iter::repeat_n(b'\\' as u16, trailing));
+    out.push(b'"' as u16);
+    Ok(out)
+}
+
 fn container_sid() -> Result<PSID, String> {
     let n = wide(OsStr::new(NAME));
     let mut sid: PSID = null_mut();
@@ -503,9 +522,18 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         _ => None,
     };
     let mut line: Vec<u16> = quote(exe.as_os_str());
+    // a .bat or .cmd runs through cmd.exe, which reads & | < > ^ % and more in its arguments
+    // (CWE-78, as CVE-2024-24576 in Rust's own std): such arguments are refused, the rest quoted
+    let batch = exe
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("bat") || x.eq_ignore_ascii_case("cmd"));
     for a in &args {
         line.push(b' ' as u16);
-        line.extend(quote(a));
+        if batch {
+            line.extend(quote_batch(a)?);
+        } else {
+            line.extend(quote(a));
+        }
     }
     line.push(0);
     // SAFETY: the attribute list is sized by the first call, lives until after CreateProcessW,
@@ -593,5 +621,18 @@ mod tests {
         assert_eq!(q(""), "\"\"");
         assert_eq!(q("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(q("C:\\dir with space\\"), "\"C:\\dir with space\\\\\"");
+    }
+
+    #[test]
+    fn batch_arguments_never_reach_cmd_exe_as_syntax() {
+        let b = |s: &str| quote_batch(OsStr::new(s)).map(|v| String::from_utf16(&v).unwrap());
+        assert_eq!(b("install"), Ok("\"install\"".into()));
+        assert_eq!(b("a b"), Ok("\"a b\"".into()));
+        assert_eq!(b("C:\\x\\"), Ok("\"C:\\x\\\\\"".into()));
+        // in quotes these are text: one argument, not a second command
+        assert_eq!(b("a&calc|x<y>z^(w)"), Ok("\"a&calc|x<y>z^(w)\"".into()));
+        for bad in ["%PATH%", "a%b", "!x!", "a\"b", "a\nb", "a\rb"] {
+            assert!(b(bad).is_err(), "{bad}");
+        }
     }
 }
