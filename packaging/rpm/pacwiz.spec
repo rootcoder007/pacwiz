@@ -7,8 +7,8 @@ Summary:        AI package manager and research agent
 License:        Apache-2.0 OR BSD-3-Clause OR MIT
 URL:            https://pacwiz.crimlab.dev
 Source0:        https://github.com/rootcoder007/pacwiz/releases/download/v%{version}/pacwiz-%{version}-vendored.tar.gz
-BuildRequires:  cargo >= 1.88
-BuildRequires:  rust >= 1.88
+BuildRequires:  cargo >= 1.89
+BuildRequires:  rust >= 1.89
 BuildRequires:  gcc
 
 %description

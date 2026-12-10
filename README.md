@@ -21,7 +21,7 @@
 [![CI](https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/ci.yml)
 [![Platforms](https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/platforms.yml)
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
-[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-b7410e)](core/Cargo.toml)
+[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-b7410e)](core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
 [![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](#licence)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
@@ -76,11 +76,11 @@ Work done in a copy that is behind can undo, on push, work already on GitHub; wo
 | | |
 |---|---|
 | **Systems** | Linux (x86_64, aarch64; glibc or musl), macOS (Apple silicon, Intel), Windows (x86_64, arm64): ready-built. FreeBSD, OpenBSD and NetBSD: built from source by the installer (CI builds and tests all three). |
-| **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 6.2 and later (Landlock and seccomp). On Linux, pacwiz uses bubblewrap when it is installed, and needs it for model code to reach the sites in your `hosts` setting or on an older kernel. With no working sandbox, model code does not run (`PACWIZ_SANDBOX=off` runs it without one). On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. |
+| **Sandbox** | Nothing to install on macOS (Seatbelt), Windows (AppContainer) or Linux 6.2 and later (Landlock and seccomp). On Linux, pacwiz uses bubblewrap when it is installed, and needs it for model code to reach the sites in your `hosts` setting or on an older kernel. With no working sandbox, model code does not run (`PACWIZ_SANDBOX=off` runs it without one). On Windows, reaching allowed sites needs a one-time loopback exemption, which needs an administrator. `pacwiz sandbox install` chooses a stronger Windows sandbox instead, Claude Code's: it asks for administrator rights once, see [the sandbox](#the-sandbox-on-windows). |
 | **A model** (only for questions) | Ollama, on your machine or another; or an API key for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI Grok, Meta Muse, Amazon Bedrock (Amazon's open-weight Ergo) or OpenRouter; or Claude Code. The package manager, `repos`, `name`, `license`, `vulns` and `db` need none. |
 | **Languages** (only those you use) | R 4.1+; Python 3.9+ (uv makes installs faster); Node.js 22.6+ (TypeScript runs natively from 22.6); Go; Rust; Java (a JDK, for the proxy agent); Ruby. `git` for `pacwiz repos`, `ssh` for `--on`. |
 | **Clients** | R 4.1+, Python 3.9+, Node.js 22.6+, Go 1.26+, Java 11+, C++17, Rust 1.80+, Ruby 3.1+, .NET 8+, each with the pacwiz program on `PATH`. |
-| **Building from source** | Rust 1.88+ (`cargo`), and `git` or a download tool. |
+| **Building from source** | Rust 1.89+ (`cargo`), and `git` or a download tool. |
 
 `pacwiz doctor` says what it found on your machine.
 
@@ -113,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 **By hand, with no download tool at all:** take the file for your system from the [newest build](https://github.com/rootcoder007/pacwiz/releases/tag/dev) in a browser (`pacwiz-linux-x86_64`, `pacwiz-macos-aarch64`, `pacwiz-windows-x86_64.exe` and so on), with its `.sha256`, check it (`sha256sum pacwiz-linux-x86_64`, `shasum -a 256` on macOS, `Get-FileHash` on Windows), make it executable (`chmod +x`) and put it on your `PATH` as `pacwiz`. Each file also has a Sigstore bundle (`.sigstore.json`) for `cosign verify-blob`.
 
-**From source** (Rust 1.88+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
+**From source** (Rust 1.89+): `cargo install --locked --git https://github.com/rootcoder007/pacwiz pacwiz`.
 
 Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/community/aur). CI builds it, installs it and runs it on every change.
 
@@ -287,10 +287,12 @@ There are clients for Python, Go, TypeScript, Java, C++, Rust, Ruby and .NET in 
 A model can be wrong, and it can be fooled by text it reads. pacwiz limits what its code can do either way.
 
 - **The sandbox.** Code the model writes runs in the operating system's sandbox:
-  - Seatbelt on macOS, an AppContainer on Windows, and on Linux bubblewrap, or Landlock with seccomp (Linux 6.2 and later) without it; with none, model code does not run;
+  - Seatbelt on macOS, an AppContainer on Windows (or, by choice, the sandbox below), and on Linux bubblewrap, or Landlock with seccomp (Linux 6.2 and later) without it; with none, model code does not run;
   - it can write only to its lab;
   - it cannot read `~/.ssh`, cloud logins, browser profiles or `keys.env`;
   - its environment carries no key, token or password.
+
+  <a id="the-sandbox-on-windows"></a>On Windows, `pacwiz sandbox install` chooses the sandbox of [sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime), the one Claude Code uses, built into pacwiz. Model code then runs as a local account of its own, under a write-restricted token, and the Windows Filtering Platform lets that account reach only pacwiz's proxy, so the network is the sites in `hosts` and nothing else. Your profile stays closed to it. The install is machine-wide, asks for administrator rights once, and is shared with sandbox-runtime when that is installed too; sandbox-runtime calls its Windows support alpha. `pacwiz sandbox off` goes back to the AppContainer, `pacwiz sandbox uninstall` removes the install, `pacwiz sandbox status` shows it.
 - **The network.** Off unless you list sites in the `hosts` setting.
 - **API keys.** A key you allow for a site is swapped in on the way to that site only, and only into requests that read. The code sees a stand-in.
 - **Approvals.** Steps that delete files, read credentials, install a new or little-used package, or use another MCP server's tools wait for your yes. A package that does not exist is refused.

@@ -167,6 +167,12 @@ fn opts(args: &[String]) -> Result<Opts, String> {
 }
 
 fn main() -> ExitCode {
+    // srt-win (the opt-in Windows sandbox) starts pacwiz again as `pacwiz --srt-win ...`, for its
+    // runner and for the elevated install step: those go to it untouched
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(srt_win::SRT_WIN_DISPATCH_ARG1.as_ref()) {
+        std::process::exit(srt_win::run_from_args(std::env::args_os()));
+    }
     // before anything else: keys exported in the shell leave the exec-time environment
     #[cfg(target_os = "macos")]
     secrets::shell_keys();
@@ -415,6 +421,10 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
         }
         "doctor" => {
             print!("{}", config::doctor(&h));
+            Ok(ExitCode::SUCCESS)
+        }
+        "sandbox" => {
+            print!("{}", pacwiz::sandbox::cli(&o.rest[1..])?);
             Ok(ExitCode::SUCCESS)
         }
         "audit" => {

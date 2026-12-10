@@ -319,7 +319,17 @@ pub fn start() -> Result<&'static Proxy, String> {
         let port = if socket_only {
             0
         } else {
-            let tcp = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            // the Windows user sandbox's network fence lets its account reach loopback on
+            // sandbox-runtime's proxy ports only (srt-win's default range, 60080-60089)
+            let tcp = if crate::sandbox::kind() == Some("windows-user") {
+                (60080..=60089)
+                    .find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok())
+                    .ok_or(
+                        "no free port in 60080-60089, the ports the Windows user sandbox may reach",
+                    )?
+            } else {
+                TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?
+            };
             let port = tcp.local_addr().map_err(|e| e.to_string())?.port();
             std::thread::spawn(move || {
                 for c in tcp.incoming().flatten() {
