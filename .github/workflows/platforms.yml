@@ -47,7 +47,8 @@ jobs:
         timeout-minutes: 15
         run: |
           set -eu
-          v=$(curl -fsSL https://api.r-hub.io/rversions/resolve/release/macos | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+          v=$(curl -fsSL https://api.r-hub.io/rversions/resolve/release/macos | jq -r .version)
+          case $v in *[!0-9.]*|"") echo "unexpected R version: $v"; exit 1 ;; esac
           case $(uname -m) in
             arm64) d=sonoma-arm64; a=arm64 ;;
             *) d=big-sur-x86_64; a=x86_64 ;;
