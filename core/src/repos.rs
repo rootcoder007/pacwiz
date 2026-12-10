@@ -277,7 +277,7 @@ fn git_dirs(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// When git last wrote what a copy's record depends on: HEAD, the index, the refs, the config.
 /// The same stamp means the same record, except for changed files, which are read every time.
-// ponytail: a branch nested in a folder (refs/heads/feat/x) does not change refs/heads'
+// A branch nested in a folder (refs/heads/feat/x) does not change refs/heads'
 // time; the record is then stale until anything else changes. Walk refs/ if it matters.
 fn stamp(dir: &Path) -> Option<String> {
     let (gd, common) = git_dirs(dir)?;

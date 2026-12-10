@@ -125,7 +125,7 @@ pub fn rpath(p: &Path) -> String {
 }
 
 fn kill_tree(pid: u32) {
-    // ponytail: process group kill on unix; on Windows only the R process dies, children may linger.
+    // Process group kill on unix; on Windows only the R process dies, children may linger.
     #[cfg(unix)]
     let _ = Command::new("kill")
         .args(["-s", "KILL", "--", &format!("-{pid}")])

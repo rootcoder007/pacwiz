@@ -245,7 +245,7 @@ pub fn parse(e: &str) -> Vec<Vec<String>> {
     if e.is_empty() {
         return vec![vec!["unknown".into()]];
     }
-    // ponytail: no nested parentheses; real-world dependency licences are flat
+    // No nested parentheses; real-world dependency licences are flat
     let alts: Vec<&str> = e
         .split(" OR ")
         .flat_map(|a| a.split('|'))
