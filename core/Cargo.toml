@@ -2,7 +2,7 @@
 name = "pacwiz"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "Apache-2.0 OR BSD-3-Clause OR MIT"
 description = "AI package manager and research agent: answers questions by running code in a sandbox, and keeps every step to replay"
 repository = "https://github.com/rootcoder007/pacwiz"
@@ -57,3 +57,9 @@ lto = false
 codegen-units = 16
 opt-level = 2
 strip = true
+
+# the opt-in Windows sandbox (pacwiz sandbox install): sandbox-runtime's srt-win, Apache-2.0, from
+# its commit f5db5a2 with a newer SQLite (vendor/srt-win/README.md)
+[target.'cfg(windows)'.dependencies.srt-win]
+path = "vendor/srt-win"
+version = "=0.0.1"

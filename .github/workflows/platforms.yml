@@ -175,10 +175,10 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: "1.88"
+          toolchain: "1.89"
       - working-directory: core
         run: |
-          grep -qx 'rust-version = "1.88"' Cargo.toml || { echo "::error::rust-version changed: update this job"; exit 1; }
+          grep -qx 'rust-version = "1.89"' Cargo.toml || { echo "::error::rust-version changed: update this job"; exit 1; }
           cargo build --locked
           cargo test --locked --lib
 

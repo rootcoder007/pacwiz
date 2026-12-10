@@ -468,6 +468,7 @@ pub fn describe() -> String {
     match (mode().as_str(), kind()) {
         ("off", _) => "sandbox off (PACWIZ_SANDBOX=off): model code runs with your permissions".into(),
         (_, Some("appcontainer")) => "sandbox: appcontainer; model code writes only to its lab, cannot read your credentials and gets no API keys".into(),
+        (_, Some("windows-user")) => "sandbox: windows-user (sandbox-runtime's srt-win); model code runs as a separate account, writes only to its lab, reaches the network only through pacwiz's proxy and gets no API keys".into(),
         (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab, cannot read your credentials and gets no API keys"),
         ("require", None) => "no working sandbox here, and PACWIZ_SANDBOX=require: model code will not run".into(),
         _ => "no working sandbox here (Linux: needs Landlock ABI 3, kernel 6.2 or later, or bubblewrap): model code will not run; PACWIZ_SANDBOX=off runs it without one".into(),
@@ -614,10 +615,75 @@ fn landlock_works() -> bool {
 }
 static NOSITES: std::sync::Once = std::sync::Once::new();
 
+/// The file whose presence chooses the Windows user sandbox (`pacwiz sandbox install`).
+fn win_user_mark() -> PathBuf {
+    crate::lab::home().join("sandbox-windows-user")
+}
+
+/// The opt-in Windows sandbox is chosen: by `pacwiz sandbox install`, or PACWIZ_SANDBOX=windows-user.
+fn win_user() -> bool {
+    mode() == "windows-user" || (mode() != "appcontainer" && win_user_mark().exists())
+}
+
+/// `pacwiz sandbox install|off|uninstall|status`: the opt-in Windows sandbox, sandbox-runtime's
+/// (Claude Code's) srt-win: model code runs as a separate local account, its network fenced by
+/// the Windows Filtering Platform. Its install is machine-wide and asks for administrator rights
+/// once; it is shared with sandbox-runtime when that is installed too.
+pub fn cli(args: &[String]) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("pacwiz sandbox: the Windows user sandbox is for Windows; here pacwiz uses the system's own sandbox".into());
+    }
+    let srt = |a: &[&str]| -> Result<(), String> {
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        let st = std::process::Command::new(me)
+            .arg("--srt-win")
+            .args(a)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if st.success() {
+            Ok(())
+        } else {
+            Err(format!("srt-win {} failed ({st})", a[0]))
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("install") => {
+            // one UAC prompt; your profile is not opened to the sandbox account (no profile grant)
+            srt(&["install"])?;
+            std::fs::write(win_user_mark(), "").map_err(|e| e.to_string())?;
+            Ok("the Windows user sandbox is installed and chosen: model code runs as the sandbox account\n".into())
+        }
+        Some("off") => {
+            let _ = std::fs::remove_file(win_user_mark());
+            Ok("pacwiz uses the AppContainer sandbox again (the machine-wide install stays: pacwiz sandbox uninstall removes it)\n".into())
+        }
+        Some("uninstall") => {
+            // the install is shared with sandbox-runtime (Claude Code): this removes it for both
+            srt(&["uninstall"])?;
+            let _ = std::fs::remove_file(win_user_mark());
+            Ok(
+                "the Windows user sandbox is removed; pacwiz uses the AppContainer sandbox\n"
+                    .into(),
+            )
+        }
+        Some("status") | None => {
+            srt(&["status"])?;
+            Ok(format!("chosen: {}\n", kind().unwrap_or("none")))
+        }
+        Some(x) => Err(format!(
+            "pacwiz sandbox {x}: use install, off, uninstall or status"
+        )),
+    }
+}
+
 /// The sandbox this system has, if any.
 pub fn kind() -> Option<&'static str> {
     if cfg!(windows) {
-        Some("appcontainer")
+        Some(if win_user() {
+            "windows-user"
+        } else {
+            "appcontainer"
+        })
     } else if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
         Some("seatbelt")
     } else if cfg!(target_os = "linux") {
@@ -994,6 +1060,10 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         pol
     };
     // the sites in the hosts setting, through the proxy (not on Windows: the network stays off)
+    #[cfg(windows)]
+    if pol.net && k == Some("windows-user") {
+        eprintln!("  note: the Windows user sandbox has no open network: only the sites in `hosts`, through pacwiz's proxy");
+    }
     let proxy = if pol.proxy && (k != Some("appcontainer") || crate::egress::win_loopback()) {
         crate::egress::start()
             .map_err(|e| eprintln!("  note: the proxy for allowed sites did not start: {e}"))
@@ -1016,7 +1086,7 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
                 .args(cmd.get_args());
             c
         }
-        Some("appcontainer") => {
+        Some("appcontainer") | Some("windows-user") => {
             // pacwiz starts itself as the launcher (winbox.rs): the AppContainer needs Win32 calls
             // that std::process::Command does not make
             let me = launcher().map_err(|e| e.to_string())?;
@@ -1112,6 +1182,16 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
         for (k, v) in crate::egress::env(p.port) {
             out.env(k, v);
         }
+    }
+    // the Windows user sandbox runs the program as another account, with that account's own
+    // environment: the launcher hands over what pacwiz set here, named in this variable
+    if k == Some("windows-user") {
+        let set: Vec<String> = out
+            .get_envs()
+            .filter(|(_, v)| v.is_some())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        out.env("PACWIZ_SANDBOX_ENV", set.join(";"));
     }
     Ok(out)
 }

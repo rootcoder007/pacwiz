@@ -2,7 +2,7 @@ Source: pacwiz
 Section: utils
 Priority: optional
 Maintainer: Vansh Singh Ruhela <vsruhela@proton.me>
-Build-Depends: debhelper-compat (= 13), cargo (>= 1.88), rustc (>= 1.88)
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.89), rustc (>= 1.89)
 Standards-Version: 4.7.0
 Homepage: https://pacwiz.crimlab.dev
 Rules-Requires-Root: no

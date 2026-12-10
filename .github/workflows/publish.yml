@@ -673,7 +673,7 @@ jobs:
           copr-cli build --nowait rootcoder007/pacwiz ~/rpmbuild/SRPMS/pacwiz-*.src.rpm
 
   deb:
-    # the Debian packaging built from the vendored source where Rust is new enough (1.88+)
+    # the Debian packaging built from the vendored source where Rust is new enough (1.89+)
     needs: [ref, src]
     runs-on: ubuntu-24.04
     permissions:

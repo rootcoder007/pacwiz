@@ -604,7 +604,6 @@ impl Drop for Letters {
 /// code. POLICY is {"write": [folders], "net": bool}.
 pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, String> {
     let pol: Value = serde_json::from_str(policy).map_err(|e| e.to_string())?;
-    let sid = container_sid()?;
     let writes: Vec<PathBuf> = pol["write"]
         .as_array()
         .map(|a| {
@@ -653,6 +652,10 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
             }
         }
     }
+    if crate::sandbox::kind() == Some("windows-user") {
+        return user::launch(&writes, &list("hide"), &list("ro"), prog, args);
+    }
+    let sid = container_sid()?;
     let mut once = vec![];
     for (i, w) in writes.iter().enumerate().filter(|(_, w)| w.exists()) {
         if i == 0 && crate::sandbox::under(w, &labs) {
@@ -1023,5 +1026,170 @@ mod tests {
         for bad in ["%PATH%", "a%b", "!x!", "a\"b", "a\nb", "a\rb"] {
             assert!(b(bad).is_err(), "{bad}");
         }
+    }
+}
+
+/// The opt-in sandbox (`pacwiz sandbox install`): sandbox-runtime's srt-win, linked into pacwiz.
+/// The program runs as srt-win's sandbox account under a write-restricted token, in a job, on a
+/// desktop of its own; a Windows Filtering Platform fence lets that account reach only loopback
+/// on the proxy ports. For each launch the account is granted the lab (write) and the program's
+/// own folders (read), taken back when it ends; hidden and read-only paths get deny entries for
+/// the launch. The account has a profile of its own and none of yours.
+mod user {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    const SRT: &str = srt_win::SRT_WIN_DISPATCH_ARG1;
+
+    /// Environment variables of yours a program still needs under another account: where it is
+    /// and what it is to read; everything pacwiz set for it comes as well (PACWIZ_SANDBOX_ENV).
+    const KEEP: &[&str] = &[
+        "PATH",
+        "PATHEXT",
+        "LANG",
+        "TZ",
+        "JAVA_HOME",
+        "R_HOME",
+        "R_LIBS",
+        "R_LIBS_USER",
+        "R_LIBS_SITE",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "GOROOT",
+        "NODE_PATH",
+    ];
+
+    /// Takes the launch's grants back when it ends, on an error too.
+    struct Revoke<'a> {
+        sid: &'a str,
+    }
+
+    impl Drop for Revoke<'_> {
+        fn drop(&mut self) {
+            let _ = srt(&[
+                "acl",
+                "revoke",
+                "--holder-pid",
+                &std::process::id().to_string(),
+                "--sandbox-user-sid",
+                self.sid,
+                "--json",
+            ])
+            .stdout(Stdio::null())
+            .status();
+        }
+    }
+
+    fn srt(a: &[&str]) -> Command {
+        let mut c =
+            Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pacwiz")));
+        c.arg(SRT).args(a);
+        c
+    }
+
+    pub fn launch(
+        writes: &[PathBuf],
+        hide: &[PathBuf],
+        ro: &[PathBuf],
+        prog: &OsStr,
+        args: &[OsString],
+    ) -> Result<i32, String> {
+        let setup = srt_win::install::read_setup()
+            .map_err(|e| format!("the Windows user sandbox: {e}"))?
+            .ok_or("the Windows user sandbox is not installed: run `pacwiz sandbox install`, or `pacwiz sandbox off` for the AppContainer sandbox")?;
+        let sid = setup.sandbox_user_sid;
+        let exe = resolve(prog);
+        let writes: Vec<&PathBuf> = writes.iter().filter(|w| w.exists()).collect();
+        let owned: Vec<PathBuf> = writes.iter().map(|w| (*w).clone()).collect();
+        // what it reads besides Windows' own folders: the program's install folder (and a venv's
+        // base Python), R's folders, the Java agent and the proxy's certificate; never pacwiz's
+        // folder or a hidden path
+        let mut keep_out = hide.to_vec();
+        keep_out.push(crate::lab::home());
+        let mut read: Vec<PathBuf> = std::iter::once(exe.clone())
+            .chain(venv_base(&exe, &sys_env))
+            .filter_map(|e| install_dir(&e, &sys_env, &owned, &keep_out))
+            .collect();
+        read.extend(r_home(&exe));
+        for v in ["R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"] {
+            for d in std::env::split_paths(&std::env::var_os(v).unwrap_or_default()) {
+                if d.is_dir() && !owned.iter().any(|w| d.starts_with(w)) {
+                    read.push(d);
+                }
+            }
+        }
+        read.push(crate::lab::home().join("java"));
+        read.extend(
+            std::env::var_os("PACWIZ_PROXY_CA")
+                .and_then(|c| PathBuf::from(c).parent().map(Path::to_path_buf)),
+        );
+        read.retain(|r| r.is_dir());
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let grants = serde_json::json!({
+            "read": read.iter().map(|p| text(p)).collect::<Vec<_>>(),
+            "write": writes.iter().map(|p| text(p)).collect::<Vec<_>>(),
+        });
+        let me = std::process::id().to_string();
+        let mut g = srt(&[
+            "acl",
+            "grant",
+            "--holder-pid",
+            &me,
+            "--sandbox-user-sid",
+            &sid,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+        let _revoke = Revoke { sid: &sid };
+        if let Some(mut i) = g.stdin.take() {
+            std::io::Write::write_all(&mut i, grants.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        if !g.wait().map_err(|e| e.to_string())?.success() {
+            return Err("the Windows user sandbox could not grant the lab to its account".into());
+        }
+        let mut c = srt(&["exec", "--quiet", "--write-restricted-token"]);
+        for h in hide.iter().filter(|p| p.exists()) {
+            c.arg("--deny-read").arg(h);
+        }
+        for r in ro.iter().filter(|p| p.exists()) {
+            c.arg("--deny-write").arg(r);
+        }
+        // the account's own environment, with what pacwiz set and the few of yours above; its
+        // temporary folder in the lab
+        let set = std::env::var("PACWIZ_SANDBOX_ENV").unwrap_or_default();
+        let mut names: Vec<&str> = KEEP.to_vec();
+        names.extend(
+            set.split(';')
+                .filter(|k| !k.is_empty() && *k != "PACWIZ_SANDBOX_ENV"),
+        );
+        for k in names {
+            if ["TEMP", "TMP", "TMPDIR"].contains(&k) {
+                continue;
+            }
+            if let Some(v) = std::env::var_os(k).and_then(|v| v.into_string().ok()) {
+                c.arg("--env").arg(format!("{k}={v}"));
+            }
+        }
+        if let Some(lab) = writes.first() {
+            let t = lab.join("tmp");
+            let _ = std::fs::create_dir_all(&t);
+            for k in ["TEMP", "TMP", "TMPDIR"] {
+                c.arg("--env").arg(format!("{k}={}", t.display()));
+            }
+        }
+        // it starts where pacwiz is (srt-win has no folder of its own to give), in a writable
+        // folder: the current one when it is one, else the lab
+        let here = std::env::current_dir().ok();
+        if let (Some(h), Some(lab)) = (&here, writes.first()) {
+            if !writes.iter().any(|w| h.starts_with(w)) {
+                c.current_dir(lab);
+            }
+        }
+        c.arg("--").arg(&exe).args(args);
+        let st = c.status().map_err(|e| e.to_string())?;
+        Ok(st.code().unwrap_or(1))
     }
 }

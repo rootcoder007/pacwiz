@@ -196,3 +196,63 @@ fn r_runs_inside_with_its_libraries() {
     assert!(b.contains("script ok 19.2"), "a script in the lab: {b}");
     let _ = std::fs::remove_dir_all(&lab);
 }
+
+/// The opt-in user sandbox (sandbox-runtime's srt-win), where CI installed it
+/// (PACWIZ_TEST_WINUSER=1): code runs as the sandbox account, writes only to its lab, cannot read
+/// a hidden folder or write a read-only one, and has no network of its own.
+#[test]
+fn windows_user_sandbox_keeps_code_in_its_lab() {
+    if std::env::var("PACWIZ_TEST_WINUSER").as_deref() != Ok("1") {
+        return;
+    }
+    let t = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("sbx-wu-{}", std::process::id()));
+    for d in ["lab", "hide", "ro"] {
+        std::fs::create_dir_all(t.join(d)).unwrap();
+    }
+    std::fs::write(t.join("hide").join("secret"), "SECRET").unwrap();
+    let pol = serde_json::json!({
+        "write": [t.join("lab")],
+        "hide": [t.join("hide")],
+        "ro": [t.join("ro")],
+        "net": false,
+    })
+    .to_string();
+    let run = |line: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacwiz"))
+            .env("PACWIZ_SANDBOX", "windows-user")
+            .args(["__sandbox", &pol, "--", "cmd", "/C"])
+            .args(line.split(' '))
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let who = run("whoami");
+    assert!(
+        who.to_lowercase().contains("srt-sandbox"),
+        "runs as the sandbox account: {who}"
+    );
+    run(&format!("echo ok> {}", t.join("lab").join("x").display()));
+    assert!(t.join("lab").join("x").exists(), "the lab is writable");
+    run(&format!("echo no> {}", t.join("y").display()));
+    assert!(!t.join("y").exists(), "a folder outside the lab is not");
+    run(&format!("echo no> {}", t.join("ro").join("z").display()));
+    assert!(
+        !t.join("ro").join("z").exists(),
+        "the read-only folder is not"
+    );
+    let got = run(&format!("type {}", t.join("hide").join("secret").display()));
+    assert!(
+        !got.contains("SECRET"),
+        "the hidden folder is unreadable: {got}"
+    );
+    let got = run("curl.exe -s -m 10 -o NUL -w %{http_code} http://example.com");
+    assert!(!got.contains("200"), "no network of its own: {got}");
+    let _ = std::fs::remove_dir_all(&t);
+}

@@ -77,6 +77,24 @@ jobs:
       - name: assume breach (code a fooled model runs goes for credentials, keys, files, network)
         shell: bash
         run: sh core/tests/breach.sh core/target/release/pacwiz${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: the opt-in Windows user sandbox (sandbox-runtime's srt-win), installed and tried
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: core
+        env:
+          PACWIZ_TEST_WINUSER: "1"
+        run: |
+          # srt-win starts code as its account through the Secondary Logon service
+          Set-Service seclogon -StartupType Manual
+          Start-Service seclogon
+          # straight to srt-win: no pacwiz choice is recorded, so the steps above keep the AppContainer
+          ./target/release/pacwiz.exe --srt-win install
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo test --release --locked --test sandbox windows_user -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:PACWIZ_SANDBOX = "windows-user"
+          sh tests/breach.sh target/release/pacwiz.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: on Linux, a sandbox is in use (bubblewrap when it works, else Landlock), and each holds
         if: runner.os == 'Linux'
         run: |
