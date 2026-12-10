@@ -623,6 +623,7 @@ mod tests {
     /// End to end with the real sandbox of this system (skipped when there is none).
     #[test]
     fn sandboxed_code_cannot_write_outside_or_read_secrets() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
         // Windows: the launcher is the pacwiz binary itself, tested in tests/sandbox.rs
         if kind().is_none() || cfg!(windows) {
             return;
@@ -686,5 +687,182 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// PACWIZ_SANDBOX and PACWIZ_LINUX_SANDBOX: tests that set them, or need them unset, one at a time
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn set(k: &str, v: Option<&str>) {
+        match v {
+            Some(v) => std::env::set_var(k, v),
+            None => std::env::remove_var(k),
+        }
+    }
+
+    fn args(c: &Command) -> Vec<String> {
+        c.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn removed(c: &Command, k: &str) -> bool {
+        c.get_envs().any(|(n, v)| n == k && v.is_none())
+    }
+
+    fn pol(proxy: bool) -> Policy {
+        Policy {
+            write: vec![std::env::temp_dir()],
+            hide: vec![],
+            net: false,
+            proxy,
+        }
+    }
+
+    #[test]
+    fn the_sandbox_in_use_and_what_it_says() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        set("PACWIZ_SANDBOX", None);
+        assert_eq!(mode(), "auto");
+        set("PACWIZ_SANDBOX", Some("require"));
+        assert_eq!(mode(), "require");
+        // what bubblewrap can do here is tried, not guessed
+        let bw = crate::prov::on_path("bwrap")
+            && Command::new("bwrap")
+                .args([
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--dev",
+                    "/dev",
+                    "--proc",
+                    "/proc",
+                    "--unshare-pid",
+                    "--",
+                    "true",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        assert_eq!(bwrap_works(), bw);
+        #[cfg(target_os = "linux")]
+        {
+            let ll = crate::llock::works();
+            assert_eq!(landlock_works(), ll);
+            set("PACWIZ_LINUX_SANDBOX", Some("landlock"));
+            assert_eq!(kind(), ll.then_some("landlock"));
+            set("PACWIZ_LINUX_SANDBOX", Some("bubblewrap"));
+            assert_eq!(kind(), bw.then_some("bubblewrap"));
+            set("PACWIZ_LINUX_SANDBOX", None);
+            let first = if ll {
+                Some("landlock")
+            } else {
+                bw.then_some("bubblewrap")
+            };
+            assert_eq!(kind(), first);
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(kind(), Some("appcontainer"));
+        }
+        // each kind, and none, in its own words
+        let mut seen = vec![];
+        for pick in [None, Some("landlock"), Some("bubblewrap")] {
+            set("PACWIZ_LINUX_SANDBOX", pick);
+            for m in ["auto", "require", "off"] {
+                set("PACWIZ_SANDBOX", Some(m));
+                let d = describe();
+                let want = match (m, kind()) {
+                    ("off", _) => "sandbox off (PACWIZ_SANDBOX=off)".to_string(),
+                    (_, Some(k)) => format!("sandbox: {k}; model code writes only to its lab"),
+                    ("require", None) => {
+                        "no working sandbox here, and PACWIZ_SANDBOX=require".into()
+                    }
+                    _ => "no sandbox here (Linux: needs Landlock".into(),
+                };
+                assert!(d.starts_with(&want), "{m} {pick:?}: {d}");
+                seen.push(d);
+            }
+        }
+        assert!(seen.iter().all(|d| !d.is_empty()));
+        set("PACWIZ_SANDBOX", None);
+        set("PACWIZ_LINUX_SANDBOX", None);
+    }
+
+    #[test]
+    fn commands_are_wrapped_only_while_a_policy_is_set() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        set("PACWIZ_SANDBOX", None);
+        set("PACWIZ_LINUX_SANDBOX", None);
+        std::env::set_var("PACWIZ_TEST_SBX_TOKEN", "x");
+        let mut cmd = Command::new("echo");
+        cmd.arg("hi")
+            .env("KEEP", "1")
+            .env_remove("DROP")
+            .current_dir(std::env::temp_dir());
+        let same = |c: &Command| {
+            assert!(c
+                .get_envs()
+                .any(|(k, v)| k == "KEEP" && v == Some("1".as_ref())));
+            assert!(removed(c, "DROP"));
+            assert_eq!(c.get_current_dir(), Some(std::env::temp_dir().as_path()));
+        };
+        // no tool call in progress: the command as it was
+        let c = wrap(&cmd).unwrap();
+        assert_eq!(
+            (c.get_program(), args(&c)),
+            ("echo".as_ref(), vec!["hi".to_string()])
+        );
+        same(&c);
+        {
+            let _p = Guard::new(pol(false));
+            // off: the program itself, without the secrets of the environment
+            set("PACWIZ_SANDBOX", Some("off"));
+            let c = wrap(&cmd).unwrap();
+            assert_eq!(
+                (c.get_program(), args(&c)),
+                ("echo".as_ref(), vec!["hi".to_string()])
+            );
+            same(&c);
+            assert!(removed(&c, "OPENAI_API_KEY") && removed(&c, "PACWIZ_TEST_SBX_TOKEN"));
+            set("PACWIZ_SANDBOX", None);
+            match kind() {
+                None => {
+                    let c = wrap(&cmd).unwrap();
+                    assert_eq!(args(&c), ["hi"]);
+                    set("PACWIZ_SANDBOX", Some("require"));
+                    assert!(wrap(&cmd)
+                        .unwrap_err()
+                        .starts_with("PACWIZ_SANDBOX=require"));
+                }
+                Some("landlock") => {
+                    let c = wrap(&cmd).unwrap();
+                    let a = args(&c);
+                    assert_eq!(a[0], "__landlock");
+                    assert_eq!(&a[2..], ["--", "echo", "hi"]);
+                    let j: serde_json::Value = serde_json::from_str(&a[1]).unwrap();
+                    assert_eq!(j["net"], false);
+                    same(&c);
+                    assert!(removed(&c, "PACWIZ_TEST_SBX_TOKEN"));
+                }
+                Some("seatbelt") => {
+                    let c = wrap(&cmd).unwrap();
+                    assert_eq!(c.get_program(), "/usr/bin/sandbox-exec");
+                    assert!(args(&c).ends_with(&["echo".into(), "hi".into()]));
+                }
+                Some(_) => {}
+            }
+        }
+        // landlock limits ports, not addresses: without bubblewrap, allowed sites mean no network
+        if kind() == Some("landlock") && !bwrap_works() {
+            let _p = Guard::new(pol(true));
+            let c = wrap(&cmd).unwrap();
+            assert_eq!(args(&c)[0], "__landlock");
+            assert!(!c
+                .get_envs()
+                .any(|(k, _)| k == "HTTPS_PROXY" || k == "https_proxy"));
+        }
+        set("PACWIZ_SANDBOX", None);
+        std::env::remove_var("PACWIZ_TEST_SBX_TOKEN");
     }
 }

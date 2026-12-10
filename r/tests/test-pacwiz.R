@@ -57,7 +57,7 @@ if (.Platform$OS.type == "unix") {
   stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01cd"))
   # GNU sha256sum on a Windows path: a backslash before the sum
   gnu <- file.path(tempdir(), "sha256sum")
-  writeLines(c("#!/bin/sh", "echo '\\ab01  C:\\\\x'"), gnu)
+  writeLines(c("#!/bin/sh", "printf '%s\\n' '\\ab01  C:\\x'"), gnu)  # printf: dash's echo reads \\a as a bell
   Sys.chmod(gnu, "755")
   only <- function(x) if (x == "sha256sum") gnu else ""
   stopifnot(identical(ns$sha256_of(f, only, native = FALSE), "ab01"))

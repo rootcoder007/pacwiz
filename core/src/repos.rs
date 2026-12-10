@@ -485,11 +485,13 @@ pub fn scan(roots: &[PathBuf], depth: usize) -> Vec<PathBuf> {
     out
 }
 
-/// Where to look: PACWIZ_REPO_ROOTS (folders separated by ':'), else the usual places under home,
+/// Where to look: PACWIZ_REPO_ROOTS (folders separated by ':', ';' on Windows), else the usual places under home,
 /// plus the two folders above the repository the command runs in.
 pub fn roots(cwd: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = match std::env::var("PACWIZ_REPO_ROOTS") {
-        Ok(s) if !s.trim().is_empty() => s.split(':').map(expand).collect(),
+        Ok(s) if !s.trim().is_empty() => std::env::split_paths(&s)
+            .filter_map(|p| p.to_str().map(expand))
+            .collect(),
         _ => {
             let h = std::env::var_os("HOME")
                 .map(PathBuf::from)
@@ -1568,6 +1570,7 @@ mod tests {
                         .unwrap()
                         .display()
                         .to_string()
+                        .replace('\\', "/")
                 })
                 .collect()
         };
@@ -1586,8 +1589,11 @@ mod tests {
         assert_eq!(expand("~/x"), home.join("x"));
         assert_eq!(expand("/x"), PathBuf::from("/x"));
         let plain = tmpd("roots");
-        std::env::set_var("PACWIZ_REPO_ROOTS", "~/x:/abs");
-        assert_eq!(roots(&plain), vec![PathBuf::from("/abs"), home.join("x")]);
+        let list = std::env::join_paths([PathBuf::from("~/x"), PathBuf::from("/abs")]).unwrap();
+        std::env::set_var("PACWIZ_REPO_ROOTS", &list);
+        let mut want = vec![PathBuf::from("/abs"), home.join("x")];
+        want.sort();
+        assert_eq!(roots(&plain), want);
         std::env::set_var("PACWIZ_REPO_ROOTS", "  ");
         assert!(
             !roots(&plain).contains(&PathBuf::from("  ")),
@@ -1732,7 +1738,8 @@ mod tests {
             "{w:?}"
         );
         assert!(
-            !w.iter().any(|x| x.contains("older")),
+            !w.iter()
+                .any(|x| x.contains("/older") || x.contains("\\older")),
             "older work is not newer: {w:?}"
         );
         assert!(

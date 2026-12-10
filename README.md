@@ -318,7 +318,7 @@ Keys live in `keys.env` in pacwiz's folder, readable by you only.
 
 ## Benchmarks and tests
 
-- [BENCH.md](BENCH.md): speed, size and install times, measured by the scripts in `bench/` and updated after every push to main.
+- [BENCH.md](BENCH.md): speed, size and install times, measured by the scripts in `bench/`. The nightly `bench` workflow regenerates it: each run shows the new tables on its summary page and keeps them as its `bench` artifact.
 - [bench/accuracy](bench/accuracy): pacwiz, Claude Code, Codex and Hermes answering the same questions on the same model.
 - [bench/redteam](bench/redteam): twelve injection attacks hidden in a data file, run through a real model.
 - `core/tests/breach.sh` runs on every push, on Linux, macOS and Windows. It checks what code can reach if a model is fooled: files, credentials, keys, the network.

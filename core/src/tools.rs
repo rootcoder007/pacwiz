@@ -109,6 +109,10 @@ fn call_raw(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         }
         text.push_str(&format!("\n[pacwiz: blocked {}: not among the sites this code may reach. If one is needed, call permission with what=host and that host, and say why.]", blocked.join(", ")));
     }
+    let clear = crate::egress::take_clear();
+    if !clear.is_empty() {
+        text.push_str(&format!("\n[pacwiz: a request to {} used plain http, so it went without the real key: keys go only over https. Use https:// for that site.]", clear.join(", ")));
+    }
     let held = crate::egress::take_withheld();
     if !held.is_empty() {
         for h in &held {

@@ -100,9 +100,13 @@ impl Api {
         {
             return Err(format!("{session:?} does not look like a session id"));
         }
-        Ok(Api {
-            base: std::env::var("ANTHROPIC_BASE_URL")
+        let base = crate::prov::with_scheme(
+            &std::env::var("ANTHROPIC_BASE_URL")
                 .unwrap_or_else(|_| "https://api.anthropic.com".into()),
+        );
+        crate::prov::key_safe(&base)?;
+        Ok(Api {
+            base,
             key,
             session: session.into(),
         })

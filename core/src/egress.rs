@@ -41,6 +41,7 @@ pub struct Route {
 static EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BLOCKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WITHHELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CLEAR: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 // Tests only (never in the program): the upstream a test's own server stands in for, since the
 // proxy rightly refuses this machine; and a root certificate for that server's TLS.
@@ -188,6 +189,11 @@ pub fn allow(host: &str) {
 
 fn allow_in(list: &mut Vec<String>, host: &str) {
     list.push(norm(host));
+}
+
+/// Sites with a key that code reached over plain http (so without the key), since the last call.
+pub fn take_clear() -> Vec<String> {
+    std::mem::take(&mut *CLEAR.lock().unwrap())
 }
 
 /// Requests that wrote and so went without a key, since the last call.
@@ -595,6 +601,15 @@ fn host_port(s: &str, default: u16) -> (String, u16) {
     }
 }
 
+/// The key pairs a connection may use: none unless it is encrypted.
+fn over_tls(tls: bool, pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    if tls {
+        pairs
+    } else {
+        vec![]
+    }
+}
+
 /// Connections being served; past MAX_CONN new ones are turned away, so code in the sandbox
 /// cannot make the proxy start threads without end.
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -717,13 +732,18 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
             .collect();
         let mut first = format!("{method} {path} {ver}\r\n{body}").into_bytes();
         first.extend_from_slice(&rest);
-        let mut s = Swap::guarded(pairs.clone(), ro, &host);
+        // never a real key over plain http (CWE-319): anyone on the path would read it. The
+        // stand-in goes as it is, the site refuses it, and the code is told to use https.
+        let pairs = over_tls(false, pairs);
+        if !mine.is_empty() {
+            CLEAR.lock().unwrap().push(host.clone());
+        }
+        let mut s = Swap::guarded(pairs, ro, &host);
         let mut out = s.feed(&first);
         out.extend(s.flush());
         let mut up = up;
         if up.write_all(&out).is_ok() {
-            let down = pairs.iter().map(|(a, b)| (b.clone(), a.clone())).collect();
-            splice(c, Box::new(up), s, down);
+            splice(c, Box::new(up), s, vec![]);
         }
     }
 }
@@ -1448,11 +1468,9 @@ mod tests {
         assert!(take_blocked().is_empty(), "taken once");
         assert!(ask(format!("GET / HTTP/1.1\r\n{}\r\n", auth())).starts_with("HTTP/1.1 400"));
         // an upstream that is not there
-        let gone = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        *TEST_UP.lock().unwrap() = Some(gone);
+        // port 0: nothing can listen there, so the connection fails at once on every system
+        // (a port freed by a closed listener can be handed to another test's listener)
+        *TEST_UP.lock().unwrap() = Some("127.0.0.1:0".parse().unwrap());
         let a = ask(format!("CONNECT ok.example:443 HTTP/1.1\r\n{}\r\n", auth()));
         assert!(
             a.starts_with("HTTP/1.1 502") && a.contains("cannot reach ok.example"),
@@ -1476,6 +1494,8 @@ mod tests {
     #[test]
     fn this_machine_is_never_an_upstream() {
         let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
+        // a test that failed while holding the lock may have left a test upstream behind
+        *TEST_UP.lock().unwrap() = None;
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let e = connect("127.0.0.1", l.local_addr().unwrap().port()).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
@@ -1773,5 +1793,12 @@ mod tests {
             assert_eq!(relay(&os(&[&s, "--", "python3", "-c", code])).unwrap(), 7);
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn keys_never_go_over_plain_http() {
+        let pair = vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())];
+        assert_eq!(over_tls(true, pair.clone()), pair);
+        assert!(over_tls(false, pair).is_empty());
     }
 }

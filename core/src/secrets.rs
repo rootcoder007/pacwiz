@@ -260,4 +260,51 @@ mod tests {
         assert!(read(&h).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }
+
+    /// the stored keys go into the environment: tests that touch it, one at a time
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn home(tag: &str) -> PathBuf {
+        let h = std::env::temp_dir().join(format!("pacwiz-keys-{tag}-{}", crate::lab::now_id()));
+        std::fs::create_dir_all(&h).unwrap();
+        h
+    }
+
+    #[test]
+    fn stored_keys_fill_the_environment_only_where_it_is_empty() {
+        // PACWIZ_API_KEY: read only with PACWIZ_BASE_URL, so no other test picks a provider by it
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let h = home("apply");
+        set(&h, "PACWIZ_API_KEY", "stored-pacwiz-key").unwrap();
+        set(&h, "CENSUS_API_KEY", "a-site-key-12345").unwrap();
+        std::env::remove_var("PACWIZ_API_KEY");
+        std::env::remove_var("CENSUS_API_KEY");
+        apply(&h);
+        assert_eq!(
+            std::env::var("PACWIZ_API_KEY").unwrap(),
+            "stored-pacwiz-key"
+        );
+        assert!(
+            std::env::var_os("CENSUS_API_KEY").is_none(),
+            "a site's key stays out"
+        );
+        std::env::set_var("PACWIZ_API_KEY", "from-the-shell");
+        apply(&h);
+        assert_eq!(std::env::var("PACWIZ_API_KEY").unwrap(), "from-the-shell");
+        // which are set, and from where; never the value
+        let st = status(&h);
+        assert_eq!(
+            st.iter()
+                .filter(|(k, _)| k == "PACWIZ_API_KEY")
+                .collect::<Vec<_>>(),
+            [&("PACWIZ_API_KEY".to_string(), "keys.env")]
+        );
+        assert!(!st.iter().any(|(k, _)| k == "CENSUS_API_KEY"));
+        assert!(!format!("{st:?}").contains("stored-"));
+        assert!(remove(&h, "PACWIZ_API_KEY").unwrap());
+        assert!(status(&h).contains(&("PACWIZ_API_KEY".into(), "environment")));
+        std::env::remove_var("PACWIZ_API_KEY");
+        assert!(!status(&h).iter().any(|(k, _)| k == "PACWIZ_API_KEY"));
+        let _ = std::fs::remove_dir_all(&h);
+    }
 }
