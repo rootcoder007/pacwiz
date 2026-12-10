@@ -593,21 +593,30 @@ pub fn cli(home: &Path, yes: bool) -> Result<String, String> {
             sources.push(i.from());
         }
     }
+    if ask {
+        eprintln!("\nComing from another agent?");
+        eprintln!("  Found on this computer: {}.", sources.join(", "));
+        eprintln!("  pacwiz can bring over its memories, MCP servers and API keys (skills are");
+        eprintln!("  read where they are). You see the list and confirm before anything changes.");
+    }
     for from in sources {
         let mine: Vec<&Item> = items.iter().filter(|i| i.from() == from).collect();
         if mine.is_empty() {
             continue;
         }
-        eprintln!("\n  {from}");
+        eprintln!("\n  {from}: {} item(s) would be brought over", mine.len());
         for i in &mine {
             eprintln!("    {}", i.label());
         }
-        if ask && !crate::sys::ask(&format!("  bring these over from {from}?")) {
+        if ask && !crate::sys::confirm(&format!("\n  Import your setup from {from}?")) {
             continue;
         }
         for i in mine {
             match apply(home, i) {
-                Ok(()) => done.push(i.label()),
+                Ok(()) => {
+                    eprintln!("  ✓ {}", i.label());
+                    done.push(i.label())
+                }
                 Err(e) => eprintln!("    {}: {e}", i.label()),
             }
         }
@@ -675,7 +684,7 @@ pub fn offer(home: &Path) {
         new.len(),
         from.join(", ")
     );
-    if crate::sys::ask("  look through them now? (later: pacwiz import)") {
+    if crate::sys::yes("  look through them now? (later: pacwiz import)") {
         match cli(home, false) {
             Ok(s) => eprintln!("  {s}"),
             Err(e) => eprintln!("  {e}"),

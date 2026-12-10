@@ -3,6 +3,7 @@
 //! slash commands. No model yet: it offers `pacwiz setup` first.
 
 use crate::{agent, banner, lab, prov, repos, setup, skills, sys, tools, up};
+use std::io::IsTerminal;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
@@ -103,10 +104,10 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         Ok(p) => p,
         Err(e) => {
             eprintln!("pacwiz: {e}");
-            if !sys::ask("No model is set up. Set one up now?") {
+            if !sys::yes("No model is set up. Set one up now?") {
                 return Ok(());
             }
-            setup::run(home)?;
+            setup::run(home, false)?;
             prov::Prov::parse(None)?
         }
     };
@@ -154,7 +155,30 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         ),
         ("Code".into(), group(&["run", "help"])),
         ("Projects".into(), group(&["repos", "skill"])),
-        ("Memory".into(), group(&["remember", "permission"])),
+        (
+            "Memory".into(),
+            format!(
+                "{} · {notes} note(s) kept",
+                group(&["remember", "permission"])
+            ),
+        ),
+        (String::new(), String::new()),
+        (
+            "MCP".into(),
+            some(
+                crate::mcpc::servers(home).keys().cloned().collect(),
+                4,
+                "none yet (pacwiz import)",
+            ),
+        ),
+        (
+            "Skills".into(),
+            some(
+                sk.iter().map(|s| s.name.clone()).collect(),
+                3,
+                "none yet (pacwiz skill add)",
+            ),
+        ),
         (String::new(), String::new()),
         (
             "Settings".into(),
@@ -184,15 +208,11 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 )
             },
         ),
-        (
-            "Skills".into(),
-            format!("{} · {} note(s) kept", sk.len(), notes),
-        ),
     ];
-    let cols = banner::term_size().map_or(120, |s| s.0);
+    let size = banner::term_size();
+    let cols = size.map_or(120, |s| s.0);
     let color = sys::interactive() && std::env::var_os("NO_COLOR").is_none();
-    eprintln!();
-    for line in banner::welcome(
+    let panel = banner::welcome(
         &format!(
             "pacwiz {} · {}",
             env!("PACWIZ_VERSION"),
@@ -203,22 +223,45 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
         "/help commands · /agents · /new fresh session · Ctrl-D quit",
         cols,
         color,
-    ) {
+    );
+    if color && std::io::stdin().is_terminal() {
+        // a clean screen with the input at the bottom; what was there stays in the scrollback.
+        // Below the panel: a blank, the greeting, a blank and the four lines of the input.
+        let rows = size.map_or(0, |s| s.1);
+        let above = rows.saturating_sub(panel.len() + 7);
+        eprint!("{}\x1b[H\x1b[2J{}", "\n".repeat(rows), "\n".repeat(above));
+    } else {
+        eprintln!();
+    }
+    for line in panel {
         eprintln!("{line}");
     }
     eprintln!();
     crate::import::offer(home);
-    eprintln!("  Type a question.\n");
+    eprintln!("  Type a question, or /help for commands.\n");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
     loop {
-        if focus == main {
-            eprint!("› ");
+        let mark = if focus == main {
+            "› ".to_string()
         } else {
-            eprint!("#{focus} › ");
+            format!("#{focus} › ")
+        };
+        // the framed input needs cursor moves, so only where both ends are a terminal
+        let framed = color && std::io::stdin().is_terminal();
+        if framed {
+            let cols = banner::term_size().map_or(80, |s| s.0);
+            eprint!("{}", input_box(&mark, &bar(&p, &l), cols));
+        } else {
+            eprint!("{mark}");
         }
         let _ = std::io::stderr().flush();
-        let Some(Ok(text)) = lines.next() else {
+        let next = lines.next();
+        if framed {
+            // the lower rule and the status line give way to the answer
+            eprint!("\x1b[J");
+        }
+        let Some(Ok(text)) = next else {
             eprintln!();
             drop_if_unused(&l);
             return Ok(());
@@ -298,7 +341,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                 eprintln!("  (pacwiz memory clear removes them)");
             }
             Line::Setup => {
-                if let Err(e) = setup::run(home) {
+                if let Err(e) = setup::run(home, false) {
                     eprintln!("  {e}");
                 }
                 if let Ok(n) = prov::Prov::parse(None) {
@@ -465,10 +508,76 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
                         );
                     }
                     // the provider's words: printable only (CWE-150)
-                    Err(e) => eprintln!("  {}\n", crate::guard::term(&e)),
+                    Err(e) => {
+                        eprintln!("  {}\n", crate::guard::term(&e));
+                        if signed_out(&e) {
+                            sign_in();
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/// The first `n` names, then how many more there are.
+fn some(names: Vec<String>, n: usize, none: &str) -> String {
+    if names.is_empty() {
+        return none.to_string();
+    }
+    let shown: Vec<String> = names
+        .iter()
+        .take(n)
+        .map(|s| crate::guard::term(s))
+        .collect();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        k => format!("{} +{k} more", shown.join(", ")),
+    }
+}
+
+/// The status line under the input: what will answer, and what it is allowed to do.
+fn bar(p: &prov::Prov, l: &lab::Lab) -> String {
+    let on = |b: bool| if b { "on" } else { "off" };
+    format!(
+        "{} · approvals {} · network {} · install {}",
+        p.label(),
+        crate::approvals::mode(),
+        on(l.allow_net),
+        on(l.allow_install)
+    )
+}
+
+/// A rule, the prompt, a rule and the status line, with the cursor left on the prompt. A
+/// question long enough to wrap types over the lower rule until Enter.
+fn input_box(mark: &str, status: &str, cols: usize) -> String {
+    let w = cols.clamp(20, 240) - 1;
+    let rule = "─".repeat(w);
+    let hint = "/help commands · Ctrl-D quit";
+    let mut s: String = status.chars().take(w - 1).collect();
+    let used = s.chars().count() + 1;
+    if used + hint.chars().count() + 2 <= w {
+        s.push_str(&" ".repeat(w - used - hint.chars().count()));
+        s.push_str(hint);
+    }
+    format!("\x1b[2m{rule}\x1b[0m\n\n\x1b[2m{rule}\n {s}\x1b[0m\x1b[2A\r{mark}")
+}
+
+/// Whether a provider's error says the sign-in has run out.
+fn signed_out(e: &str) -> bool {
+    e.starts_with("claude: ") && (e.contains("authenticate") || e.contains("OAuth"))
+}
+
+/// Offer to sign in to Claude Code again, right here.
+fn sign_in() {
+    if sys::yes("  Sign in to Claude Code again now?") {
+        if sys::run_attached(&["claude".into(), "auth".into(), "login".into()]) {
+            eprintln!("  Signed in. Ask again.\n");
+        } else {
+            eprintln!("  Sign-in did not finish. /setup picks another model.\n");
+        }
+    } else {
+        eprintln!("  Later: `claude auth login`, or /setup to pick another model.\n");
     }
 }
 
@@ -476,7 +585,7 @@ pub fn run(home: &Path, steps: usize) -> Result<(), String> {
 /// terminal is put in raw mode for the choice and put back after. None where that is not
 /// possible (Windows, no terminal): the caller prints the list instead.
 #[cfg(unix)]
-fn pick(rows: &[String], start: usize) -> Option<usize> {
+pub(crate) fn pick(rows: &[String], start: usize) -> Option<usize> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let tty = || std::fs::File::open("/dev/tty").ok().map(Stdio::from);
@@ -524,7 +633,7 @@ fn pick(rows: &[String], start: usize) -> Option<usize> {
 }
 
 #[cfg(not(unix))]
-fn pick(_: &[String], _: usize) -> Option<usize> {
+pub(crate) fn pick(_: &[String], _: usize) -> Option<usize> {
     None
 }
 
@@ -618,5 +727,35 @@ mod tests {
         assert_eq!(parse("what is 2+2?"), Line::Ask("what is 2+2?"));
         // a question may contain a slash; only a leading one is a command
         assert_eq!(parse("is a/b fine?"), Line::Ask("is a/b fine?"));
+    }
+}
+
+#[cfg(test)]
+mod screen {
+    use super::*;
+
+    #[test]
+    fn names_are_counted_past_the_first_few() {
+        let v: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(some(v.clone(), 2, "-"), "a, b +1 more");
+        assert_eq!(some(v, 3, "-"), "a, b, c");
+        assert_eq!(some(vec![], 3, "-"), "-");
+    }
+
+    #[test]
+    fn the_input_box_fits_and_ends_on_the_prompt() {
+        for cols in [10, 40, 200] {
+            let b = input_box("› ", "claude · approvals auto", cols);
+            assert!(b.ends_with("\x1b[2A\r› "), "{cols}");
+        }
+    }
+
+    #[test]
+    fn only_an_expired_sign_in_offers_one() {
+        assert!(signed_out(
+            "claude: Failed to authenticate: OAuth session expired and could not be refreshed"
+        ));
+        assert!(!signed_out("claude: no credit"));
+        assert!(!signed_out("ollama: failed to authenticate"));
     }
 }

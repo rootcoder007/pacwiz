@@ -87,6 +87,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "0",
     ),
     (
+        "here",
+        "PACWIZ_HERE",
+        "1 answers in your own R and Python and the current folder instead of a fresh lab",
+        "0",
+    ),
+    (
         "max_tokens",
         "PACWIZ_MAX_TOKENS",
         "tokens (in and out) after which a question asks whether to go on (a background run stops); 0, the default, means no limit",
@@ -127,6 +133,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "PACWIZ_PYTHON",
         "Python program for lab environments when uv is missing",
         "python3",
+    ),
+    (
+        "models",
+        "OLLAMA_MODELS",
+        "folder Ollama's models are in, e.g. on an external drive (used when pacwiz starts Ollama)",
+        "~/.ollama/models",
     ),
     (
         "ollama",
@@ -245,6 +257,7 @@ fn check(key: &str, val: &str) -> Result<(), String> {
         "cran" | "url" if !(val.starts_with("https://") || val.starts_with("http://")) => {
             Err(format!("{key} must be an http(s) address"))
         }
+        "models" if !Path::new(val).is_dir() => Err(format!("there is no folder at {val}")),
         "model" => crate::prov::Prov::parse(Some(val))
             .map(|_| ())
             .map_err(|e| format!("model {val:?} cannot be used here: {e}")),

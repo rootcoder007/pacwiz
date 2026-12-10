@@ -2,6 +2,9 @@
 
 The first release.
 
+- **Ollama:** pacwiz offers to start it when it is not running, setup finds model folders (on external drives too) and lets you pick the folder, local or cloud, and the model.
+- **Screen:** pacwiz opens on a clean screen; the input line is framed with a status bar under it; the opening panel names your MCP servers and skills; an expired Claude Code sign-in offers to sign in again.
+- **First run:** the installer goes straight into `pacwiz setup`, which first offers to bring over what Claude Code, Codex, Hermes and others already know; choices are made with the arrow keys.
 - pacwiz is licensed GPL-3.0-or-later; the benchmark results and data stay CC BY-SA 4.0.
 - **Packages:** `pacwiz add` installs R, Python, Node (JavaScript and TypeScript), Rust, Go, Ruby and Java packages where each language keeps them. `pacwiz up` finds updates across 24 package managers and the git clones and GitHub installs no manager tracks.
 - **Repositories:** `pacwiz repos` compares the copies of a repository (branches, worktrees, stashes, staged, changed and untracked files), says which one is current, and can stop a push from a copy that is behind.

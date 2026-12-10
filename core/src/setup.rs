@@ -151,52 +151,236 @@ fn here(home: &Path) {
     );
 }
 
-fn ollama_local(home: &Path) -> Result<(), String> {
-    if !on_path("ollama") {
-        eprintln!("\n  Ollama is not installed. Install it, then run `pacwiz setup` again:");
-        if cfg!(target_os = "macos") {
-            eprintln!("    brew install ollama        (or the app: https://ollama.com/download)");
-        } else if cfg!(windows) {
-            eprintln!("    https://ollama.com/download");
-        } else {
-            eprintln!("    curl -fsSL https://ollama.com/install.sh | sh");
+/// The command that installs Ollama here, where there is one to run.
+fn ollama_installer() -> Option<(&'static str, Vec<&'static str>)> {
+    if cfg!(windows) {
+        on_path("winget").then_some((
+            "winget install Ollama.Ollama",
+            vec!["winget", "install", "Ollama.Ollama"],
+        ))
+    } else if cfg!(target_os = "macos") {
+        on_path("brew").then_some(("brew install ollama", vec!["brew", "install", "ollama"]))
+    } else {
+        const LINE: &str = "curl -fsSL https://ollama.com/install.sh | sh";
+        on_path("curl").then_some((LINE, vec!["sh", "-c", LINE]))
+    }
+}
+
+/// Offer to install Ollama; true when it is there afterwards.
+fn install_ollama() -> bool {
+    let Some((shown, argv)) = ollama_installer() else {
+        eprintln!("\n  Ollama is not installed: https://ollama.com/download, then `pacwiz setup`.");
+        return false;
+    };
+    if !sys::confirm(&format!(
+        "\n  Ollama is not installed. Install it now with `{shown}`?"
+    )) {
+        eprintln!("  Later: run that, then `pacwiz setup`.");
+        return false;
+    }
+    let argv: Vec<String> = argv.into_iter().map(String::from).collect();
+    if !sys::run_attached(&argv) || !on_path("ollama") {
+        eprintln!("  The install did not finish.");
+        return false;
+    }
+    true
+}
+
+/// One of `rows`: with the arrow keys where they work, by number elsewhere.
+fn menu(rows: &[String], start: usize) -> Option<usize> {
+    if cfg!(unix) {
+        eprintln!("  ↑ ↓ to move, Enter to choose");
+        return crate::chat::pick(rows, start);
+    }
+    for (i, r) in rows.iter().enumerate() {
+        eprintln!("  {:>2}  {r}", i + 1);
+    }
+    line("  which one", &(start + 1).to_string())
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+        .filter(|i| *i < rows.len())
+}
+
+/// Which folder Ollama reads its models from: one of those found, or one typed. Saved, so
+/// pacwiz starts Ollama on it from then on.
+fn pick_store(home: &Path) {
+    let found = ollama::stores();
+    let dir = if found.is_empty() {
+        None
+    } else {
+        eprintln!("\n  Where are your models?");
+        let mut rows: Vec<String> = found
+            .iter()
+            .map(|(p, n)| {
+                format!(
+                    "{}  ({n} model(s))",
+                    crate::guard::term(&p.display().to_string())
+                )
+            })
+            .collect();
+        rows.push("Somewhere else (type the folder)".into());
+        let cur = std::env::var("OLLAMA_MODELS").unwrap_or_default();
+        let start = found
+            .iter()
+            .position(|f| f.0.as_os_str() == cur.as_str())
+            .unwrap_or(0);
+        match menu(&rows, start) {
+            Some(i) if i < found.len() => Some(found[i].0.clone()),
+            Some(_) => None,
+            // Esc: leave the setting alone
+            None => return,
         }
+    };
+    let dir = match dir {
+        Some(d) => d,
+        None => {
+            let typed = line(
+                "  the folder your models are in (Enter for Ollama's own)",
+                "",
+            );
+            if typed.is_empty() {
+                return;
+            }
+            let typed = match (typed.strip_prefix("~/"), std::env::var("HOME")) {
+                (Some(rest), Ok(h)) => Path::new(&h).join(rest),
+                _ => typed.into(),
+            };
+            // a drive or a home folder will do: the models folder inside it is taken
+            ollama::store_in(&typed).unwrap_or(typed)
+        }
+    };
+    let dir = dir.display().to_string();
+    match save(home, "models", &dir) {
+        Ok(()) => std::env::set_var("OLLAMA_MODELS", &dir),
+        Err(e) => eprintln!("  {e}"),
+    }
+}
+
+/// Ask where the models are (they may be on another drive), then start Ollama's server.
+fn start_ollama(home: &Path) -> Option<Vec<ollama::Model>> {
+    if !sys::confirm("\n  Ollama is not running. Start it now?") {
+        return None;
+    }
+    pick_store(home);
+    if let Err(e) = ollama::start() {
+        eprintln!("  {e}");
+    }
+    ollama::local()
+}
+
+fn ollama_local(home: &Path) -> Result<(), String> {
+    if !on_path("ollama") && !install_ollama() {
         return Ok(());
     }
-    let Some(ms) = ollama::local() else {
-        eprintln!("\n  Ollama is installed but not running. Start it (`ollama serve`, or open the app) and run `pacwiz setup` again.");
+    let Some(ms) = ollama::local().or_else(|| start_ollama(home)) else {
+        eprintln!(
+            "\n  Ollama did not start. Open the app or run `ollama serve`, then `pacwiz setup`."
+        );
         return Ok(());
     };
-    let tools: Vec<&ollama::Model> = ms.iter().filter(|m| m.tools()).collect();
-    let name = if tools.is_empty() {
+    eprintln!("\n  Where should the model run?");
+    let places = [
+        "On this machine   private and free".to_string(),
+        "In the cloud      bigger models, on ollama.com (needs an Ollama account)".to_string(),
+    ];
+    let Some(place) = menu(&places, 0) else {
+        return Ok(());
+    };
+    let cloud = place == 1;
+    let name = if cloud {
+        pick_cloud(&ms)
+    } else {
+        pick_here(&ms)?
+    };
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let model = format!("ollama:{name}");
+    if let Err(e) = save(home, "model", &model) {
+        eprintln!("  {e}");
+        if !cloud || !sys::yes("  Sign in to Ollama now?") {
+            return Err(format!("{model} was not saved"));
+        }
+        sys::run_attached(&["ollama".into(), "signin".into()]);
+        line("  press Enter once you have signed in", "");
+        save(home, "model", &model)?;
+    }
+    eprintln!("  model: {model}");
+    Ok(())
+}
+
+/// A model that runs on this machine: one that is here, or a name typed and downloaded. With
+/// none here that can call tools, offers to download one.
+fn pick_here(ms: &[ollama::Model]) -> Result<Option<String>, String> {
+    let here: Vec<&ollama::Model> = ms
+        .iter()
+        .filter(|m| m.tools() && !ollama::is_cloud(&m.name))
+        .collect();
+    if here.is_empty() {
         const PICK: &str = "qwen3.5:4b";
-        eprintln!("\n  None of your Ollama models can call tools, which pacwiz needs.");
-        if !sys::ask(&format!("  Download {PICK} now (about 3 GB)?")) {
+        eprintln!("\n  No model on this machine can call tools, which pacwiz needs.");
+        if !sys::yes(&format!("  Download {PICK} now (about 3 GB)?")) {
             eprintln!(
                 "  Later: `ollama pull {PICK}`, then `pacwiz config set model ollama:{PICK}`."
             );
-            return Ok(());
+            return Ok(None);
         }
         if !sys::run_attached(&["ollama".into(), "pull".into(), PICK.into()]) {
             return Err(format!("ollama pull {PICK} failed"));
         }
-        PICK.to_string()
-    } else {
-        eprintln!("\n  Models that can call tools:");
-        for (i, m) in tools.iter().enumerate() {
-            eprintln!("    {}  {:<32} {:>5.1} GB", i + 1, m.name, m.gb);
+        return Ok(Some(PICK.to_string()));
+    }
+    eprintln!("\n  Which model? (these can call tools, which pacwiz needs)");
+    let mut rows: Vec<String> = here
+        .iter()
+        .map(|m| format!("{:<32} {:>5.1} GB", crate::guard::term(&m.name), m.gb))
+        .collect();
+    rows.push("Another one (type its name)".into());
+    Ok(match menu(&rows, 0) {
+        Some(i) if i < here.len() => Some(here[i].name.clone()),
+        Some(_) => {
+            let name = line("  model name, e.g. qwen3.5:4b", "");
+            let ready = !name.is_empty()
+                && (ms.iter().any(|m| m.name == name)
+                    || (sys::yes(&format!("  You do not have {name}. Download it now?"))
+                        && sys::run_attached(&["ollama".into(), "pull".into(), name.clone()])));
+            ready.then_some(name)
         }
-        let a = line("  which one", "1");
-        let i = a
-            .parse::<usize>()
-            .ok()
-            .filter(|n| (1..=tools.len()).contains(n))
-            .unwrap_or(1);
-        tools[i - 1].name.clone()
-    };
-    save(home, "model", &format!("ollama:{name}"))?;
-    eprintln!("  model: ollama:{name}");
-    Ok(())
+        None => None,
+    })
+}
+
+/// A cloud model: those already added, then ollama.com's list, or a name typed.
+fn pick_cloud(ms: &[ollama::Model]) -> Option<String> {
+    let mut names: Vec<String> = ms
+        .iter()
+        .filter(|m| m.tools() && ollama::is_cloud(&m.name))
+        .map(|m| m.name.clone())
+        .collect();
+    for n in ollama::catalogue() {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    // a list taller than the terminal cannot be redrawn; the rest can be typed
+    names.truncate(15);
+    eprintln!("\n  Which cloud model?");
+    let mut rows: Vec<String> = names.iter().map(|n| crate::guard::term(n)).collect();
+    rows.push("Another one (type its name)".into());
+    match menu(&rows, 0)? {
+        i if i < names.len() => Some(names[i].clone()),
+        _ => {
+            let name = line("  model name, e.g. gpt-oss:120b", "");
+            (!name.is_empty()).then(|| {
+                if ollama::is_cloud(&name) {
+                    name
+                } else {
+                    ollama::cloud_name(&name)
+                }
+            })
+        }
+    }
 }
 
 fn pick_model(home: &Path) -> Result<(), String> {
@@ -204,10 +388,25 @@ fn pick_model(home: &Path) -> Result<(), String> {
         .map(|p| p.label())
         .unwrap_or_else(|_| "none".into());
     eprintln!("\nWhich model should answer questions?  (now: {now})");
-    for (i, (what, needs)) in CHOICES.iter().enumerate() {
-        eprintln!("  {}  {what:<24} {needs}", i + 1);
-    }
-    let Some(c) = choice(&line("  1-12, or Enter to keep", "")) else {
+    let rows: Vec<String> = CHOICES
+        .iter()
+        .enumerate()
+        .map(|(i, (what, needs))| format!("{:>2}  {what:<24} {needs}", i + 1))
+        .collect();
+    let picked = if cfg!(unix) {
+        eprintln!("  ↑ ↓ to move, Enter to choose");
+        let mut all = vec![format!(" 0  {:<24} {now}", "Keep what you have")];
+        all.extend(rows);
+        // with no model yet, the cursor starts on the free local one
+        crate::chat::pick(&all, usize::from(crate::prov::Prov::parse(None).is_err()))
+            .and_then(|i| i.checked_sub(1))
+    } else {
+        for r in &rows {
+            eprintln!("  {r}");
+        }
+        choice(&line("  1-12, or Enter to keep", ""))
+    };
+    let Some(c) = picked else {
         return Ok(());
     };
     match c {
@@ -281,7 +480,7 @@ fn pick_model(home: &Path) -> Result<(), String> {
                 return Err("no model name given".into());
             }
             save(home, "url", &url)?;
-            if sys::ask("  Does it need an API key?") {
+            if sys::yes("  Does it need an API key?") {
                 key(home, "PACWIZ_API_KEY", "the server's own settings")?;
             }
             save(home, "model", &format!("compat:{model}"))
@@ -319,49 +518,74 @@ fn prefs(home: &Path) -> Result<(), String> {
     save(home, "install", if inst { "1" } else { "0" })?;
     let here = sys::ask("  Answer in your own R and Python and the current folder by default (instead of a fresh lab)?");
     save(home, "here", if here { "1" } else { "0" })?;
-    if sys::ask("  Check now which software on this machine is out of date?") {
+    if sys::yes("  Check now which software on this machine is out of date?") {
         eprint!("{}", crate::up::report(&crate::up::check(&[])).0);
     }
     Ok(())
 }
 
-pub fn run(home: &Path) -> Result<(), String> {
+/// `if_new` is how the installers call it: quiet when pacwiz is already set up or when there is
+/// no terminal to ask on.
+pub fn run(home: &Path, if_new: bool) -> Result<(), String> {
+    if if_new && (config::path(home).exists() || !sys::interactive()) {
+        return Ok(());
+    }
     if !sys::interactive() {
         return Err("setup asks questions in a terminal. Without one: `pacwiz config set model ...` and keys in the environment (see `pacwiz config`)".into());
     }
     eprintln!(
-        "pacwiz setup: a model, where things go, two preferences. Enter keeps what is shown."
+        "pacwiz setup: your other agents, a model, where things go, two preferences. Enter keeps what is shown."
     );
     here(home);
-    // each part stands alone: a failure is reported and the next part still runs
+    // each part stands alone: a failure is reported and the next part still runs.
+    // What other agents already know comes first: it can settle the model too.
     for (name, part) in [
-        ("model", pick_model as fn(&Path) -> Result<(), String>),
+        (
+            "other agents",
+            (|h: &Path| crate::import::cli(h, false).map(|s| eprintln!("  {s}")))
+                as fn(&Path) -> Result<(), String>,
+        ),
+        ("model", pick_model),
         ("places", places),
         ("preferences", prefs),
-        ("other agents", |h: &Path| {
-            crate::import::cli(h, false).map(|s| eprintln!("  {s}"))
-        }),
     ] {
         if let Err(e) = part(home) {
             eprintln!("  {name}: {e}");
         }
     }
-    let m = crate::prov::Prov::parse(None)
-        .map(|p| p.label())
-        .unwrap_or_else(|e| e);
-    eprintln!(
-        "\nDone. model: {m}\nsettings: {}\n",
-        config::path(home).display()
-    );
-    eprintln!("  pacwiz                     ask questions here, one after another");
-    eprintln!("  pacwiz aye \"QUESTION\"      one question");
-    eprintln!("  pacwiz config              every setting");
+    match crate::prov::Prov::parse(None) {
+        Ok(p) => eprintln!("\n✓ pacwiz is ready. Model: {}", p.label()),
+        Err(_) => eprintln!("\nAlmost ready: no model yet. `pacwiz setup` picks one."),
+    }
+    eprintln!("  settings: {}", config::path(home).display());
+    eprintln!("\n  When you want more:");
+    for (cmd, what) in [
+        ("pacwiz setup", "change the model, keys or preferences"),
+        ("pacwiz config", "every setting"),
+        ("pacwiz import", "bring over anything new from other agents"),
+        ("pacwiz mcp", "the tool servers it can use"),
+        ("pacwiz up", "what on this machine is out of date"),
+        (
+            "pacwiz aye \"QUESTION\"",
+            "one question, then back to the shell",
+        ),
+    ] {
+        eprintln!("    {cmd:<24} {what}");
+    }
+    eprintln!("\n  Start asking:  pacwiz");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_are_known_settings() {
+        for k in ["install", "here", "model", "models", "url", "repos"] {
+            assert!(config::KEYS.iter().any(|s| s.0 == k), "{k}");
+        }
+    }
 
     #[test]
     fn menu_answers() {

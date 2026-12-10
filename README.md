@@ -185,9 +185,9 @@ pacwiz aye "which copy of pacwiz is the current one?"
 
 ## Research questions (needs a model)
 
-Run `pacwiz setup` once. It looks for what you already have and lets you choose:
+The installer starts `pacwiz setup` for you when you run it in a terminal (`PACWIZ_NO_SETUP=1` skips it; run `pacwiz setup` any time). It looks for what you already have and lets you choose with the arrow keys:
 
-- **Ollama on your machine.** Free and private: install [Ollama](https://ollama.com), then `ollama pull qwen3.5:4b`.
+- **Ollama on your machine.** Free and private. If [Ollama](https://ollama.com) is missing or not running, setup offers to install or start it, then to download a model. It finds model folders, on other drives too, lets you pick one or type a path. Then choose whether the model runs on your machine or in Ollama's cloud, and pick it from the list or type its name.
 - **Ollama on another machine,** such as a server you reach by SSH or Tailscale: set `OLLAMA_HOST` to it (`OLLAMA_HOST=myserver:11434`), or forward the port with `ssh -N -L 11434:localhost:11434 myserver` and use it as if it were local.
 - **Ollama cloud models** (`ollama-cloud:NAME`).
 - **An API key** for Anthropic, OpenAI, Google Gemini, DeepSeek, xAI (Grok), Meta (Muse Spark), Amazon Bedrock (`bedrock`, by default Amazon's open-weight Ergo 1.0 as `global.amazon.ergo-1.0`, with `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION`) or OpenRouter, or any OpenAI-compatible server. Ergo's open weights (`Amazon-FMR/Ergo` on Hugging Face) served by vLLM or SGLang work through the OpenAI-compatible route. Name a model after the provider, such as `gemini:MODEL` for one of Google's newer models.
@@ -199,7 +199,7 @@ If you use Claude Code, Claude Desktop, Codex, Hermes, Cursor, OpenCode, Gemini 
 - their API keys;
 - their model.
 
-pacwiz offers this the first time you open it, and mentions anything new later.
+pacwiz offers this during setup, showing the list before anything changes, and mentions anything new later.
 
 Then ask:
 

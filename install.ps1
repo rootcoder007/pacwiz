@@ -152,5 +152,9 @@ foreach ($row in ($plate -split "`n")) {
   Start-Sleep -Milliseconds 25
 }
 & (Join-Path $dir 'pacwiz.exe') banner words
-Write-Host "`nNext: pacwiz setup picks a model (and tells you where to get one), then pacwiz to ask."
+# a first install in a real console goes straight into setup; scripts and CI do not
+if (-not $env:CI -and -not $env:PACWIZ_NO_SETUP -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  & (Join-Path $dir 'pacwiz.exe') setup --if-new
+}
+Write-Host "`nNext: pacwiz to ask; pacwiz setup picks or changes the model any time."
 Write-Host "Open a new terminal first, so pacwiz is on your PATH."

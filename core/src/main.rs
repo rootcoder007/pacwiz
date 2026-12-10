@@ -146,8 +146,8 @@ fn opts(args: &[String]) -> Result<Opts, String> {
             "-q" | "--quiet" => o.quiet = true,
             "--lab" => o.lab = Some(lab_path(&val()?)),
             "--apply" | "--fix" => o.apply = true,
-            // pacwiz connect's own switches
-            "--use-path" | "--dry-run" | "--deps" | "--code" => o.rest.push(a.clone()),
+            // switches that belong to one command (connect, setup)
+            "--use-path" | "--dry-run" | "--deps" | "--code" | "--if-new" => o.rest.push(a.clone()),
             "--here" => o.here = true,
             "--net" => o.net = true,
             "-c" | "--continue" => o.cont = true,
@@ -777,7 +777,7 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "setup" => {
-            setup::run(&h)?;
+            setup::run(&h, o.rest.iter().any(|a| a == "--if-new"))?;
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
