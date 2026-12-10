@@ -972,7 +972,13 @@ pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
                 "  before: {}\n  now:    {}\n",
                 clip(was.trim(), 400),
                 clip(out.stdout.trim(), 400)
-            ));
+            )); // why it differs, when the step itself said so
+            if !out.stderr.trim().is_empty() {
+                rep.push_str(&format!(
+                    "  messages: {}\n",
+                    crate::guard::term(&clip(out.stderr.trim(), 400))
+                ));
+            }
         }
     }
     Ok((rep, same))

@@ -16,9 +16,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSidToSidW, GetNamedSecurityInfoW, ProgressInvokeNever, SetEntriesInAclW,
-    TreeSetNamedSecurityInfoW, ACCESS_MODE, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS,
-    NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID,
-    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    TreeSetNamedSecurityInfoW, ACCESS_MODE, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
+    REVOKE_ACCESS, SE_FILE_OBJECT, TREE_SEC_INFO_SET, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
+    TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -53,11 +53,6 @@ const NAME: &str = "pacwiz.sandbox";
 // how generic bits are mapped when the grant is copied down to them
 const GENERIC_ALL: u32 = 0x001F_01FF; // FILE_ALL_ACCESS
 const READ_EXECUTE: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
-                                       // what a read-only folder refuses: writing data, attributes, deleting, changing its rights
-                                       // (not SYNCHRONIZE or READ_CONTROL, which reading needs)
-const NO_WRITE: u32 = 0x000D_0156;
-// what a hidden folder refuses: everything but SYNCHRONIZE
-const NO_ACCESS: u32 = 0x000F_01FF;
 const INTERNET_CLIENT: &str = "S-1-15-3-1";
 const SE_GROUP_ENABLED: u32 = 4;
 
@@ -257,14 +252,6 @@ impl Drop for Held {
             held_save(&rows);
         });
     }
-}
-
-/// Refuse the container `mask` on `path` and everything under it: for a hidden or read-only
-/// folder inside one it may write (`--here` in a project). Set at every launch, not recorded: a
-/// reset access list must not leave it off. A deny that cannot be set stops the launch: the
-/// program would otherwise reach what it must not.
-fn deny(path: &Path, sid: PSID, mask: u32) -> Result<(), String> {
-    grant_tree(path, sid, mask, DENY_ACCESS)
 }
 
 fn grant_tree(path: &Path, sid: PSID, mask: u32, mode: ACCESS_MODE) -> Result<(), String> {
@@ -631,17 +618,10 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         .collect();
     // a lab in pacwiz's labs folder keeps its grant (recorded: granting a big tree again at every
     // launch is slow); every other write folder is granted for this launch only (Held)
-    let mut once = vec![];
-    for (i, w) in writes.iter().enumerate().filter(|(_, w)| w.exists()) {
-        if i == 0 && crate::sandbox::under(w, &labs) {
-            grant(w, sid, GENERIC_ALL)?;
-        } else {
-            once.push(w.clone());
-        }
-    }
-    let _held = Held::take(sid, once);
-    // hidden and read-only folders matter only inside a writable one: elsewhere the container
-    // has no access to begin with
+    // a hidden or read-only folder inside one the container may write (--here in a folder that
+    // holds pacwiz's own, the shared caches or a credential folder) is refused, before any grant:
+    // a deny entry under a granted folder did not hold against the container's writes in testing,
+    // and the case is rare (the home folder and above are refused already)
     let list = |k: &str| -> Vec<PathBuf> {
         pol[k]
             .as_array()
@@ -652,21 +632,31 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
             })
             .unwrap_or_default()
     };
-    // names compared as Windows does, without regard to case; never a deny in the labs folder,
-    // where it would stay on a lab for good
-    let inside = |p: &PathBuf| {
-        p.exists()
-            && !crate::sandbox::under(p, &labs)
-            && writes
-                .iter()
-                .any(|w| crate::sandbox::under(p, w) && !crate::sandbox::under(w, p))
-    };
-    for h in list("hide").iter().filter(|p| inside(p)) {
-        deny(h, sid, NO_ACCESS)?;
+    for k in ["hide", "ro"] {
+        for p in list(k).iter().filter(|p| p.exists()) {
+            if let Some(w) = writes.iter().find(|w| {
+                crate::sandbox::under(p, w)
+                    && !crate::sandbox::under(w, p)
+                    && !crate::sandbox::under(p, &labs)
+            }) {
+                return Err(format!(
+                    "{} holds {}, which model code may not {}: run in a folder that does not hold it",
+                    w.display(),
+                    p.display(),
+                    if k == "hide" { "see" } else { "change" }
+                ));
+            }
+        }
     }
-    for r in list("ro").iter().filter(|p| inside(p)) {
-        deny(r, sid, NO_WRITE)?;
+    let mut once = vec![];
+    for (i, w) in writes.iter().enumerate().filter(|(_, w)| w.exists()) {
+        if i == 0 && crate::sandbox::under(w, &labs) {
+            grant(w, sid, GENERIC_ALL)?;
+        } else {
+            once.push(w.clone());
+        }
     }
+    let _held = Held::take(sid, once);
     // the container's temporary folder lives in the first writable folder (the lab)
     if let Some(lab) = writes.first() {
         let t = lab.join("tmp");
