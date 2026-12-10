@@ -145,7 +145,7 @@ pub fn pkg_for(header: &str, pm: &str) -> Option<String> {
     Some(match pm {
         "apt" => deb.to_string(),
         "dnf" | "zypper" => rpm.to_string(),
-        "apk" => format!("{brew}-dev"), // ponytail: Alpine names guessed from upstream names
+        "apk" => format!("{brew}-dev"), // Alpine names guessed from upstream names
         _ => brew.to_string(),
     })
 }

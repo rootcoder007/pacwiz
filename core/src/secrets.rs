@@ -52,7 +52,7 @@ fn private(p: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn private(_: &Path) -> bool {
-    true // ponytail: Windows keeps %USERPROFILE% private by default; ACL checks when someone needs them
+    true // Windows keeps %USERPROFILE% private by default; ACL checks when someone needs them
 }
 
 /// The stored keys, or an error that says why the file was not read.

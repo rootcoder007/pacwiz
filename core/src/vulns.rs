@@ -555,7 +555,7 @@ const SKIP: [&str; 8] = [
 /// Every dependency pinned in the lockfiles under `root` (and its folders, as Dependabot reads
 /// them): Cargo.lock, package-lock.json, requirements*.txt, Gemfile.lock, packages.lock.json,
 /// go.sum and renv.lock. What a project pins, not what this machine happens to have installed.
-/// ponytail: `file` carries the lockfile a dependency came from (vulns has no use for the
+/// `file` carries the lockfile a dependency came from (vulns has no use for the
 /// licence file it holds elsewhere).
 pub fn lock_deps(root: &Path) -> Vec<Dep> {
     let mut out = vec![];

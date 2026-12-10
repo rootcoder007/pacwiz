@@ -759,7 +759,7 @@ fn splice(c: Box<dyn Conn>, s: Box<dyn Conn>, up: Swap, down: Vec<(Vec<u8>, Vec<
 }
 
 fn pipe(mut from: Box<dyn Conn>, mut to: Box<dyn Conn>, mut sw: Swap) {
-    // ponytail: a stand-in split across reads more than 100 ms apart goes out unswapped; it
+    // A stand-in split across reads more than 100 ms apart goes out unswapped; it
     // is held only while the bytes so far could be its start
     let _ = from.wait(Some(Duration::from_millis(100)));
     let mut b = [0u8; 16384];
