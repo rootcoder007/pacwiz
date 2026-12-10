@@ -13,16 +13,11 @@ on_path <- function(name, windows = .Platform$OS.type == "windows") {
   exts <- if (windows) c(".exe", ".com") else ""
   abs <- if (windows) "^([A-Za-z]:[/\\\\]|[/\\\\]{2})" else "^/"
   dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1]]
-  for (d in dirs[grepl(abs, dirs)]) {
-    for (e in exts) {
-      f <- file.path(d, paste0(name, e))
-      if (file.exists(f) && !dir.exists(f) &&
-            (windows || file.access(f, 1L) == 0L)) {
-        return(f)
-      }
-    }
-  }
-  ""
+  dirs <- grep(abs, dirs, value = TRUE)
+  f <- file.path(rep(dirs, each = length(exts)), paste0(name, exts))
+  f <- f[file.exists(f) & !dir.exists(f)]
+  if (!windows) f <- f[file.access(f, 1L) == 0L]
+  if (length(f)) f[[1L]] else ""
 }
 
 core <- function() {
