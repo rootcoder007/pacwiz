@@ -164,6 +164,21 @@ pub fn hints(log: &str) -> String {
     out.join("\n")
 }
 
+/// A new folder in the temporary folder that only this user may enter. It is made here, so it
+/// cannot be one another user made or linked there first (CWE-377, CWE-59).
+pub fn private_temp_dir(prefix: &str) -> std::io::Result<std::path::PathBuf> {
+    let d = std::env::temp_dir().join(format!("{prefix}-{}", crate::lab::now_id()));
+    #[allow(unused_mut)] // set only on unix
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(&d)?; // an error if anything is already there
+    Ok(d)
+}
+
 /// Can we talk to a person? (stderr is a terminal, and PACWIZ_NO_PROMPT is unset)
 pub fn interactive() -> bool {
     std::io::stderr().is_terminal() && std::env::var_os("PACWIZ_NO_PROMPT").is_none()

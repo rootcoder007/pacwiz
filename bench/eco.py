@@ -136,6 +136,7 @@ def maven():
             q = f"https://repo1.maven.org/maven2/{g.replace('.', '/')}/{a}/maven-metadata.xml"
             for t in range(3):
                 try:
+                    # nosemgrep: dynamic-urllib-use-detected -- https://repo1.maven.org, names from MAVEN above
                     meta = urllib.request.urlopen(q, timeout=90).read().decode()
                     break
                 except Exception:

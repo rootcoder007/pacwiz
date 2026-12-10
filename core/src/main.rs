@@ -174,6 +174,8 @@ fn main() -> ExitCode {
 }
 
 fn go(args: &[String]) -> Result<ExitCode, String> {
+    // pacwiz's folder is closed to other users before anything is written to it
+    let _ = lab::private_home();
     // the sandbox launchers: their arguments are another program's, so no option parsing, and
     // no settings or keys loaded
     match args.first().map(String::as_str) {

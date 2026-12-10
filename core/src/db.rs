@@ -156,6 +156,49 @@ def show(cur):
     table([d[0] for d in cur.description], cur.fetchmany(LIMIT + 1))
 import urllib.parse as up
 U = up.urlparse(T)
+import re as _re
+def code_only(sql):
+    """The SQL with comments and quoted text blanked (T-SQL and standard quoting: no backslash
+    escapes), so what is left is what runs."""
+    out, i, n = [], 0, len(sql)
+    while i < n:
+        if sql.startswith("--", i):
+            j = sql.find("\n", i); i = n if j < 0 else j; out.append(" "); continue
+        if sql.startswith("/*", i):
+            j = sql.find("*/", i + 2); i = n if j < 0 else j + 2; out.append(" "); continue
+        c = sql[i]
+        if c in "'\"[`":
+            close = "]" if c == "[" else c
+            j = i + 1
+            while j < n:
+                if sql[j] == close:
+                    if j + 1 < n and sql[j + 1] == close:
+                        j += 2; continue
+                    break
+                j += 1
+            i = j + 1; out.append(" x "); continue
+        out.append(c); i += 1
+    return "".join(out)
+def one_read(sql, kind):
+    """Refuse what could write or run more than one statement; the transaction is read-only
+    where the database has that, and rolled back everywhere."""
+    words = code_only(sql).lower().split()
+    first = words[0] if words else ""
+    if first not in ("select", "with", "values", "table", "show", "explain", "describe", "desc"):
+        raise SystemExit(f"this tool reads: one SELECT (or WITH, SHOW, EXPLAIN), not {first or 'nothing'!r}")
+    if ";" in sql.strip().rstrip(";"):
+        raise SystemExit("this tool reads: one statement at a time, with no ; inside it")
+    if kind == "mysql" and _re.search(r"outfile|dumpfile", sql, _re.I):
+        raise SystemExit("this tool reads: INTO OUTFILE and INTO DUMPFILE write files")
+    if kind == "mssql":
+        # T-SQL runs several statements without a ; between them, and has no read-only transaction
+        bad = {"insert", "update", "delete", "merge", "into", "exec", "execute", "drop", "alter", "create",
+               "truncate", "grant", "revoke", "deny", "backup", "restore", "dbcc", "bulk", "openrowset",
+               "opendatasource", "openquery", "shutdown", "kill", "reconfigure", "commit", "rollback",
+               "begin", "save", "waitfor", "use", "set", "declare", "go", "readtext", "writetext", "updatetext"}
+        hit = sorted(bad & set(_re.findall(r"[a-z_]+", code_only(sql).lower())))
+        if hit or _re.search(r"\bxp_|\bsp_", code_only(sql), _re.I):
+            raise SystemExit(f"this tool reads: {', '.join(hit) or 'xp_/sp_ procedures'} can write or run other statements")
 "#;
 
 /// The SQL databases through DB-API: list, schema, query, then always a rollback.
@@ -168,6 +211,7 @@ elif A == "schema":
     sch, _, tab = X.rpartition(".")
     cur.execute(SCHEMA, (tab,))
 else:
+    one_read(X, KIND)
     cur.execute(X)
 show(cur)
 con.rollback()
@@ -289,6 +333,9 @@ else:
 
 const SQLITE: &str = r#"import sqlite3, pathlib
 con = sqlite3.connect(pathlib.Path(T).resolve().as_uri() + "?mode=ro", uri=True)
+# mode=ro alone still lets VACUUM INTO and ATTACH make new files: reads only
+READS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+con.set_authorizer(lambda a, x, *r: sqlite3.SQLITE_OK if a in READS or (a == sqlite3.SQLITE_PRAGMA and x == "table_info") else sqlite3.SQLITE_DENY)
 if A == "list":
     show(con.execute("select name, type from sqlite_master where type in ('table', 'view') order by name"))
 elif A == "schema":
@@ -311,6 +358,12 @@ elif KIND in ("postgres", "mysql"):
     con.execute(f"attach {q(url)} as src (type {KIND}, read_only)"); con.execute("use src")
 else:
     con.execute(f"create view data as select * from {q(T)}")
+# from here on no file but the data itself, no new database, no extension, and no way to undo that
+import glob
+mine = [T] if KIND == "duckdb" else sorted(glob.glob(T)) if KIND == "file" else []
+con.execute("set allowed_paths = " + "[" + ", ".join(q(os.path.abspath(f)) for f in mine) + "]")
+con.execute("set enable_external_access = false")
+con.execute("set lock_configuration = true")
 if A == "list":
     rel = con.sql("select table_schema, table_name, table_type from information_schema.tables order by 1, 2")
 elif A == "schema":
@@ -488,5 +541,42 @@ mod tests {
             c.starts_with("T, A, X, KIND = \"a.db\", \"schema\", \"x\\\"); import os; os.system(\\\"id\", \"sqlite\"\n"),
             "{c}"
         );
+    }
+
+    #[test]
+    fn only_one_read_gets_through() {
+        if !crate::prov::on_path("python3") {
+            return;
+        }
+        let check = r#"
+def refused(q, k):
+    try:
+        one_read(q, k)
+    except SystemExit:
+        return True
+    return False
+for k in ("postgres", "mysql", "mssql", "oracle"):
+    for q in ["select 1", "  /* c */ SELECT * FROM t;", "with a as (select 1) select * from a", "select 'a' || 'b'"]:
+        assert not refused(q, k), (k, q)
+    for q in ["insert into t values (1)", "commit; insert into t values (1)", "select 1; delete from t",
+              "begin commit; insert into t values(1); end;", "declare x int", "select 1 -- ; drop", "select ';'", "", "   ", "/* only */"]:
+        assert refused(q, k), (k, q)
+assert refused("select * from t into outfile '/tmp/x'", "mysql")
+assert refused("select 1 insert into t values (1)", "mssql")
+assert refused("select 1 commit", "mssql")
+assert refused("select * into newt from t", "mssql")
+assert refused("select 1 exec xp_cmdshell 'x'", "mssql")
+assert not refused("select 'please update' as note from [insert]", "mssql"), "words inside quotes are text"
+assert refused("select 'a'' x' insert into t values (1)", "mssql"), "doubled quotes stay inside"
+assert code_only("a 'b;c' [d]]e] \"f\" -- g\nh /* i */ j") .split() == ["a", "x", "x", "x", "h", "j"]
+print("ok")
+"#;
+        let code = format!("T = 'x'\n{SHOW}{check}");
+        let o = std::process::Command::new("python3")
+            .args(["-I", "-c", &code])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "ok");
     }
 }

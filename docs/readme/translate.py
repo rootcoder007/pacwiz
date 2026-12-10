@@ -79,7 +79,9 @@ def relink(s):
 
 def ask(model, lang, text):
     host = os.environ.get("OLLAMA_HOST", "localhost:11434")
-    host = host if host.startswith("http") else "http://" + host
+    host = host if host.startswith(("http://", "https://")) else "http://" + host
+    if not host.startswith(("http://", "https://")):
+        sys.exit(f"OLLAMA_HOST must be an http(s) address, not {host!r}")
     sys_prompt = (f"Translate the user's Markdown into {lang}. Keep the Markdown structure (headings, lists, tables, bold) "
                   "exactly. Markers like ⟦12⟧ stand for code, links and HTML: copy every marker exactly once, unchanged, "
                   "in the place it belongs. Keep product, command and package names (pacwiz, Claude Code, R, Python, "
@@ -89,6 +91,7 @@ def ask(model, lang, text):
     req = urllib.request.Request(host + "/api/chat", body, {"Content-Type": "application/json"})
     for attempt in range(5):  # a server on the tailnet can drop out for a moment
         try:
+            # nosemgrep: dynamic-urllib-use-detected -- an http(s) address, checked above
             with urllib.request.urlopen(req, timeout=600) as r:
                 return json.loads(r.read())["message"]["content"].strip()
         except (OSError, ValueError) as e:

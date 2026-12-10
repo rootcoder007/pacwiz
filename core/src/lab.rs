@@ -249,6 +249,25 @@ pub fn home() -> PathBuf {
     }
 }
 
+/// home(), made if it is not there and closed to other users (0700 on Unix): labs hold questions,
+/// data and what the model said, and the sessions what was asked (CWE-276).
+pub fn private_home() -> PathBuf {
+    let h = home();
+    close_to_others(&h);
+    h
+}
+
+fn close_to_others(d: &Path) {
+    let _ = fs::create_dir_all(d);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(d).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+            let _ = fs::set_permissions(d, fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
 pub fn rscript() -> String {
     std::env::var("PACWIZ_RSCRIPT").unwrap_or_else(|_| "Rscript".into())
 }
@@ -951,6 +970,26 @@ mod tests {
         assert!(
             formula_cells(&d, later).is_empty(),
             "only files changed since"
+        );
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_home_folder_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp_home("priv");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        close_to_others(&d);
+        assert_eq!(
+            fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let new = d.join("new");
+        close_to_others(&new);
+        assert_eq!(
+            fs::metadata(&new).unwrap().permissions().mode() & 0o777,
+            0o700
         );
         let _ = fs::remove_dir_all(d);
     }

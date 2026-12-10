@@ -66,6 +66,15 @@ pub fn defs(allow_install: bool, allow_update: bool) -> Vec<Value> {
 
 /// Run one tool call. Returns (text for the model, is_error).
 /// Run one tool call, after the approval check; permission requests are answered here.
+/// A folder the model named, as a path even when it starts with '-' (never an option, CWE-88).
+fn path_arg(p: &str) -> String {
+    if p.starts_with('-') {
+        format!("./{p}")
+    } else {
+        p.to_string()
+    }
+}
+
 pub fn call(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
     let (text, err) = call_raw(lab, name, args);
     // every result leaves here, to pacwiz's own model or to another agent (serve, call, bridge):
@@ -171,7 +180,7 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
             Err(e) => (e, true),
         },
         "vulns" => {
-            let p = s("path");
+            let p = path_arg(&s("path"));
             match crate::vulns::cli(&if p.is_empty() { vec![] } else { vec![p] }) {
                 Ok((t, _)) => (t, false),
                 Err(e) => (e, true),
@@ -181,10 +190,13 @@ fn call_step(lab: &mut Lab, name: &str, args: &Value) -> (String, bool) {
         "licenses" => {
             let mut a = vec![];
             if !s("dep").is_empty() {
+                if s("dep").starts_with('-') || s("project").starts_with('-') {
+                    return ("a licence and a project, not options".into(), true);
+                }
                 a.extend([s("dep"), "in".into(), s("project")]);
             } else {
                 if !s("path").is_empty() {
-                    a.push(s("path"));
+                    a.push(path_arg(&s("path")));
                 }
                 if !s("as").is_empty() {
                     a.extend(["--as".into(), s("as")]);
@@ -424,6 +436,23 @@ mod tests {
         assert!(call(&mut lab, "run", &Value::Null).1);
         assert!(call(&mut lab, "help", &json!({"pkg": "x;y"})).1);
         assert!(call(&mut lab, "install", &json!({"pkgs": ["fixest"]})).1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_path_from_the_model_is_never_an_option() {
+        assert_eq!(path_arg("--code"), "./--code");
+        assert_eq!(path_arg("-x"), "./-x");
+        assert_eq!(path_arg("src"), "src");
+        assert_eq!(path_arg(""), "");
+        let home = std::env::temp_dir().join(format!("pacwiz-t88-{}", crate::lab::now_id()));
+        let mut lab = Lab::new(&home, false).unwrap();
+        let (t, err) = call(
+            &mut lab,
+            "licenses",
+            &serde_json::json!({"dep": "--json", "project": "MIT"}),
+        );
+        assert!(err && t.contains("not options"), "{t}");
         let _ = std::fs::remove_dir_all(home);
     }
 }

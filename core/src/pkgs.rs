@@ -102,16 +102,18 @@ pub fn add(pkgs: &[String], live: bool) -> Out {
             "r" => match install_code(R_USER_LIB, list) {
                 Err(e) => fail(e),
                 Ok(code) => {
-                    let f =
-                        std::env::temp_dir().join(format!("pacwiz-add-{}.R", crate::lab::now_id()));
-                    if let Err(e) = std::fs::write(&f, code) {
-                        fail(e.to_string())
-                    } else {
-                        let mut c = Command::new(rscript());
-                        c.arg(&f);
-                        let o = run(c, live);
-                        let _ = std::fs::remove_file(f);
-                        o
+                    // in a folder of its own: the script runs, so no one else may place or swap it
+                    match crate::sys::private_temp_dir("pacwiz-add")
+                        .and_then(|d| std::fs::write(d.join("add.R"), code).map(|_| d))
+                    {
+                        Err(e) => fail(e.to_string()),
+                        Ok(d) => {
+                            let mut c = Command::new(rscript());
+                            c.arg(d.join("add.R"));
+                            let o = run(c, live);
+                            let _ = std::fs::remove_dir_all(d);
+                            o
+                        }
                     }
                 }
             },
