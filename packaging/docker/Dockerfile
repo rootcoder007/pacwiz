@@ -2,7 +2,7 @@
 # The release job puts pacwiz-amd64 and pacwiz-arm64 next to this file.
 #   docker run --rm -it ghcr.io/rootcoder007/pacwiz up
 # Languages are added as needed, as root: apk add python-3.13 nodejs R ...
-FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
+FROM cgr.dev/chainguard/wolfi-base@sha256:d755c5d7723c17bc9a1baed5b1461ebf50e94a39c7b306dfee2862eeb8ff4dcc
 ARG TARGETARCH
 COPY pacwiz-${TARGETARCH} /usr/bin/pacwiz
 # wolfi-base points apk at apk.cgr.dev/chainguard, which wants an account for packages: the open
