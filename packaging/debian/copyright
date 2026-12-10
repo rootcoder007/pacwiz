@@ -10,7 +10,7 @@ Files: core/vendor/srt-win/*
 Copyright: 2025 Anthropic
 License: Apache-2.0
 
-Files: bench/accuracy/* bench/redteam/* BENCH.md
+Files: bench/accuracy/* bench/redteam/* bench/BENCH.md
 Copyright: 2026 Vansh Singh Ruhela (rootcoder007)
 License: CC-BY-SA-4.0
 

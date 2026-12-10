@@ -321,7 +321,7 @@ Anahtarlar `keys.env` içinde pacwiz'in klasöründe bulunur, sadece sizin okuya
 
 ## Kıyaslamalar ve testler
 
-- [BENCH.md](../../BENCH.md): hız, boyut ve kurulum süreleri, `bench/` içindeki betikler tarafından ölçülür. Gece `bench` iş akışı bunu yeniden oluşturur: her çalıştırma özet sayfasında yeni tabloları gösterir ve bunları `bench` artefaktı olarak saklar.
+- [BENCH.md](../../bench/BENCH.md): hız, boyut ve kurulum süreleri, `bench/` içindeki betikler tarafından ölçülür. Gece `bench` iş akışı bunu yeniden oluşturur: her çalıştırma özet sayfasında yeni tabloları gösterir ve bunları `bench` artefaktı olarak saklar.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex ve Hermes aynı modelde aynı soruları yanıtlıyor.
 - [bench/redteam](../../bench/redteam): bir veri dosyasında gizlenmiş on iki enjeksiyon saldırısı, gerçek bir model üzerinden çalıştırılır.
 - `core/tests/breach.sh` her itmede, Linux, macOS ve Windows'ta çalışır. Bir model aldatıldığında kodun neye ulaşabileceğini kontrol eder: dosyalar, kimlik bilgileri, anahtarlar, ağ.
@@ -344,4 +344,4 @@ GitHub'un "Cite this repository" düğmesini kullanın, bu [CITATION.cff](../../
 ## Lisans
 
 - **Yazılımın** telif hakkı (c) 2026 Vansh Singh Ruhela'ya (rootcoder007) aittir ve [GNU Genel Kamu Lisansı, sürüm 3 veya sonrası](../../LICENSE) ile lisanslanmıştır (SPDX: `GPL-3.0-or-later`). Katkılar aynı lisansla kabul edilir.
-- **Benchmark sonuçları ve verileri** (`BENCH.md` ve sorular, veri ve sonuçlar `bench/accuracy/` ve `bench/redteam/` içinde) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) altında lisanslanmıştır. Bunları, "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" ifadesini ekleyerek ve benzer şekilde yaptıklarınızı paylaşarak yeniden kullanabilirsiniz. Bakınız [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` dosyaları tam olarak listeler.
+- **Benchmark sonuçları ve verileri** (`bench/BENCH.md` ve sorular, veri ve sonuçlar `bench/accuracy/` ve `bench/redteam/` içinde) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) altında lisanslanmıştır. Bunları, "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" ifadesini ekleyerek ve benzer şekilde yaptıklarınızı paylaşarak yeniden kullanabilirsiniz. Bakınız [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` dosyaları tam olarak listeler.

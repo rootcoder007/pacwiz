@@ -321,7 +321,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## Benchmarks and tests
 
-- [BENCH.md](../../BENCH.md): വേഗം, വലുപ്പം, ഇൻസ്റ്റാൾ സമയം എന്നിവ, `bench/`里的 സ്ക്രിപ്റ്റുകൾ ഉപയോഗിച്ച് അളക്കപ്പെട്ടത്. nightly `bench` വർക്ക്‌ഫ്ലോ അത് പുനർനിർമിക്കുന്നു: ഓരോ റണ്ണും അതിന്റെ സംഗ്രഹ പേജിൽ പുതിയ പട്ടികകൾ കാണിക്കുകയും അവയെ `bench` ആർട്ടിഫാക്ടായി സൂക്ഷിക്കുകയും ചെയ്യുന്നു.
+- [BENCH.md](../../bench/BENCH.md): വേഗം, വലുപ്പം, ഇൻസ്റ്റാൾ സമയം എന്നിവ, `bench/`里的 സ്ക്രിപ്റ്റുകൾ ഉപയോഗിച്ച് അളക്കപ്പെട്ടത്. nightly `bench` വർക്ക്‌ഫ്ലോ അത് പുനർനിർമിക്കുന്നു: ഓരോ റണ്ണും അതിന്റെ സംഗ്രഹ പേജിൽ പുതിയ പട്ടികകൾ കാണിക്കുകയും അവയെ `bench` ആർട്ടിഫാക്ടായി സൂക്ഷിക്കുകയും ചെയ്യുന്നു.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex, Hermes എന്നിവ ഒരേ മോഡലിൽ ഒരേ ചോദ്യങ്ങൾക്ക് ഉത്തരം നൽകുന്നു.
 - [bench/redteam](../../bench/redteam): ഒരു ഡാറ്റാ ഫയലിൽ മറഞ്ഞിരിക്കുന്ന പന്ത്രണ്ട് ഇൻജെക്ഷൻ ആക്രമണങ്ങൾ, യഥാർത്ഥ മോഡലിലൂടെ പ്രവർത്തിക്കുന്നു.
 - `core/tests/breach.sh` ഓരോ പുഷിലും, Linux, macOS, Windows എന്നിവയിൽ പ്രവർത്തിക്കുന്നു. മോഡൽ വഞ്ചിക്കപ്പെട്ടാൽ കോഡ് എന്തെല്ലാം എത്താൻ കഴിയും എന്ന് പരിശോധിക്കുന്നു: ഫയലുകൾ, ക്രെഡൻഷ്യലുകൾ, കീകൾ, നെറ്റ്‌വർക്ക്.
@@ -344,4 +344,4 @@ GitHub-ന്റെ "Cite this repository" ബട്ടൺ ഉപയോഗിക
 ## ലൈസൻസ്
 
 - **സോഫ്റ്റ്‌വെയറിന്റെ** പകർപ്പവകാശം (c) 2026 Vansh Singh Ruhela (rootcoder007)-ന് ആണ്; ഇത് [GNU General Public License, പതിപ്പ് 3 അല്ലെങ്കിൽ അതിനുശേഷമുള്ളത്](../../LICENSE) പ്രകാരം ലൈസൻസ് ചെയ്തിരിക്കുന്നു (SPDX: `GPL-3.0-or-later`). സംഭാവനകൾ ഇതേ ലൈസൻസിൽ സ്വീകരിക്കുന്നു.
-- **ബെഞ്ച്മാർക്ക് ഫലങ്ങളും ഡാറ്റയും** (`BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) പ്രകാരം ലൈസൻസുചെയ്യപ്പെട്ടതാണ്. നിങ്ങൾക്ക് അവ വീണ്ടും ഉപയോഗിക്കാൻ കഴിയും, "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" എന്ന് ക്രെഡിറ്റ് നൽകി, നിങ്ങൾ 만든തിനെ സമാനമായി പങ്കിടുക. കാണുക [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` lists the files exactly.
+- **ബെഞ്ച്മാർക്ക് ഫലങ്ങളും ഡാറ്റയും** (`bench/BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) പ്രകാരം ലൈസൻസുചെയ്യപ്പെട്ടതാണ്. നിങ്ങൾക്ക് അവ വീണ്ടും ഉപയോഗിക്കാൻ കഴിയും, "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" എന്ന് ക്രെഡിറ്റ് നൽകി, നിങ്ങൾ 만든തിനെ സമാനമായി പങ്കിടുക. കാണുക [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` lists the files exactly.

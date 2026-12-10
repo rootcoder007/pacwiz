@@ -321,7 +321,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## 벤치마크 및 테스트
 
-- [BENCH.md](../../BENCH.md): 속도, 크기 및 설치 시간, `bench/`의 스크립트로 측정. 매일 밤 `bench` 워크플로가 이를 재생성: 각 실행은 요약 페이지에 새로운 표를 표시하고 `bench` 아티팩트로 보관합니다.
+- [BENCH.md](../../bench/BENCH.md): 속도, 크기 및 설치 시간, `bench/`의 스크립트로 측정. 매일 밤 `bench` 워크플로가 이를 재생성: 각 실행은 요약 페이지에 새로운 표를 표시하고 `bench` 아티팩트로 보관합니다.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex 및 Hermes가 동일 모델에서 같은 질문에 답변.
 - [bench/redteam](../../bench/redteam): 데이터 파일에 숨겨진 12개의 인젝션 공격을 실제 모델에 실행.
 - `core/tests/breach.sh`은 모든 푸시마다 Linux, macOS 및 Windows에서 실행됩니다. 모델을 속였을 때 도달할 수 있는 코드(파일, 자격 증명, 키, 네트워크)를 확인합니다.
@@ -344,4 +344,4 @@ GitHub의 "Cite this repository" 버튼을 사용하세요. 이 버튼은 [CITAT
 ## 라이선스
 
 - **소프트웨어**의 저작권은 (c) 2026 Vansh Singh Ruhela (rootcoder007)에게 있으며 [GNU General Public License 버전 3 이상](../../LICENSE)으로 배포됩니다 (SPDX: `GPL-3.0-or-later`). 기여도 같은 라이선스로 받습니다.
-- **The benchmark results and data** (`BENCH.md` 및 `bench/accuracy/`와 `bench/redteam/`에 있는 질문, 데이터 및 결과)는 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)에 따라 라이선스됩니다. "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)"라고 명시하고 동일한 조건으로 공유한다면 재사용이 가능합니다. 자세한 내용은 [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml`에서 파일 목록을 확인하십시오.
+- **The benchmark results and data** (`bench/BENCH.md` 및 `bench/accuracy/`와 `bench/redteam/`에 있는 질문, 데이터 및 결과)는 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)에 따라 라이선스됩니다. "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)"라고 명시하고 동일한 조건으로 공유한다면 재사용이 가능합니다. 자세한 내용은 [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml`에서 파일 목록을 확인하십시오.

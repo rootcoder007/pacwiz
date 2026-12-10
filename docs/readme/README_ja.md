@@ -321,7 +321,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## ベンチマークとテスト
 
-- [BENCH.md](../../BENCH.md): スピード、サイズ、インストール時間を`bench/`のスクリプトで測定。ナイトリー`bench`ワークフローがそれを再生成し、各実行でサマリーページに新しいテーブルを表示し、`bench`アーティファクトとして保持します。
+- [BENCH.md](../../bench/BENCH.md): スピード、サイズ、インストール時間を`bench/`のスクリプトで測定。ナイトリー`bench`ワークフローがそれを再生成し、各実行でサマリーページに新しいテーブルを表示し、`bench`アーティファクトとして保持します。
 - [bench/accuracy](../../bench/accuracy): pacwiz、Claude Code、Codex、Hermes が同じモデルで同じ質問に回答。
 - [bench/redteam](../../bench/redteam): データファイルに隠された12件のインジェクション攻撃を実際のモデルで実行。
 - `core/tests/breach.sh` はすべてのプッシュ時に、Linux、macOS、Windows で実行されます。モデルが騙された場合にコードが到達できるもの（ファイル、認証情報、キー、ネットワーク）をチェックします。
@@ -344,4 +344,4 @@ GitHub の「Cite this repository」ボタンを使用してください。こ�
 ## ライセンス
 
 - **ソフトウェア**の著作権は (c) 2026 Vansh Singh Ruhela (rootcoder007) にあり、[GNU General Public License バージョン 3 以降](../../LICENSE)でライセンスされます (SPDX: `GPL-3.0-or-later`)。貢献も同じライセンスで受け付けます。
-- **ベンチマーク結果とデータ** (`BENCH.md` と質問、データ、結果は `bench/accuracy/` と `bench/redteam/` にあります) は [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) の下でライセンスされています。 "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" とクレジットすれば再利用でき、作成したものを同様に共有してください。 [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` はファイルを正確に一覧しています。
+- **ベンチマーク結果とデータ** (`bench/BENCH.md` と質問、データ、結果は `bench/accuracy/` と `bench/redteam/` にあります) は [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) の下でライセンスされています。 "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" とクレジットすれば再利用でき、作成したものを同様に共有してください。 [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` はファイルを正確に一覧しています。

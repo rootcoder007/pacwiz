@@ -333,7 +333,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## เกณฑ์การวัดและการทดสอบ
 
-- [BENCH.md](../../BENCH.md): ความเร็ว, ขนาดและเวลาในการติดตั้ง, วัดโดยสคริปต์ใน `bench/`. เวิร์กโฟลว์ `bench` รายคืนจะสร้างมันใหม่: แต่ละครั้งที่รันจะแสดงตารางใหม่บนหน้าสรุปและเก็บเป็นศิลปวัตถุ `bench` ของมัน.
+- [BENCH.md](../../bench/BENCH.md): ความเร็ว, ขนาดและเวลาในการติดตั้ง, วัดโดยสคริปต์ใน `bench/`. เวิร์กโฟลว์ `bench` รายคืนจะสร้างมันใหม่: แต่ละครั้งที่รันจะแสดงตารางใหม่บนหน้าสรุปและเก็บเป็นศิลปวัตถุ `bench` ของมัน.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex และ Hermes ตอบคำถามเดียวกันบนโมเดลเดียวกัน.
 - [bench/redteam](../../bench/redteam): การโจมตีแบบฉีด 12 รายการที่ซ่อนอยู่ในไฟล์ข้อมูล, รันผ่านโมเดลจริง.
 - `core/tests/breach.sh` ทำงานบนทุกการ push, บน Linux, macOS และ Windows. มันตรวจสอบว่าโค้ดสามารถเข้าถึงอะไรได้บ้างหากโมเดลถูกหลอก: ไฟล์, ข้อมูลประจำตัว, กุญแจ, เครือข่าย.
@@ -356,4 +356,4 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 ## ใบอนุญาต
 
 - **ซอฟต์แวร์** มีลิขสิทธิ์ (c) 2026 Vansh Singh Ruhela (rootcoder007) และเผยแพร่ภายใต้ [GNU General Public License รุ่น 3 หรือใหม่กว่า](../../LICENSE) (SPDX: `GPL-3.0-or-later`) การมีส่วนร่วมรับภายใต้สัญญาอนุญาตเดียวกัน
-- **ผลการทดสอบและข้อมูล** (`BENCH.md` และคำถาม, ข้อมูลและผลลัพธ์ใน `bench/accuracy/` และ `bench/redteam/`) ได้รับอนุญาตภายใต้ [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). คุณสามารถนำกลับมาใช้ใหม่ได้หากให้เครดิต "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" และแบ่งปันสิ่งที่คุณทำจากข้อมูลเหล่านั้นในลักษณะเดียวกัน. ดู [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` แสดงรายการไฟล์อย่างแม่นยำ.
+- **ผลการทดสอบและข้อมูล** (`bench/BENCH.md` และคำถาม, ข้อมูลและผลลัพธ์ใน `bench/accuracy/` และ `bench/redteam/`) ได้รับอนุญาตภายใต้ [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). คุณสามารถนำกลับมาใช้ใหม่ได้หากให้เครดิต "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" และแบ่งปันสิ่งที่คุณทำจากข้อมูลเหล่านั้นในลักษณะเดียวกัน. ดู [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` แสดงรายการไฟล์อย่างแม่นยำ.

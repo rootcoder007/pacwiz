@@ -333,7 +333,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## Бенчмаркове и тестове
 
-- [BENCH.md](../../BENCH.md): скорост, размер и времена за инсталиране, измерени от скриптовете в `bench/`. Нощният `bench` работен процес го регенерира: всяко изпълнение показва новите таблици на страницата със сумиране и ги запазва като артефакт `bench`.
+- [BENCH.md](../../bench/BENCH.md): скорост, размер и времена за инсталиране, измерени от скриптовете в `bench/`. Нощният `bench` работен процес го регенерира: всяко изпълнение показва новите таблици на страницата със сумиране и ги запазва като артефакт `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex и Hermes отговарят на същите въпроси върху същия модел.
 - [bench/redteam](../../bench/redteam): дванадесет инжекционни атаки, скрити в данни файл, изпълнени през реален модел.
 - `core/tests/breach.sh` се изпълнява при всяко изпращане, на Linux, macOS и Windows. Той проверява какъв код може да достигне, ако моделът бъде подведен: файлове, идентификационни данни, ключове, мрежата.
@@ -356,4 +356,4 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 ## Лиценз
 
 - **Софтуерът** е с авторско право (c) 2026 Vansh Singh Ruhela (rootcoder007) и е лицензиран под [GNU General Public License, версия 3 или по-нова](../../LICENSE) (SPDX: `GPL-3.0-or-later`). Приносите се приемат под същия лиценз.
-- **Резултатите от бенчмарка и данните** (`BENCH.md` и въпросите, данните и резултатите в `bench/accuracy/` и `bench/redteam/`) са лицензирани под [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Можете да ги използвате отново, ако посочите „pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)“ и споделите това, което създадете от тях по същия начин. Вижте [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` изброява файловете точно.
+- **Резултатите от бенчмарка и данните** (`bench/BENCH.md` и въпросите, данните и резултатите в `bench/accuracy/` и `bench/redteam/`) са лицензирани под [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Можете да ги използвате отново, ако посочите „pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)“ и споделите това, което създадете от тях по същия начин. Вижте [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` изброява файловете точно.

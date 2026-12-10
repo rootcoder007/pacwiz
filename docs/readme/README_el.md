@@ -320,7 +320,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## Δοκιμές και αξιολογήσεις
 
-- [BENCH.md](../../BENCH.md): ταχύτητα, μέγεθος και χρόνοι εγκατάστασης, μετρημένα από τα σενάρια στο `bench/`. Η νυχτερινή ροή εργασίας `bench` την αναδημιουργεί: κάθε εκτέλεση εμφανίζει τους νέους πίνακες στη σελίδα περίληψής της και τους διατηρεί ως τεχνούργημα `bench`.
+- [BENCH.md](../../bench/BENCH.md): ταχύτητα, μέγεθος και χρόνοι εγκατάστασης, μετρημένα από τα σενάρια στο `bench/`. Η νυχτερινή ροή εργασίας `bench` την αναδημιουργεί: κάθε εκτέλεση εμφανίζει τους νέους πίνακες στη σελίδα περίληψής της και τους διατηρεί ως τεχνούργημα `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex και Hermes απαντούν στις ίδιες ερωτήσεις στο ίδιο μοντέλο.
 - [bench/redteam](../../bench/redteam): δώδεκα επιθέσεις ένεσης κρυμμένες σε αρχείο δεδομένων, εκτελούνται σε πραγματικό μοντέλο.
 - `core/tests/breach.sh` εκτελείται σε κάθε push, σε Linux, macOS και Windows. Ελέγχει τι μπορεί να προσπελάσει ο κώδικας αν ένα μοντέλο εξαπατηθεί: αρχεία, διαπιστευτήρια, κλειδιά, το δίκτυο.
@@ -343,4 +343,4 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 ## Άδεια
 
 - **Το λογισμικό** έχει πνευματικά δικαιώματα (c) 2026 Vansh Singh Ruhela (rootcoder007) και διατίθεται με την [GNU General Public License, έκδοση 3 ή νεότερη](../../LICENSE) (SPDX: `GPL-3.0-or-later`). Οι συνεισφορές γίνονται δεκτές με την ίδια άδεια.
-- **Τα αποτελέσματα benchmark και τα δεδομένα** (`BENCH.md` και οι ερωτήσεις, δεδομένα και αποτελέσματα σε `bench/accuracy/` και `bench/redteam/`) αδειοδοτούνται υπό [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Μπορείτε να τα επαναχρησιμοποιήσετε εάν δώσετε αναφορά «pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)» και μοιραστείτε ό,τι δημιουργήσετε από αυτά με τον ίδιο τρόπο. Δείτε [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` παραθέτει τα αρχεία ακριβώς.
+- **Τα αποτελέσματα benchmark και τα δεδομένα** (`bench/BENCH.md` και οι ερωτήσεις, δεδομένα και αποτελέσματα σε `bench/accuracy/` και `bench/redteam/`) αδειοδοτούνται υπό [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Μπορείτε να τα επαναχρησιμοποιήσετε εάν δώσετε αναφορά «pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)» και μοιραστείτε ό,τι δημιουργήσετε από αυτά με τον ίδιο τρόπο. Δείτε [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` παραθέτει τα αρχεία ακριβώς.
