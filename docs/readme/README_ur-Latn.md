@@ -6,7 +6,7 @@
 </div>
 <!-- /languages -->
 
-> Roman Urdu: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source 0c50c7e5736aa0c9 -->
+> Roman Urdu: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source cd957ad015fa959f -->
 
 <p align="center">
   <img src="../../.github/assets/pacwiz.png" height="180" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
@@ -25,7 +25,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-b7410e)](../../core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
-[![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](../../README.md#licence)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-brightgreen)](../../README.md#licence)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](../../bench/LICENSE.md)
 
@@ -343,5 +343,5 @@ GitHub ka "Cite this repository" button istemal karein, jo ke [CITATION.cff](../
 
 ## Licence
 
-- **The software** copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) hai aur kisi bhi [Apache License 2.0](../../LICENSE-APACHE), [BSD 3-Clause License](../../LICENSE-BSD) ya [MIT License](../../LICENSE-MIT) ke tehat licensed hai (aapki marzi se) (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Contributions teenon ke tehat li jati hain.
+- **Software** ka copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) ke paas hai aur yeh [GNU General Public License, version 3 ya baad ka](../../LICENSE) ke tehat license hai (SPDX: `GPL-3.0-or-later`). Contributions isi license ke tehat qubool ki jati hain.
 - **The benchmark results and data** (`BENCH.md` aur sawalat, data aur natayij jo `bench/accuracy/` aur `bench/redteam/` mein hain) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ke tehat licensed hain. Aap inhen dubara istemal kar sakte hain agar aap credit dein "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" aur jo aap in se banate hain usko bhi waisa hi share karein. Dekhein [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` files ko bilkul waise hi list karta hai.

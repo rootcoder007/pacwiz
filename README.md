@@ -23,7 +23,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-b7410e)](core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
-[![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](#licence)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-brightgreen)](#licence)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](bench/LICENSE.md)
 
@@ -342,5 +342,5 @@ Use GitHub's "Cite this repository" button, which reads [CITATION.cff](CITATION.
 
 ## Licence
 
-- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under any of the [Apache License 2.0](LICENSE-APACHE), the [BSD 3-Clause License](LICENSE-BSD) or the [MIT License](LICENSE-MIT), at your option (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Contributions are taken under all three.
+- **The software** is copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) and licensed under the [GNU General Public License, version 3 or later](LICENSE) (SPDX: `GPL-3.0-or-later`). Contributions are taken under the same licence. The vendored Windows sandbox in `core/vendor/srt-win` keeps its Apache-2.0 licence.
 - **The benchmark results and data** (`BENCH.md` and the questions, data and results in `bench/accuracy/` and `bench/redteam/`) are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You may reuse them if you credit "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" and share what you make from them alike. See [bench/LICENSE.md](bench/LICENSE.md); `REUSE.toml` lists the files exactly.

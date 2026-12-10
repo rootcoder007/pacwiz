@@ -11,4 +11,4 @@ end
 puts Pacwiz.aye("Do lm() and glm() agree on mpg ~ wt?").answer
 ```
 
-Licence: Apache-2.0 OR BSD-3-Clause OR MIT (see LICENSE-APACHE, LICENSE-BSD, LICENSE-MIT). Not published yet.
+Licence: GPL-3.0-or-later (see LICENSE). Not published yet.
