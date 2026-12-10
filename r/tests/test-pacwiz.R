@@ -148,14 +148,26 @@ here <- file.path(tempdir(), "here")
 dir.create(here)
 file.create(file.path(here, ns$exe("pacwiz")))
 Sys.chmod(file.path(here, ns$exe("pacwiz")), "755")
-wd <- setwd(here)
-Sys.setenv(PATH = paste("", ".", "here", sep = .Platform$path.sep))
-stopifnot(identical(ns$on_path("pacwiz"), ""))
-Sys.setenv(PATH = paste(".", fake, sep = .Platform$path.sep))
-stopifnot(identical(normalizePath(ns$on_path("pacwiz")),
-                    normalizePath(file.path(fake, ns$exe("pacwiz")))))
+local({
+  wd <- setwd(here)
+  on.exit(setwd(wd))
+  Sys.setenv(PATH = paste("", ".", "here", sep = .Platform$path.sep))
+  stopifnot(identical(ns$on_path("pacwiz"), ""))
+  Sys.setenv(PATH = paste(".", fake, sep = .Platform$path.sep))
+  stopifnot(identical(normalizePath(ns$on_path("pacwiz")),
+                      normalizePath(file.path(fake, ns$exe("pacwiz")))))
+})
+# Windows rules: .exe only, a drive or a UNC (//) entry; a relative one never
+# (shown with a // entry, which is a plain folder on Unix)
+if (.Platform$OS.type == "unix") {
+win <- file.path(tempdir(), "win")
+dir.create(win)
+file.create(file.path(win, c("pacwiz.cmd", "pacwiz.exe")))
+Sys.setenv(PATH = paste("win", paste0("/", win), sep = .Platform$path.sep))
+stopifnot(identical(ns$on_path("pacwiz", windows = TRUE),
+                    file.path(paste0("/", win), "pacwiz.exe")))
 Sys.setenv(PATH = path)
-setwd(wd)
+}
 
 # The client's side of each call, against a stand-in for the program (a
 # shell script, so not on Windows): arguments, input, output, exit codes.

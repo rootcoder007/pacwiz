@@ -442,13 +442,15 @@ fn venv_base(exe: &Path, env: Env) -> Option<PathBuf> {
 }
 
 /// Folders Python installers put interpreters in: python.org's (Program Files, or Programs\Python
-/// for one user), uv's, pyenv-win's and conda's.
+/// for one user), uv's, pyenv-win's, conda's and a CI runner's tool cache.
 fn python_roots(env: Env) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = [
         "ProgramFiles",
         "ProgramFiles(x86)",
         "ProgramW6432",
         "UV_PYTHON_INSTALL_DIR",
+        // GitHub Actions' setup-python (and other tools) install under the runner's tool cache
+        "RUNNER_TOOL_CACHE",
     ]
     .iter()
     .filter_map(|k| env(k))
@@ -673,6 +675,12 @@ pub fn launch(policy: &str, prog: &OsStr, args: &[OsString]) -> Result<i32, Stri
         if let Some(d) = install_dir(&e, &sys_env, &writes, &keep_out) {
             grant(&d, sid, READ_EXECUTE)?;
         }
+    }
+    // the Java agent that sends Java's traffic through the proxy (JAVA_TOOL_OPTIONS): pacwiz's
+    // folder stays closed, its java folder (the agent and its build, nothing else) is readable
+    let java = crate::lab::home().join("java");
+    if java.is_dir() {
+        grant(&java, sid, READ_EXECUTE)?;
     }
     // R package libraries kept outside R's own folder (R_LIBS, R_LIBS_USER, R_LIBS_SITE)
     for v in ["R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"] {

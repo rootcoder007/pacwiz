@@ -10,7 +10,8 @@ process.env.PACWIZ_HOME = mkdtempSync(join(tmpdir(), "jz-"));
 
 test("a pacwiz in the current folder or a relative PATH entry is never the one started", () => {
   const t = mkdtempSync(join(tmpdir(), "jz-"));
-  const name = process.platform === "win32" ? "pacwiz.EXE" : "pacwiz";
+  // the client names it pacwiz.exe; Windows finds the file under either spelling
+  const name = process.platform === "win32" ? "pacwiz.exe" : "pacwiz";
   for (const d of ["here", "there"]) {
     mkdirSync(join(t, d));
     writeFileSync(join(t, d, name), "#!/bin/sh\n");

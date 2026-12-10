@@ -347,13 +347,15 @@ fn lab_env(home: &Path, lab: &Path, here: bool) -> Vec<(String, std::ffi::OsStri
     let c = lab.join("cache");
     // temporary files in the lab, not the shared /tmp: other users cannot see them, and under
     // Landlock a /tmp holding a read-only or hidden path takes no new files directly (R makes its
-    // R_TempDir there and would not start). Not on Windows: the launcher sets them there itself,
-    // and it must still see the real %TEMP% to keep it out of the container's grants
+    // R_TempDir there and would not start). Only there: bubblewrap gives the lab a /tmp of its
+    // own already, a long lab path breaks Unix sockets made in it (Python's multiprocessing), R
+    // refuses a temporary folder with a space (macOS's Application Support), and the Windows
+    // launcher sets them itself, needing the real %TEMP% to keep it out of the grants
     let t = lab.join("tmp");
-    let _ = std::fs::create_dir_all(&t);
-    let temp: &[(&str, PathBuf)] = if cfg!(windows) {
+    let temp: &[(&str, PathBuf)] = if kind() != Some("landlock") {
         &[]
     } else {
+        let _ = std::fs::create_dir_all(&t);
         &[("TMPDIR", t.clone()), ("TMP", t.clone()), ("TEMP", t)]
     };
     let mut env: Vec<(String, std::ffi::OsString)> = temp
