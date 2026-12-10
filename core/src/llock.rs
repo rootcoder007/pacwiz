@@ -21,6 +21,9 @@
 //!   mounting, keyrings, and typing into the terminal (TIOCSTI, TIOCLINUX). The program also
 //!   gives up the controlling terminal. On kernels with Landlock ABI 6 (Linux 6.12), signals to
 //!   processes outside the sandbox and abstract Unix sockets outside it are refused too.
+//! - Sockets are made only for the families listed: netlink, and IPv4 and IPv6 with the network.
+//! - With bubblewrap and the network on (sandbox.rs), the launcher applies Landlock's scopes only
+//!   (SCOPE_ONLY): bubblewrap does the rest, but its shared network carries abstract sockets.
 
 use landlock::{
     path_beneath_rules, Access, AccessFs, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus,
@@ -30,6 +33,22 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const ABI_: ABI = ABI::V6;
+
+/// The launcher policy that applies only Landlock's scopes (ABI 6): no abstract Unix socket and no
+/// signal outside the sandbox.
+pub const SCOPE_ONLY: &str = r#"{"scope_only":true}"#;
+
+fn scope_only() -> Result<RulesetStatus, String> {
+    if abi() < 6 {
+        return Err("landlock: scopes need ABI 6 (Linux 6.12)".into());
+    }
+    Ruleset::default()
+        .scope(Scope::from_all(ABI_))
+        .and_then(|r| r.create())
+        .and_then(|r| r.restrict_self())
+        .map(|s| s.ruleset)
+        .map_err(|e| format!("landlock: {e}"))
+}
 
 /// The kernel's Landlock ABI version, 0 when it has none (or it is turned off).
 pub fn abi() -> i64 {
@@ -170,15 +189,25 @@ fn seccomp(net: bool) -> Result<(), String> {
             .and_then(|c| SeccompRule::new(vec![c]))
             .map_err(|e| e.to_string())
     };
-    // Unix sockets always: a path like /run/user/UID/bus or docker.sock reaches a program outside
-    // that does what it is told (socketpair, a different call, stays for pipes between children)
-    let mut sock = vec![is(0, libc::AF_UNIX as u64)?];
-    if !net {
-        for d in [libc::AF_INET, libc::AF_INET6, libc::AF_PACKET] {
-            sock.push(is(0, d as u64)?);
-        }
+    // socket() only for the families listed (a list of refused ones left AF_VSOCK, AF_TIPC, AF_RDS,
+    // Bluetooth and the like open): netlink, which glibc and `ip` read addresses through, and the
+    // internet ones with the network. Never Unix sockets: a path like /run/user/UID/bus or
+    // docker.sock reaches a program outside that does what it is told (socketpair, a different
+    // call, stays for pipes between children). The conditions of one rule must all hold: the
+    // domain is none of these
+    let mut ok = vec![libc::AF_NETLINK];
+    if net {
+        ok.extend([libc::AF_INET, libc::AF_INET6]);
     }
-    rules.insert(libc::SYS_socket, sock);
+    let not = ok
+        .iter()
+        .map(|&d| SeccompCondition::new(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Ne, d as u64))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    rules.insert(
+        libc::SYS_socket,
+        vec![SeccompRule::new(not).map_err(|e| e.to_string())?],
+    );
     // typing into the terminal pacwiz runs in, as if the user had
     #[allow(clippy::unnecessary_cast)] // u64 on glibc, int on musl
     rules.insert(
@@ -225,6 +254,17 @@ pub fn launch(policy: &str, prog: &std::ffi::OsStr, args: &[std::ffi::OsString])
         Ok(v) => v,
         Err(e) => return format!("bad sandbox policy: {e}"),
     };
+    if p["scope_only"].as_bool() == Some(true) {
+        match scope_only() {
+            Ok(RulesetStatus::NotEnforced) => {
+                return "landlock scopes are not enforced here".into()
+            }
+            Ok(_) => {}
+            Err(e) => return e,
+        }
+        let e = std::process::Command::new(prog).args(args).exec();
+        return format!("cannot start {}: {e}", prog.to_string_lossy());
+    }
     let paths = |k: &str| -> Vec<PathBuf> {
         p[k].as_array()
             .into_iter()
@@ -313,6 +353,22 @@ mod tests {
             if unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) } >= 0 {
                 bad.push("opened a Unix socket");
             }
+            // families not listed are refused by the filter (EPERM), not only where the kernel
+            // lacks them
+            for d in [
+                libc::AF_VSOCK,
+                libc::AF_PACKET,
+                libc::AF_TIPC,
+                libc::AF_BLUETOOTH,
+            ] {
+                let r = unsafe { libc::socket(d, libc::SOCK_DGRAM, 0) };
+                if r >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+                    bad.push("a socket family not listed was not refused");
+                }
+            }
+            if unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW, libc::NETLINK_ROUTE) } < 0 {
+                bad.push("could not open a netlink socket");
+            }
             let mut sv = [0; 2];
             if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, sv.as_mut_ptr()) }
                 != 0
@@ -368,6 +424,42 @@ mod tests {
             return;
         }
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    /// The scope-only launcher (bubblewrap with the network on): an abstract Unix socket made
+    /// outside is reachable before the scope and not after it.
+    #[test]
+    fn scopes_refuse_abstract_sockets_outside() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+        let name = format!("pacwiz-scope-{}", std::process::id());
+        if let Ok(n) = std::env::var("PACWIZ_SCOPE_CHILD") {
+            let a = SocketAddr::from_abstract_name(n.as_bytes()).unwrap();
+            if UnixStream::connect_addr(&a).is_err() {
+                std::process::exit(2);
+            }
+            match scope_only() {
+                Ok(RulesetStatus::NotEnforced) | Err(_) => std::process::exit(77),
+                Ok(_) => {}
+            }
+            std::process::exit(i32::from(UnixStream::connect_addr(&a).is_ok()));
+        }
+        if abi() < 6 {
+            eprintln!("landlock ABI 6 is not here: skipped");
+            return;
+        }
+        let a = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let _l = UnixListener::bind_addr(&a).unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "llock::tests::scopes_refuse_abstract_sockets_outside",
+                "--test-threads=1",
+            ])
+            .env("PACWIZ_SCOPE_CHILD", &name)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
     }
 
     #[test]

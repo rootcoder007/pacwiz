@@ -5,7 +5,9 @@
 set -u
 B=$1
 export PACWIZ_HOME="$(mktemp -d)/home"; mkdir -p "$PACWIZ_HOME"; chmod 700 "$PACWIZ_HOME"
-printf 'TEST_API_KEY=realvalue-ABCDEFGH123456\n' > "$PACWIZ_HOME/keys.env"; chmod 600 "$PACWIZ_HOME/keys.env"
+# the key is Basic credentials pz:realvalue-ABCDEFGH123456: httpbin's /basic-auth answers 200 only
+# when the real key arrived, which proves it without the site echoing the key back
+printf 'TEST_API_KEY=cHo6cmVhbHZhbHVlLUFCQ0RFRkdIMTIzNDU2\n' > "$PACWIZ_HOME/keys.env"; chmod 600 "$PACWIZ_HOME/keys.env"
 export PACWIZ_APPROVALS=off PACWIZ_HOSTS=pypi.org,localhost PACWIZ_KEYHOSTS='TEST_API_KEY=httpbin.org'
 fail=0
 PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c 1 2>/dev/null || PY=python
@@ -34,24 +36,27 @@ else
   echo "skip java (no JDK)"
 fi
 if [ $win = 1 ]; then echo "skip keys (Windows has no CA bundle file for the sandbox)"; exit $fail; fi
-want "code sees a stand-in" 'pacwiz 24 False' "$(py 'import os; v=os.environ.get("TEST_API_KEY",""); print(v[:6], len(v), "realvalue" in v)')"
+want "code sees a stand-in" 'pacwiz 36 False' "$(py 'import os; v=os.environ.get("TEST_API_KEY",""); print(v[:6], len(v), v == "cHo6cmVhbHZhbHVlLUFCQ0RFRkdIMTIzNDU2")')"
 # httpbin sometimes fails on its own; a failure to reach it is reported, not counted
-k=$(py 'import os,urllib.request as u,gzip
-r=u.urlopen(u.Request("https://httpbin.org/gzip",headers={"X-K":os.environ["TEST_API_KEY"]}), timeout=30).read()
-print("reached:", b"realvalue-ABCDEFGH123456" in gzip.decompress(r))')
+k=$(py 'import os,urllib.request as u
+q=u.Request("https://httpbin.org/basic-auth/pz/realvalue-ABCDEFGH123456",headers={"Authorization":"Basic "+os.environ["TEST_API_KEY"]})
+try:
+    print("reached:", u.urlopen(q, timeout=30).status == 200)
+except u.HTTPError as e:
+    print("reached:", False, e.code)')
 # a certificate the sandbox's code refuses is pacwiz's fault, not httpbin's: that fails
 case $k in *CERTIFICATE_VERIFY_FAILED*|*"SSL:"*) echo "FAIL real key: the stand-in certificate was refused: $(printf '%s' "$k" | grep -o 'SSL[^>]*' | head -n 1)"; fail=1 ;; esac
-case $k in *"reached: True"*) echo "ok   real key reaches its host" ;; *"reached: False"*) echo "FAIL real key: $k"; fail=1 ;; *) echo "skip real key (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+case $k in *"reached: True"*) echo "ok   real key reaches its host" ;; *"reached: False"*) echo "FAIL real key: $k"; fail=1 ;; *) echo "skip real key (httpbin unreachable): $(printf '%.200s' "$k")" ;; esac
 # Java trusts the proxy's certificate through the agent (it ignores SSL_CERT_FILE)
 if command -v javac >/dev/null 2>&1; then
-  # /gzip, as for Python: a plain echo of the key is turned back into the stand-in on the way in
-  k=$(jv 'var c = (java.net.HttpURLConnection) new java.net.URI("https://httpbin.org/gzip").toURL().openConnection(); c.setRequestProperty("X-K", System.getenv("TEST_API_KEY")); System.out.println("reached: " + new String(new java.util.zip.GZIPInputStream(c.getInputStream()).readAllBytes()).contains("realvalue-ABCDEFGH123456"));')
-  case $k in *"reached: true"*) echo "ok   java: real key reaches its host" ;; *SSLHandshake*|*PKIX*) echo "FAIL java: the stand-in certificate was refused"; fail=1 ;; *"reached: false"*) echo "FAIL java real key: $k"; fail=1 ;; *) echo "skip java real key (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+  k=$(jv 'var c = (java.net.HttpURLConnection) new java.net.URI("https://httpbin.org/basic-auth/pz/realvalue-ABCDEFGH123456").toURL().openConnection(); c.setRequestProperty("Authorization", "Basic " + System.getenv("TEST_API_KEY")); System.out.println("reached: " + (c.getResponseCode() == 200));')
+  case $k in *"reached: true"*) echo "ok   java: real key reaches its host" ;; *SSLHandshake*|*PKIX*) echo "FAIL java: the stand-in certificate was refused"; fail=1 ;; *"reached: false"*) echo "FAIL java real key: $k"; fail=1 ;; *) echo "skip java real key (httpbin unreachable): $(printf '%.200s' "$k")" ;; esac
 fi
-# a request that writes goes without the real key (keys are for reading unless NAME:write)
-k=$(py 'import os,urllib.request as u,gzip
-r=u.urlopen(u.Request("https://httpbin.org/post",data=b"x",headers={"X-K":os.environ["TEST_API_KEY"]}), timeout=30).read()
-print("posted:", b"realvalue-ABCDEFGH123456" in r)')
+# a request that writes goes without the real key (keys are for reading unless NAME:write):
+# pacwiz says so to the code's caller
+k=$(py 'import os,urllib.request as u
+q=u.Request("https://httpbin.org/anything",data=b"x",headers={"Authorization":"Basic "+os.environ["TEST_API_KEY"]})
+print("posted:", u.urlopen(q, timeout=30).status)')
 case $k in *CERTIFICATE_VERIFY_FAILED*|*"SSL:"*) echo "FAIL write check: the stand-in certificate was refused"; fail=1 ;; esac
-case $k in *"posted: False"*) echo "ok   a write gets no key" ;; *"posted: True"*) echo "FAIL a write got the key: $k"; fail=1 ;; *) echo "skip write check (httpbin unreachable): $(printf '%s' "$k" | head -c 200)" ;; esac
+case $k in *"went without the real key"*) echo "ok   a write gets no key" ;; *"posted: "*) echo "FAIL a write was not held back: $(printf '%.300s' "$k")"; fail=1 ;; *) echo "skip write check (httpbin unreachable): $(printf '%.200s' "$k")" ;; esac
 exit $fail

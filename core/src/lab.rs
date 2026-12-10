@@ -129,6 +129,8 @@ fn kill_tree(pid: u32) {
     #[cfg(unix)]
     let _ = Command::new("kill")
         .args(["-s", "KILL", "--", &format!("-{pid}")])
+        // after every step: a group already gone is the usual case, not news
+        .stderr(Stdio::null())
         .status();
     #[cfg(windows)]
     let _ = Command::new("taskkill")
@@ -352,6 +354,12 @@ fn run_kept(
             Err(e) => return Err(io::Error::other(e)),
         }
     };
+    // what the step left running in its group (nohup, &) dies with it: it could otherwise swap a
+    // lab folder for a link while pacwiz writes there. A grandchild that called setsid has a
+    // session of its own and escapes this, under every sandbox; on Windows a pid is reused too
+    // soon to kill by it after the exit.
+    #[cfg(unix)]
+    kill_tree(pid);
     // a daemonised grandchild (setsid, nohup) can hold the pipes open for ever: wait a little,
     // then take what came (CWE-835)
     let end = Instant::now() + DRAIN;
@@ -423,8 +431,8 @@ fn opts() -> OpenOptions {
 /// Refuses `p` unless every folder between `root` and it is a real folder: the model's code can
 /// swap lab/go or lab/node for a link to ~/.ssh, and O_NOFOLLOW only guards the last name.
 /// checked by name, then opened by name; code that swaps a folder for a link between
-/// the check and the open (two system calls) still wins. openat() walking closes that, if the
-/// sandbox ever lets the model's code run during pacwiz's own file work.
+/// the check and the open (two system calls) still wins for reads. Writes on Linux and macOS go
+/// through folder handles (see at), and a step's leftover processes are killed when it ends.
 fn inside(root: &Path, p: &Path) -> io::Result<()> {
     walk(root, p.parent().unwrap_or(root), false)
 }
@@ -482,15 +490,102 @@ pub fn read_lab_file(root: &Path, p: &Path, limit: u64) -> io::Result<String> {
 /// and the new file is made new, so nothing outside the lab is written through it.
 pub fn write_lab_file(root: &Path, p: &Path, b: impl AsRef<[u8]>) -> io::Result<()> {
     inside(root, p)?;
-    match fs::remove_file(p) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return at::write(root, p, b.as_ref());
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        match fs::remove_file(p) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut o = opts();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(p)?.write_all(b.as_ref())
     }
-    let mut o = opts();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(p)?.write_all(b.as_ref())
+}
+
+/// write_lab_file by folder handles: each folder from the root down is opened without following
+/// a link, and the file is made in the last one, so swapping a folder for a link after inside()
+/// checked it no longer redirects the write.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod at {
+    use std::ffi::{c_int, CString};
+    use std::fs::File;
+    use std::io::{self, Write};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[cfg(target_os = "linux")]
+    use libc::{
+        openat, unlinkat, O_CLOEXEC as CLOEXEC, O_CREAT as CREAT, O_DIRECTORY as DIR,
+        O_EXCL as EXCL, O_NOFOLLOW as NOFOLLOW, O_WRONLY as WRONLY,
+    };
+    // the C library's own (the libc crate is a Linux-only dependency here)
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn openat(fd: c_int, p: *const std::ffi::c_char, flags: c_int, ...) -> c_int;
+        fn unlinkat(fd: c_int, p: *const std::ffi::c_char, flags: c_int) -> c_int;
+    }
+    #[cfg(target_os = "macos")]
+    const WRONLY: c_int = 0x1;
+    #[cfg(target_os = "macos")]
+    const CREAT: c_int = 0x200;
+    #[cfg(target_os = "macos")]
+    const EXCL: c_int = 0x800;
+    #[cfg(target_os = "macos")]
+    const NOFOLLOW: c_int = 0x100;
+    #[cfg(target_os = "macos")]
+    const DIR: c_int = 0x100000;
+    #[cfg(target_os = "macos")]
+    const CLOEXEC: c_int = 0x1000000;
+
+    fn open(d: &File, name: &std::ffi::OsStr, flags: c_int) -> io::Result<File> {
+        let c = CString::new(name.as_bytes()).map_err(io::Error::other)?;
+        // SAFETY: c is a valid C string and d an open folder; the fd returned is ours alone
+        let fd = unsafe {
+            openat(
+                d.as_raw_fd(),
+                c.as_ptr(),
+                flags | NOFOLLOW | CLOEXEC,
+                0o600 as std::ffi::c_uint,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: fd was just opened and is owned by nothing else
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    pub fn write(root: &Path, p: &Path, b: &[u8]) -> io::Result<()> {
+        // inside() has checked the path is under root, in plain names
+        let rel = p.strip_prefix(root).map_err(io::Error::other)?;
+        let mut names: Vec<_> = rel.iter().collect();
+        let name = names
+            .pop()
+            .ok_or_else(|| io::Error::other("no file name"))?;
+        let mut d = File::open(root)?;
+        for n in names {
+            d = open(&d, n, DIR).map_err(|e| {
+                io::Error::other(format!(
+                    "{}: not a folder (a link?), left alone: {e}",
+                    p.display()
+                ))
+            })?;
+        }
+        let c = CString::new(name.as_bytes()).map_err(io::Error::other)?;
+        // SAFETY: as in open
+        if unsafe { unlinkat(d.as_raw_fd(), c.as_ptr(), 0) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+        open(&d, name, WRONLY | CREAT | EXCL)?.write_all(b)
+    }
 }
 
 /// Write a file under a folder the user named (not a lab): links below it are refused, as in a
@@ -814,8 +909,17 @@ impl Lab {
 
 /// Re-run every install and run step of a recorded lab in a new lab; report which outputs changed.
 pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
+    // the steps in a record were written by the model (or by anyone who can write the file): they
+    // run sandboxed like a tool call, and not at all where there is no sandbox
+    if crate::sandbox::mode() != "off" && crate::sandbox::kind().is_none() {
+        return Err(io::Error::other("no working sandbox here, so the recorded steps were not run: install bubblewrap, or use a kernel with Landlock ABI 3 (Linux 6.2 or later), or set PACWIZ_SANDBOX=off to run them without a sandbox"));
+    }
     let log = read_lab_file(src, &src.join("log.jsonl"), LOG_MAX)?;
     let mut lab = Lab::new(home, true)?;
+    let uhome = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let cwd = std::env::current_dir().unwrap_or_default();
     let mut rep = format!("replay of {} in lab {}\n", src.display(), lab.id());
     let mut same = true;
     for line in log.lines() {
@@ -824,6 +928,11 @@ pub fn replay(home: &Path, src: &Path) -> io::Result<(String, bool)> {
             Err(_) => continue,
         };
         let step = r["step"].as_u64().unwrap_or(0);
+        // the network only for installs, as for tool calls
+        let net = lab.allow_net || r["tool"] == "install";
+        let _sandbox = crate::sandbox::Guard::new(crate::sandbox::policy(
+            &uhome, &lab.dir, lab.here, net, &cwd, home,
+        ));
         let out = match r["tool"].as_str() {
             Some("install") => {
                 let p: Vec<String> = r["input"]["pkgs"]
@@ -1137,23 +1246,64 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_background_process_holding_the_pipes_does_not_hang_exec() {
-        // the child ends at once; what it left behind keeps stdout open for 30 s
+        // the child ends at once; what it left behind in its group dies with it
         let mut c = Command::new("sh");
         c.args(["-c", "echo hi; (sleep 30 &) ; exit 0"]);
         let t = Instant::now();
         let o = exec(&mut c, Duration::from_secs(60)).unwrap();
-        assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
         assert_eq!(o.stdout, "hi\n");
-        assert!(o.stderr.contains("a background process kept it"), "{o:?}");
+        assert!(!o.stderr.contains("a background process kept it"), "{o:?}");
+        // one in a session of its own escapes the group and keeps stdout open for 30 s
+        if crate::prov::on_path("setsid") {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo hi; (setsid sleep 30 &) ; exit 0"]);
+            let t = Instant::now();
+            let o = exec(&mut c, Duration::from_secs(60)).unwrap();
+            assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+            assert_eq!(o.stdout, "hi\n");
+            assert!(o.stderr.contains("a background process kept it"), "{o:?}");
+        }
         // a lot of output keeps its ends only
         let mut c = Command::new("sh");
         c.args([
             "-c",
-            "echo start; yes 0123456789 | head -c 50000000; echo; echo end",
+            "echo start; yes 0123456789 | dd bs=1000 count=50000 2>/dev/null; echo; echo end",
         ]);
         let o = exec(&mut c, Duration::from_secs(60)).unwrap();
         assert!(o.stdout.starts_with("start\n") && o.stdout.ends_with("end\n"));
         assert!(o.stdout.len() < CUT + 100 && o.stdout.contains(" bytes cut ...]"));
+    }
+
+    /// A recorded step that writes outside the lab fails on replay: replay runs it sandboxed.
+    #[cfg(unix)]
+    #[test]
+    fn replay_runs_steps_in_the_sandbox() {
+        if crate::sandbox::kind().is_none() || !crate::prov::on_path("Rscript") {
+            return;
+        }
+        // under the build folder: the temporary folders are writable by design
+        let t = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!("rep-{}", now_id()));
+        if t.starts_with(std::env::temp_dir()) || t.starts_with("/tmp") {
+            return;
+        }
+        let src = t.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let bad = t.join("outside.txt");
+        let code = format!("writeLines('x', {})", rpath(&bad));
+        let rec = json!({"step": 1, "tool": "run", "input": {"lang": "r", "code": code},
+                         "status": 0, "stdout": ""});
+        let ok = json!({"step": 2, "tool": "run", "input": {"lang": "r", "code": "cat('ok')"},
+                        "status": 0, "stdout": "ok"});
+        fs::write(src.join("log.jsonl"), format!("{rec}\n{ok}\n")).unwrap();
+        let (rep, same) = replay(&t.join("home"), &src).unwrap();
+        assert!(!bad.exists(), "{rep}");
+        // the same R runs fine inside the sandbox: the first step failed for writing outside
+        assert!(!same && rep.contains("step 2 run: same"), "{rep}");
+        let _ = fs::remove_dir_all(&t);
     }
 
     #[cfg(unix)]

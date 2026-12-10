@@ -171,6 +171,42 @@ fn hidden_and_read_only_inside_a_writable_folder() {
     let _ = std::fs::remove_dir_all(&t);
 }
 
+/// A folder given for one launch (`--here`) is writable during it and not after: the container's
+/// SID is shared by every launch, so its grant is taken back when the launch ends.
+#[test]
+fn here_folders_are_writable_only_during_their_launch() {
+    let t = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("sbx-held-{}", std::process::id()));
+    let (lab, here) = (t.join("lab"), t.join("here"));
+    std::fs::create_dir_all(&lab).unwrap();
+    std::fs::create_dir_all(&here).unwrap();
+    let run = |write: serde_json::Value, line: &str| {
+        let pol = serde_json::json!({"write": write, "net": false}).to_string();
+        Command::new(env!("CARGO_BIN_EXE_pacwiz"))
+            .args(["__sandbox", &pol, "--", "cmd", "/C"])
+            .args(line.split(' '))
+            .output()
+            .unwrap()
+    };
+    run(
+        serde_json::json!([lab, here]),
+        &format!("echo ok> {}", here.join("a").display()),
+    );
+    assert!(
+        here.join("a").exists(),
+        "writable during its launch{}",
+        acl(&here)
+    );
+    run(
+        serde_json::json!([lab]),
+        &format!("echo no> {}", here.join("b").display()),
+    );
+    assert!(!here.join("b").exists(), "not after it{}", acl(&here));
+    let _ = std::fs::remove_dir_all(&t);
+}
+
 /// What `icacls` says about a folder, for the failure message.
 fn acl(p: &std::path::Path) -> String {
     Command::new("icacls")

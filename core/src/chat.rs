@@ -542,11 +542,9 @@ fn side(home: &Path) -> Vec<(String, String)> {
                 &crate::lab::read_lab_file(l, &l.join("que.json"), crate::lab::SMALL_MAX).ok()?,
             )
             .ok()?;
-            let q = j["question"]
-                .as_str()?
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            // written by whoever can write the lab: no terminal escapes from it
+            let q = crate::guard::term(j["question"].as_str()?);
+            let q = q.split_whitespace().collect::<Vec<_>>().join(" ");
             (!q.is_empty()).then_some(q)
         })
         .take(4)

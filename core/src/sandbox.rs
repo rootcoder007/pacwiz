@@ -419,7 +419,24 @@ pub(crate) fn under(p: &Path, root: &Path) -> bool {
         return false; // every path starts with ""
     }
     let real = |x: &Path| {
-        let c = x.canonicalize().unwrap_or_else(|_| x.to_path_buf());
+        // the deepest part that exists, where it really is, then the rest as written: a path not
+        // made yet must compare as its existing parent does (/var is /private/var on macOS, a
+        // short name such as RUNNER~1 is the long one on Windows), else a folder to be made in
+        // home would not count as in home
+        let (mut base, mut rest) = (x, vec![]);
+        let c = loop {
+            if let Ok(c) = base.canonicalize() {
+                break rest.iter().rev().fold(c, |c: PathBuf, n| c.join(n));
+            }
+            match (base.parent(), base.file_name()) {
+                (Some(p), Some(n)) => {
+                    rest.push(n);
+                    base = p;
+                }
+                // nothing of it exists, or a `..` would have to be resolved: as written
+                _ => break x.to_path_buf(),
+            }
+        };
         if cfg!(windows) {
             // canonicalize gives \\?\C:\..., a path that was not there stays C:\...
             let s = c.to_string_lossy().to_lowercase();
@@ -622,13 +639,126 @@ fn rule(s: &mut String, head: &str, ps: &[&PathBuf]) {
     s.push_str(")\n");
 }
 
-/// The Seatbelt profile: everything allowed, then writes denied except the policy's folders, then
-/// the read-only paths (but the write folders inside them), then reads of the hidden paths
-/// denied (later rules win); no programs that launch others, no Apple events or LaunchServices
-/// (open, osascript by other names), no terminal ioctls (TIOCSTI types into it); no Unix sockets.
+/// What ordinary programs (Python, R, node, git, compilers) need from macOS besides files and
+/// sockets; everything not listed is refused. The lists are adapted from @anthropic-ai/sandbox-runtime
+/// (Apache-2.0), without its LaunchServices names (com.apple.coreservices.launchservicesd,
+/// com.apple.lsd.mapdb): they open apps outside the sandbox. Not listed on purpose: information
+/// on processes outside this sandbox, any sysctl not named (`sysctl.` is the names' metadata, which
+/// the sysctl program and R's detectCores look up), and file ioctls other than on these devices
+/// (none on terminals: TIOCSTI types into them).
+const MAC_BASE: &str = r#"(version 1)
+(deny default)
+(allow process-exec)
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(allow user-preference-read)
+(allow file-read*)
+(allow mach-lookup
+  (global-name "com.apple.audio.systemsoundserver")
+  (global-name "com.apple.distributed_notifications@Uv3")
+  (global-name "com.apple.FontObjectsServer")
+  (global-name "com.apple.fonts")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.PowerManagement.control")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.SecurityServer"))
+(allow ipc-posix-shm)
+(allow ipc-posix-sem)
+(allow iokit-open
+  (iokit-registry-entry-class "IOSurfaceRootUserClient")
+  (iokit-registry-entry-class "RootDomainUserClient")
+  (iokit-user-client-class "IOSurfaceSendRight"))
+(allow iokit-get-properties)
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow system-socket (socket-domain AF_UNIX))
+(allow sysctl-read
+  (sysctl-name "hw.activecpu")
+  (sysctl-name "hw.busfrequency_compat")
+  (sysctl-name "hw.byteorder")
+  (sysctl-name "hw.cacheconfig")
+  (sysctl-name "hw.cachelinesize_compat")
+  (sysctl-name "hw.cpufamily")
+  (sysctl-name "hw.cpufrequency")
+  (sysctl-name "hw.cpufrequency_compat")
+  (sysctl-name "hw.cputype")
+  (sysctl-name "hw.l1dcachesize_compat")
+  (sysctl-name "hw.l1icachesize_compat")
+  (sysctl-name "hw.l2cachesize_compat")
+  (sysctl-name "hw.l3cachesize_compat")
+  (sysctl-name "hw.logicalcpu")
+  (sysctl-name "hw.logicalcpu_max")
+  (sysctl-name "hw.machine")
+  (sysctl-name "hw.memsize")
+  (sysctl-name "hw.ncpu")
+  (sysctl-name "hw.nperflevels")
+  (sysctl-name "hw.packages")
+  (sysctl-name "hw.pagesize_compat")
+  (sysctl-name "hw.pagesize")
+  (sysctl-name "hw.physicalcpu")
+  (sysctl-name "hw.physicalcpu_max")
+  (sysctl-name "hw.tbfrequency_compat")
+  (sysctl-name "hw.vectorunit")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.bootargs")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfiles")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.ngroups")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.tcsm_available")
+  (sysctl-name "kern.tcsm_enable")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "kern.willshutdown")
+  (sysctl-name "machdep.cpu.brand_string")
+  (sysctl-name "machdep.ptrauth_enabled")
+  (sysctl-name "security.mac.lockdown_mode_state")
+  (sysctl-name "vm.loadavg")
+  (sysctl-name-prefix "hw.optional.arm")
+  (sysctl-name-prefix "hw.optional.arm.")
+  (sysctl-name-prefix "hw.optional.armv8_")
+  (sysctl-name-prefix "hw.perflevel")
+  (sysctl-name-prefix "kern.proc.all")
+  (sysctl-name-prefix "kern.proc.pgrp.")
+  (sysctl-name-prefix "kern.proc.pid.")
+  (sysctl-name-prefix "machdep.cpu.")
+  (sysctl-name-prefix "net.routetable.")
+  (sysctl-name-prefix "sysctl."))
+(allow sysctl-write (sysctl-name "kern.tcsm_enable"))
+(allow distributed-notification-post)
+(allow file-ioctl
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/dtracehelper"))
+"#;
+
+/// The Seatbelt profile: everything refused (MAC_BASE), then reads anywhere and what ordinary
+/// programs need, writes only to the policy's folders, then the read-only paths (but the write
+/// folders inside them), then reads of the hidden paths denied (later rules win); no programs that
+/// launch others, no Apple events or LaunchServices (open, osascript by other names), no terminal
+/// ioctls; local Unix sockets but no connecting to one by path, the network only when allowed
+/// (else the proxy's port alone), DNS only with the network. Not covered: other processes'
+/// arguments and environments (KERN_PROCARGS2), which macOS 26 hands to any process of the same
+/// user even under (deny default) (no process-info or sysctl-read rule refused it), so a key
+/// exported in the shell that started pacwiz is readable from inside.
 pub fn seatbelt(p: &Policy, proxy: Option<u16>) -> String {
-    let mut s =
-        String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
+    let mut s = String::from(MAC_BASE);
+    s.push_str("(allow file-write*\n");
     s.push_str("  (literal \"/dev/null\") (literal \"/dev/zero\") (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\")\n");
     s.push_str("  (subpath \"/private/tmp\") (subpath \"/private/var/folders\")\n");
     for w in &p.write {
@@ -651,15 +781,23 @@ pub fn seatbelt(p: &Policy, proxy: Option<u16>) -> String {
         s.push_str(&format!(" (literal \"{l}\")"));
     }
     s.push_str(")\n");
+    // refused already by (deny default); said again so an allow added above cannot open them
     s.push_str("(deny appleevent-send)\n");
+    // no launchd jobs: one runs outside the sandbox
+    s.push_str("(deny job-creation)\n");
     s.push_str("(deny mach-lookup");
     for n in MAC_SERVICES {
         s.push_str(&format!(" (global-name \"{n}\")"));
     }
     s.push_str(")\n(deny file-ioctl (regex #\"^/dev/tty\"))\n");
-    if !p.net {
+    if p.net {
+        s.push_str("(allow network*)\n");
+        // certificate checks of programs using the system's TLS (Go, Swift); trustd fetches
+        // revocation lists itself, so only with the network
+        s.push_str("(allow mach-lookup (global-name \"com.apple.trustd.agent\"))\n");
+    } else {
         // local sockets only: no remote address can be reached
-        s.push_str("(deny network*)\n(allow network* (local unix))\n");
+        s.push_str("(allow network* (local unix))\n");
         if let Some(port) = proxy {
             // the proxy on this machine, which lets through only the allowed sites
             s.push_str(&format!(
@@ -667,10 +805,13 @@ pub fn seatbelt(p: &Policy, proxy: Option<u16>) -> String {
             ));
         }
     }
-    // no Unix socket by path (docker.sock, agents' sockets): they reach programs outside; DNS
-    // goes through mDNSResponder's (the proxy is reached by port, not by socket, on macOS)
+    // no Unix socket by path (docker.sock, agents' sockets): they reach programs outside
     s.push_str("(deny network-outbound (remote unix-socket (path-regex #\"^/\")))\n");
-    s.push_str("(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n");
+    if p.net {
+        // DNS goes through mDNSResponder's socket; without the network a lookup would still carry
+        // data out in the names it asks for (the proxy, reached by port, resolves names itself)
+        s.push_str("(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n");
+    }
     s
 }
 
@@ -874,6 +1015,21 @@ pub fn wrap(cmd: &Command) -> Result<Command, String> {
                 let me = std::env::current_exe().map_err(|e| e.to_string())?;
                 c.arg(me).arg("__relay").arg(&p.sock).arg("--");
             }
+            // --share-net shares the session's abstract Unix sockets too (X11's
+            // @/tmp/.X11-unix/X0 takes keystrokes): with the network on, the program runs under
+            // Landlock's scopes, which refuse abstract sockets and signals outside the sandbox.
+            // They need Landlock ABI 6 (Linux 6.12); below it, or when pacwiz itself lives in a
+            // temporary folder the sandbox replaces, abstract sockets stay reachable
+            #[cfg(target_os = "linux")]
+            if pol.net && crate::llock::abi() >= 6 {
+                let me = std::env::current_exe().map_err(|e| e.to_string())?;
+                if !me.starts_with("/tmp") && !me.starts_with(std::env::temp_dir()) {
+                    c.arg(me)
+                        .arg("__landlock")
+                        .arg(crate::llock::SCOPE_ONLY)
+                        .arg("--");
+                }
+            }
             c.arg(cmd.get_program()).args(cmd.get_args());
             c
         }
@@ -963,15 +1119,20 @@ mod tests {
         assert!(p.hide.iter().any(|h| h.ends_with(".ssh")));
         assert!(p.hide.iter().any(|h| h.ends_with("keys.env")));
         let s = seatbelt(&p, None);
-        assert!(s.contains("(deny file-write*)") && s.contains(&lit(&home.join(".ssh"))));
+        assert!(s.starts_with("(version 1)\n(deny default)\n") && !s.contains("(allow default)"));
+        assert!(s.contains(&lit(&home.join(".ssh"))));
+        // information on this sandbox's processes only
+        assert!(s.contains("(allow process-info* (target same-sandbox))"));
+        assert!(!s.contains("(allow process-info*)"));
+        assert!(!s.contains("launchservicesd\")\n") && !s.contains("(allow sysctl-read)"));
         assert!(
-            s.find("(deny file-write*)") < s.find("(allow file-write*"),
-            "allow comes after the deny"
-        );
-        assert!(
-            s.contains("(deny network*)")
+            !s.contains("(allow network*)")
                 && !bwrap_args(&p, None, None).contains(&"--share-net".into())
         );
+        // the proxy by its port, and nothing else on this machine
+        let px = seatbelt(&p, Some(8123));
+        assert!(px.contains("(allow network-outbound (remote ip \"localhost:8123\"))"));
+        assert!(!px.contains("trustd"));
         let here = policy(
             home,
             Path::new("/l"),
@@ -982,7 +1143,7 @@ mod tests {
         );
         assert!(here.write.iter().any(|w| w == Path::new("/home/u/w")));
         assert!(
-            !seatbelt(&here, None).contains("(deny network*)")
+            seatbelt(&here, None).contains("(allow network*)")
                 && bwrap_args(&here, None, None).contains(&"--share-net".into())
         );
         assert_eq!(lit(Path::new("/a\"b")), "/a\\\"b");
@@ -1057,13 +1218,11 @@ mod tests {
         let a = bwrap_args(&p, None, None);
         let at = |flag: &str, path: &Path| {
             a.windows(2)
-                .position(|w| w[0] == flag && w[1] == path.display().to_string())
+                .position(|w| w[0] == flag && Path::new(&w[1]) == path)
         };
         let (ro, rw) = (
             at("--ro-bind", &pz).unwrap(),
-            a.iter()
-                .rposition(|x| *x == lab.display().to_string())
-                .unwrap(),
+            a.iter().rposition(|x| Path::new(x) == lab).unwrap(),
         );
         assert!(ro < rw, "{a:?}");
         assert!(at("--tmpfs", &pz.join("labs/2")).unwrap() > rw);
@@ -1100,7 +1259,7 @@ mod tests {
         }
         p.net = true;
         assert!(bwrap_args(&p, None, None).contains(&"--share-net".into()));
-        // seatbelt: no launchers, no Unix sockets but DNS, whatever the network
+        // seatbelt: no launchers or Unix sockets whatever the network, DNS only with it
         for net in [false, true] {
             p.net = net;
             let s = seatbelt(&p, None);
@@ -1110,7 +1269,12 @@ mod tests {
             let deny = s
                 .find("(deny network-outbound (remote unix-socket (path-regex #\"^/\")))")
                 .unwrap();
-            assert!(s.find("mDNSResponder").unwrap() > deny);
+            if net {
+                assert!(s.find("mDNSResponder").unwrap() > deny);
+            } else {
+                assert!(!s.contains("mDNSResponder"), "no DNS without the network");
+            }
+            assert!(s.contains("(deny job-creation)"));
             // empty lists make no rule (a rule with no filter covers every path)
             assert!(!s.contains("(deny file-read* file-write*\n)"));
         }
@@ -1193,31 +1357,35 @@ mod tests {
         ] {
             assert!(s.contains(r), "{r}");
         }
-        // bubblewrap: /tmp is the lab's tmp folder, and the proxy's folder is bound back
-        let keep = std::env::temp_dir().join("pacwiz-proxy-test");
-        let _ = std::fs::create_dir_all(&keep);
-        let t = std::env::temp_dir().join(format!("pacwiz-bwt-{}", std::process::id()));
-        let q = Policy {
-            write: vec![t.clone(), std::env::temp_dir()],
-            ..Default::default()
-        };
-        let a = bwrap_args(&q, None, Some(&keep));
-        let ks = keep.display().to_string();
-        assert!(
-            a.windows(3).any(|w| w[0] == "--bind"
-                && w[1] == t.join("tmp").display().to_string()
-                && w[2] == "/tmp"),
-            "{a:?}"
-        );
-        let at = a.windows(3).position(|w| w[2] == "/tmp");
-        let back = a
-            .windows(3)
-            .rposition(|w| w[0] == "--bind" && w[1] == ks && w[2] == ks);
-        if keep.starts_with("/tmp") || keep.starts_with(std::env::temp_dir()) {
-            assert!(back.is_some() && back > at, "{a:?}");
+        // bubblewrap: /tmp is the lab's tmp folder, and the proxy's folder is bound back (Unix:
+        // on Windows there is no /tmp to replace)
+        #[cfg(unix)]
+        {
+            let keep = std::env::temp_dir().join("pacwiz-proxy-test");
+            let _ = std::fs::create_dir_all(&keep);
+            let t = std::env::temp_dir().join(format!("pacwiz-bwt-{}", std::process::id()));
+            let q = Policy {
+                write: vec![t.clone(), std::env::temp_dir()],
+                ..Default::default()
+            };
+            let a = bwrap_args(&q, None, Some(&keep));
+            let ks = keep.display().to_string();
+            assert!(
+                a.windows(3).any(|w| w[0] == "--bind"
+                    && w[1] == t.join("tmp").display().to_string()
+                    && w[2] == "/tmp"),
+                "{a:?}"
+            );
+            let at = a.windows(3).position(|w| w[2] == "/tmp");
+            let back = a
+                .windows(3)
+                .rposition(|w| w[0] == "--bind" && w[1] == ks && w[2] == ks);
+            if keep.starts_with("/tmp") || keep.starts_with(std::env::temp_dir()) {
+                assert!(back.is_some() && back > at, "{a:?}");
+            }
+            let _ = std::fs::remove_dir_all(&t);
+            let _ = std::fs::remove_dir_all(&keep);
         }
-        let _ = std::fs::remove_dir_all(&t);
-        let _ = std::fs::remove_dir_all(&keep);
     }
 
     #[test]
@@ -1603,6 +1771,20 @@ mod tests {
             assert!(!c
                 .get_envs()
                 .any(|(k, _)| k == "HTTPS_PROXY" || k == "https_proxy"));
+        }
+        // bubblewrap with the network: the program under Landlock's scopes where the kernel has
+        // them (abstract Unix sockets are shared with the network)
+        #[cfg(target_os = "linux")]
+        if bwrap_works() {
+            set("PACWIZ_LINUX_SANDBOX", Some("bubblewrap"));
+            for net in [false, true] {
+                let _p = Guard::new(Policy { net, ..pol(false) });
+                let a = args(&wrap(&cmd).unwrap());
+                let scoped = a.iter().any(|x| x == "__landlock");
+                assert_eq!(scoped, net && crate::llock::abi() >= 6, "{a:?}");
+                assert!(a.ends_with(&["echo".into(), "hi".into()]));
+            }
+            set("PACWIZ_LINUX_SANDBOX", None);
         }
         set("PACWIZ_SANDBOX", None);
         std::env::remove_var("PACWIZ_TEST_SBX_TOKEN");

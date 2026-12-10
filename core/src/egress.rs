@@ -21,6 +21,7 @@
 //! The proxy refuses loopback, link-local (cloud metadata) and unspecified addresses whatever
 //! the name says, so an allowed name cannot be pointed at this machine.
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -42,6 +43,7 @@ static EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BLOCKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WITHHELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CLEAR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PACKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 // Tests only (never in the program): the upstream a test's own server stands in for, since the
 // proxy rightly refuses this machine; and a root certificate for that server's TLS.
@@ -182,6 +184,26 @@ fn port_ok_in(host: &str, port: u16, hs: &[String]) -> bool {
             .any(|p| matches(host, p) && entry(p).1 == Some(port))
 }
 
+/// A CONNECT tunnel carries bytes pacwiz cannot check: on 443 the TLS name is checked, but on
+/// any other port there is no name and no Host to set, so a tunnel to an allowed name could
+/// reach any site sharing its address (a CDN). Other ports only when the hosts setting names
+/// that exact host:port; plain http goes as a proxy request, whose Host pacwiz sets.
+pub fn tunnel_ok(host: &str, port: u16) -> bool {
+    #[cfg(test)]
+    if tunnel_ok_in(host, port, &TEST_HOSTS.lock().unwrap()) {
+        return true;
+    }
+    tunnel_ok_in(host, port, &hosts())
+}
+
+fn tunnel_ok_in(host: &str, port: u16, hs: &[String]) -> bool {
+    port == 443
+        || hs.iter().any(|p| {
+            let (h, pp) = entry(p);
+            pp == Some(port) && norm(h) == norm(host)
+        })
+}
+
 /// The user said yes to this host for the rest of the session.
 pub fn allow(host: &str) {
     allow_in(&mut EXTRA.lock().unwrap(), host);
@@ -189,6 +211,12 @@ pub fn allow(host: &str) {
 
 fn allow_in(list: &mut Vec<String>, host: &str) {
     list.push(norm(host));
+}
+
+/// Sites that compressed a reply after a key went to them (the reply was not passed on, since
+/// a compressed echo of the key could not be turned back into the stand-in), since the last call.
+pub fn take_packed() -> Vec<String> {
+    std::mem::take(&mut *PACKED.lock().unwrap())
 }
 
 /// Sites with a key that code reached over plain http (so without the key), since the last call.
@@ -735,6 +763,12 @@ fn serve(mut c: Box<dyn Conn>, tcp: bool) {
         refuse(&mut *c, "403 Forbidden", &why);
         return;
     }
+    if method.eq_ignore_ascii_case("CONNECT") && !tunnel_ok(&host, port) {
+        BLOCKED.lock().unwrap().push(format!("{host}:{port}"));
+        let why = format!("pacwiz: a tunnel (CONNECT) to {host} goes to port 443 only; send plain http as a proxy request (http://{host}/...), or list {host}:{port} to allow a tunnel to that port\n");
+        refuse(&mut *c, "403 Forbidden", &why);
+        return;
+    }
     let up = match connect(&host, port) {
         Ok(u) => u,
         Err(e) => {
@@ -906,8 +940,26 @@ pub struct Swap {
     /// the site the keys belong to; "" for replies, which are swapped as a plain stream
     host: String,
     held: Vec<u8>,
+    /// replies: per byte of `held`, true for a chunked body's framing, which a key may be
+    /// split by but is never part of
+    mask: Vec<bool>,
     pend: Vec<u8>,
     state: State,
+    /// a keyed (TLS) connection: what its request side tells its reply side
+    link: Option<Arc<Mutex<Link>>>,
+}
+
+/// Shared by the two directions of one keyed connection.
+#[derive(Default)]
+struct Link {
+    host: String,
+    /// methods of the requests sent and not yet answered, oldest first: a reply to HEAD has no
+    /// body whatever its headers say
+    methods: VecDeque<String>,
+    /// a key went into a request on this connection
+    keyed: bool,
+    /// the requests could no longer be read apart, so replies past `methods` cannot be framed
+    lost: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -916,8 +968,12 @@ enum State {
     /// bytes of body left
     Body(u64),
     Chunk(Chunk),
-    /// no more framing: bytes go as they are, without keys
+    /// no more framing: requests go as they are, without keys; a reply's bytes to the end of
+    /// the connection are one body (still swapped back)
     Raw,
+    /// a reply that cannot be framed for sure, or compressed after a key went out: nothing
+    /// more goes to the code, and the connection is ended
+    Dead,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -940,20 +996,56 @@ impl Swap {
             ro,
             host: host.to_string(),
             held: vec![],
+            mask: vec![],
             pend: vec![],
             state: State::Head,
+            link: None,
         }
+    }
+
+    /// Replies on a keyed connection, `pairs` as (stand-in, key): each key back to its
+    /// stand-in, also in the spellings a site may echo it in (base64, hex, percent-escaped,
+    /// JSON-escaped). Replies are read as HTTP/1.x (see `answer`), so a key split by a chunked
+    /// body's framing or across reads is still found.
+    ///
+    /// Still passed on: a key the site changed in a way nobody can predict (hashed, encrypted,
+    /// reversed, case-changed, base64 wrapped across lines, inside a zip or image), and a
+    /// percent or JSON spelling longer than the stand-in's (the stand-in needs no escapes, and
+    /// a different length would break the reply's framing).
+    fn reply(pairs: &[(Vec<u8>, Vec<u8>)], link: Arc<Mutex<Link>>) -> Swap {
+        let mut v: Vec<(Vec<u8>, Vec<u8>)> = vec![];
+        for (stand, key) in pairs {
+            for (k, s) in spellings(key).into_iter().zip(spellings(stand)) {
+                if !k.is_empty() && k.len() == s.len() && !v.iter().any(|(f, _)| *f == k) {
+                    v.push((k, s));
+                }
+            }
+        }
+        // the longest first, so a spelling is not cut short by a shorter one at the same place
+        v.sort_by_key(|(f, _)| std::cmp::Reverse(f.len()));
+        let mut s = Swap::new(v);
+        s.link = Some(link);
+        s
+    }
+
+    /// The reply could not be passed on: the connection should end.
+    pub fn dead(&self) -> bool {
+        self.state == State::Dead
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Vec<u8> {
         if self.host.is_empty() {
-            return self.stream(data);
+            return if self.link.is_some() {
+                self.answer(data)
+            } else {
+                self.stream(data)
+            };
         }
         self.pend.extend_from_slice(data);
         let mut out = vec![];
         loop {
             match self.state.clone() {
-                State::Raw => {
+                State::Raw | State::Dead => {
                     out.append(&mut self.pend);
                     break;
                 }
@@ -967,6 +1059,11 @@ impl Swap {
                     };
                     let head: Vec<u8> = self.pend.drain(..e + 4).collect();
                     let (ro_ok, rw_ok, next) = self.judge(&head);
+                    if let Some(l) = &self.link {
+                        let m = head.split(|&b| b == b' ').next().unwrap_or(&[]);
+                        let m = String::from_utf8_lossy(m).into_owned();
+                        l.lock().unwrap().methods.push_back(m);
+                    }
                     out.extend(self.swap_head(&head, ro_ok, rw_ok));
                     self.state = next;
                 }
@@ -990,7 +1087,205 @@ impl Swap {
                 }
             }
         }
+        if self.state == State::Raw {
+            if let Some(l) = &self.link {
+                l.lock().unwrap().lost = true;
+            }
+        }
         out
+    }
+
+    /// A reply: read as HTTP/1.x messages, each key (in every spelling) swapped back across
+    /// reads and chunk framing. Bytes that could start a key are held until the rest comes or
+    /// the message ends, never released because the line went quiet: a site that sends a key
+    /// in two parts a moment apart would otherwise pass the first part.
+    fn answer(&mut self, data: &[u8]) -> Vec<u8> {
+        self.pend.extend_from_slice(data);
+        let mut out = vec![];
+        loop {
+            match self.state.clone() {
+                State::Dead => {
+                    self.pend.clear();
+                    self.held.clear();
+                    self.mask.clear();
+                    return out;
+                }
+                State::Raw => {
+                    let d = std::mem::take(&mut self.pend);
+                    self.emit(&d, true, &mut out);
+                    break;
+                }
+                State::Head => {
+                    let Some(e) = find(&self.pend, b"\r\n\r\n") else {
+                        if self.pend.len() > HEAD_MAX {
+                            self.state = State::Dead;
+                            continue;
+                        }
+                        break;
+                    };
+                    let head: Vec<u8> = self.pend.drain(..e + 4).collect();
+                    self.state = self.frame(&head);
+                    if self.state != State::Dead {
+                        self.emit(&head, true, &mut out);
+                        if self.state == State::Head {
+                            out.extend(self.scan(true));
+                        }
+                    }
+                }
+                State::Body(n) => {
+                    if self.pend.is_empty() {
+                        break;
+                    }
+                    let k = (n as usize).min(self.pend.len());
+                    let d: Vec<u8> = self.pend.drain(..k).collect();
+                    self.emit(&d, true, &mut out);
+                    let left = n - k as u64;
+                    if left == 0 {
+                        self.state = State::Head;
+                        out.extend(self.scan(true));
+                    } else {
+                        self.state = State::Body(left);
+                    }
+                }
+                State::Chunk(c) => {
+                    let more = self.chunk(c, &mut out);
+                    match self.state {
+                        State::Raw => self.state = State::Dead,
+                        State::Head => out.extend(self.scan(true)),
+                        _ => {}
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+            }
+        }
+        out.extend(self.scan(false));
+        out
+    }
+
+    /// How a reply's body is framed (RFC 9112 6.3), from its head. Dead when that cannot be
+    /// told for sure, or when the body is compressed after a key went out (the key would pass
+    /// unseen); the latter is noted, so the model is told.
+    fn frame(&self, head: &[u8]) -> State {
+        let text = String::from_utf8_lossy(head);
+        if text.replace("\r\n", "").contains(['\r', '\n']) {
+            return State::Dead;
+        }
+        let mut lines = text.split("\r\n");
+        let mut p = lines.next().unwrap_or("").splitn(3, ' ');
+        let (v, code) = (p.next().unwrap_or(""), p.next().unwrap_or(""));
+        let Some(code) = num(code, 10).filter(|_| code.len() == 3) else {
+            return State::Dead;
+        };
+        if v != "HTTP/1.1" && v != "HTTP/1.0" {
+            return State::Dead;
+        }
+        let (mut lens, mut te, mut ce) = (vec![], vec![], vec![]);
+        for l in lines.filter(|l| !l.is_empty()) {
+            let Some((k, v)) = field(l) else {
+                return State::Dead;
+            };
+            let v = v.trim_matches([' ', '\t']).to_ascii_lowercase();
+            match k.to_ascii_lowercase().as_str() {
+                "content-length" => lens.push(v),
+                "transfer-encoding" => te.push(v),
+                "content-encoding" => ce.push(v),
+                _ => {}
+            }
+        }
+        let Some(link) = &self.link else {
+            return State::Dead;
+        };
+        let mut l = link.lock().unwrap();
+        // an interim reply: the request's own reply follows
+        if (100..200).contains(&code) && code != 101 {
+            return State::Head;
+        }
+        let method = match l.methods.pop_front() {
+            Some(m) => m,
+            None if l.lost => return State::Dead,
+            None => String::new(),
+        };
+        let packed = ce
+            .iter()
+            .flat_map(|v| v.split(','))
+            .any(|x| !x.trim().is_empty() && x.trim() != "identity");
+        if l.keyed && packed {
+            PACKED.lock().unwrap().push(l.host.clone());
+            return State::Dead;
+        }
+        // the connection becomes another protocol: everything to its end is one body
+        if code == 101 || (method == "CONNECT" && (200..300).contains(&code)) {
+            return State::Raw;
+        }
+        if method == "HEAD" || code == 204 || code == 304 {
+            return State::Head;
+        }
+        // a transfer coding other than chunked alone is compressed or framed some other way
+        match (te.as_slice(), lens.as_slice()) {
+            ([], []) => State::Raw,
+            ([t], []) if t == "chunked" => State::Chunk(Chunk::Size),
+            ([], [first, rest @ ..]) if rest.iter().all(|x| x == first) => match num(first, 10) {
+                Some(0) => State::Head,
+                Some(n) => State::Body(n),
+                None => State::Dead,
+            },
+            _ => State::Dead,
+        }
+    }
+
+    /// Bytes of a message read: a request's go out as they are; a reply's wait in `held` to be
+    /// scanned, `data` false for chunk framing (skipped when looking for keys).
+    fn emit(&mut self, b: &[u8], data: bool, out: &mut Vec<u8>) {
+        if self.link.is_some() && self.host.is_empty() {
+            self.held.extend_from_slice(b);
+            self.mask.resize(self.held.len(), !data);
+        } else {
+            out.extend_from_slice(b);
+        }
+    }
+
+    /// A reply's held bytes with each key found in their data swapped back, and what may go
+    /// out: all of it at the end of a message (`all`), else all but a tail that could still
+    /// become a key. Every swap keeps the length, so the framing between stays right.
+    fn scan(&mut self, all: bool) -> Vec<u8> {
+        let idx: Vec<usize> = (0..self.held.len()).filter(|&i| !self.mask[i]).collect();
+        let data: Vec<u8> = idx.iter().map(|&i| self.held[i]).collect();
+        let (mut i, mut last) = (0, 0);
+        'outer: while i < data.len() {
+            for (f, t) in &self.pairs {
+                if data[i..].starts_with(f) {
+                    for (j, b) in t.iter().enumerate() {
+                        self.held[idx[i + j]] = *b;
+                    }
+                    i += f.len();
+                    last = i;
+                    continue 'outer;
+                }
+            }
+            i += 1;
+        }
+        let keep = if all {
+            0
+        } else {
+            self.pairs
+                .iter()
+                .flat_map(|(f, _)| {
+                    (1..f.len()).filter(|&k| {
+                        k <= data.len() - last && f.starts_with(&data[data.len() - k..])
+                    })
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        let cut = if keep == 0 {
+            self.held.len()
+        } else {
+            idx[data.len() - keep]
+        };
+        self.mask.drain(..cut);
+        self.held.drain(..cut).collect()
     }
 
     /// One step of a chunked body; false when more bytes are needed.
@@ -1005,22 +1300,27 @@ impl Swap {
                     return false;
                 };
                 let line: Vec<u8> = self.pend.drain(..e + 2).collect();
-                out.extend_from_slice(&line);
+                // trailer lines are fields, which may carry a key
+                self.emit(&line, c == Chunk::Trailer, out);
                 let text = String::from_utf8_lossy(&line[..e]).to_string();
+                // a bare CR or LF ends the line early for a lenient server: from there the two
+                // readings of the stream differ
+                if text.contains(['\r', '\n']) {
+                    self.state = State::Raw;
+                    return true;
+                }
                 self.state = match c {
-                    Chunk::Size => {
-                        let hex = text.split(';').next().unwrap_or("").trim();
-                        match u64::from_str_radix(hex, 16) {
-                            Ok(0) => State::Chunk(Chunk::Trailer),
-                            Ok(n) => State::Chunk(Chunk::Data(n)),
-                            Err(_) => State::Raw,
-                        }
-                    }
+                    Chunk::Size => match num(text.split(';').next().unwrap_or(""), 16) {
+                        Some(0) => State::Chunk(Chunk::Trailer),
+                        Some(n) => State::Chunk(Chunk::Data(n)),
+                        None => State::Raw,
+                    },
                     Chunk::DataEnd if text.is_empty() => State::Chunk(Chunk::Size),
                     Chunk::DataEnd => State::Raw,
                     // trailer lines until an empty one ends the body
                     _ if text.is_empty() => State::Head,
-                    _ => State::Chunk(Chunk::Trailer),
+                    _ if field(&text).is_some() => State::Chunk(Chunk::Trailer),
+                    _ => State::Raw,
                 };
                 true
             }
@@ -1029,7 +1329,8 @@ impl Swap {
                     return false;
                 }
                 let k = (n as usize).min(self.pend.len());
-                out.extend(self.pend.drain(..k));
+                let d: Vec<u8> = self.pend.drain(..k).collect();
+                self.emit(&d, true, out);
                 let left = n - k as u64;
                 self.state = State::Chunk(if left == 0 {
                     Chunk::DataEnd
@@ -1044,9 +1345,10 @@ impl Swap {
     /// What a request head allows: read-only keys, keys that may write, and how its body is framed.
     fn judge(&self, head: &[u8]) -> (bool, bool, State) {
         let text = String::from_utf8_lossy(head);
-        // line ends other than CRLF can hide a header from this reading but not from a lenient
-        // server's: such a head gets no key
-        let bare = text.replace("\r\n", "").contains(['\r', '\n']);
+        // line ends other than CRLF, folded lines and lines that are not headers can be read
+        // another way by a lenient server, which may then see other requests (and other
+        // lengths) than this reading does: keys end for the connection
+        let mut bad = text.replace("\r\n", "").contains(['\r', '\n']);
         let mut lines = text.split("\r\n");
         let first = lines.next().unwrap_or("");
         let mut p = first.split(' ');
@@ -1062,22 +1364,14 @@ impl Swap {
         if !well_formed {
             return (false, false, State::Raw);
         }
-        let (mut hosts, mut lens, mut te, mut upgrade, mut fold, mut over) =
-            (vec![], vec![], None, false, false, false);
+        let (mut hosts, mut lens, mut te, mut upgrade, mut over) =
+            (vec![], vec![], None, false, false);
         for l in lines.filter(|l| !l.is_empty()) {
-            if l.starts_with([' ', '\t']) {
-                fold = true;
-                continue;
-            }
-            let Some((k, v)) = l.split_once(':') else {
-                fold = true;
+            let Some((k, v)) = field(l) else {
+                bad = true;
                 continue;
             };
-            if k.is_empty() || k.contains([' ', '\t']) {
-                fold = true;
-                continue;
-            }
-            let v = v.trim();
+            let v = v.trim_matches([' ', '\t']);
             match k.to_ascii_lowercase().as_str() {
                 "host" => hosts.push(v.to_string()),
                 "content-length" => lens.push(v.to_string()),
@@ -1093,13 +1387,13 @@ impl Swap {
             (Some(te), []) if te == "chunked" => State::Chunk(Chunk::Size),
             (Some(_), []) => State::Raw,
             (None, []) => State::Head,
-            (None, [one]) => match one.parse::<u64>() {
-                Ok(0) => State::Head,
-                Ok(n) => State::Body(n),
-                Err(_) => State::Raw,
+            (None, [one]) => match num(one, 10) {
+                Some(0) => State::Head,
+                Some(n) => State::Body(n),
+                None => State::Raw,
             },
             (None, [first, rest @ ..]) if rest.iter().all(|x| x == first) => {
-                first.parse::<u64>().map_or(State::Raw, |n| {
+                num(first, 10).map_or(State::Raw, |n| {
                     if n == 0 {
                         State::Head
                     } else {
@@ -1109,7 +1403,7 @@ impl Swap {
             }
             _ => State::Raw,
         };
-        let next = if upgrade || m == "CONNECT" {
+        let next = if upgrade || m == "CONNECT" || bad {
             State::Raw
         } else {
             next
@@ -1117,13 +1411,14 @@ impl Swap {
         let for_host = hosts.len() == 1
             && same_host(&hosts[0], &self.host)
             && (t.starts_with('/') || t == "*")
-            && !fold
-            && !bare;
+            && !bad;
         let reads = matches!(m, "GET" | "HEAD") && !over && !upgrade;
         (for_host && reads, for_host, next)
     }
 
-    /// A request head with the stand-ins it may carry replaced. A read-only key left out of a
+    /// A request head with the stand-ins it may carry replaced: in header values (not Host) and
+    /// in the query's values (?key=...), never in the method, the path or a header name, so a
+    /// request cannot write the key into a resource's name. A read-only key left out of a
     /// request that writes is noted, so the model is told why.
     fn swap_head(&self, head: &[u8], ro_ok: bool, rw_ok: bool) -> Vec<u8> {
         let may = |k: usize| {
@@ -1133,29 +1428,80 @@ impl Swap {
                 rw_ok
             }
         };
-        let mut out = Vec::with_capacity(head.len());
-        let mut i = 0;
-        let mut withheld = false;
-        'outer: while i < head.len() {
-            for (k, (f, t)) in self.pairs.iter().enumerate() {
-                if head[i..].starts_with(f) {
-                    if may(k) {
-                        out.extend_from_slice(t);
-                    } else {
-                        out.extend_from_slice(f);
-                        withheld |= rw_ok && !ro_ok;
+        let (mut withheld, mut put) = (false, false);
+        let mut swap = |seg: &[u8], out: &mut Vec<u8>| {
+            let mut i = 0;
+            'outer: while i < seg.len() {
+                for (k, (f, t)) in self.pairs.iter().enumerate() {
+                    if seg[i..].starts_with(f) {
+                        if may(k) {
+                            out.extend_from_slice(t);
+                            put = true;
+                        } else {
+                            out.extend_from_slice(f);
+                            withheld |= rw_ok && !ro_ok;
+                        }
+                        i += f.len();
+                        continue 'outer;
                     }
-                    i += f.len();
-                    continue 'outer;
                 }
+                out.push(seg[i]);
+                i += 1;
             }
-            out.push(head[i]);
-            i += 1;
+        };
+        let mut lines: Vec<Vec<u8>> = vec![];
+        for (n, l) in head.split_inclusive(|&b| b == b'\n').enumerate() {
+            let mut out = Vec::with_capacity(l.len());
+            match l
+                .iter()
+                .position(|&b| b == if n == 0 { b'?' } else { b':' })
+            {
+                Some(q) if n == 0 => {
+                    let end = q + l[q..]
+                        .iter()
+                        .position(|&b| b == b' ')
+                        .unwrap_or(l.len() - q);
+                    out.extend_from_slice(&l[..=q]);
+                    for (j, part) in l[q + 1..end].split(|&b| b == b'&').enumerate() {
+                        if j > 0 {
+                            out.push(b'&');
+                        }
+                        match part.iter().position(|&b| b == b'=') {
+                            Some(e) => {
+                                out.extend_from_slice(&part[..=e]);
+                                swap(&part[e + 1..], &mut out);
+                            }
+                            None => out.extend_from_slice(part),
+                        }
+                    }
+                    out.extend_from_slice(&l[end..]);
+                }
+                Some(c) if n > 0 && !l[..c].eq_ignore_ascii_case(b"host") => {
+                    out.extend_from_slice(&l[..=c]);
+                    swap(&l[c + 1..], &mut out);
+                }
+                _ => out.extend_from_slice(l),
+            }
+            lines.push(out);
+        }
+        if put {
+            if let Some(l) = &self.link {
+                l.lock().unwrap().keyed = true;
+            }
+            // replies are swapped back by the key's bytes, which compression hides, so a
+            // request carrying a key asks for an uncompressed reply; a site that compresses
+            // anyway has its reply cut off (see `frame`)
+            lines.retain(|l| {
+                let l = l.to_ascii_lowercase();
+                !l.starts_with(b"accept-encoding:") && !l.starts_with(b"te:")
+            });
+            let blank = lines.len() - 1;
+            lines.insert(blank, b"Accept-Encoding: identity\r\n".to_vec());
         }
         if withheld {
             WITHHELD.lock().unwrap().push(self.host.clone());
         }
-        out
+        lines.concat()
     }
 
     /// A reply: stand-ins replaced throughout, holding back a tail that could start one.
@@ -1190,7 +1536,7 @@ impl Swap {
     /// The stream is quiet for a moment: a reply's held tail goes out; a request head being
     /// read stays held (sent early, its later lines could pass for a new request's).
     pub fn idle(&mut self) -> Vec<u8> {
-        if self.host.is_empty() {
+        if self.host.is_empty() && self.link.is_none() {
             std::mem::take(&mut self.held)
         } else {
             vec![]
@@ -1199,6 +1545,16 @@ impl Swap {
 
     /// The stream ended: everything held goes out as it is.
     pub fn flush(&mut self) -> Vec<u8> {
+        if self.link.is_some() && self.host.is_empty() {
+            // a reply: nothing after a dead one; a head cut short is still scanned
+            if self.state == State::Dead {
+                return vec![];
+            }
+            let d = std::mem::take(&mut self.pend);
+            let mut out = vec![];
+            self.emit(&d, true, &mut out);
+            return self.scan(true);
+        }
         let mut out = std::mem::take(&mut self.held);
         out.append(&mut self.pend);
         out
@@ -1207,6 +1563,84 @@ impl Swap {
 
 /// The longest request head pacwiz reads before deciding: past it, no key goes in.
 const HEAD_MAX: usize = 64 * 1024;
+
+/// A key's spellings a site may echo it in, always in the same order (so a key's and its
+/// stand-in's line up): as it is; base64 and URL-safe base64 at each of the 3 byte alignments,
+/// only the characters that depend on the key's bytes alone; hex in both cases;
+/// percent-escaped; JSON-escaped.
+fn spellings(k: &[u8]) -> Vec<Vec<u8>> {
+    let mut v = vec![k.to_vec()];
+    for url in [false, true] {
+        for a in 0..3 {
+            let mut d = vec![0u8; a];
+            d.extend_from_slice(k);
+            let e = b64(&d).into_bytes();
+            let (from, to) = ((8 * a).div_ceil(6), 8 * (a + k.len()) / 6);
+            v.push(
+                e[from..to.max(from)]
+                    .iter()
+                    .map(|&c| match c {
+                        b'+' if url => b'-',
+                        b'/' if url => b'_',
+                        c => c,
+                    })
+                    .collect(),
+            );
+        }
+    }
+    v.push(
+        k.iter()
+            .flat_map(|b| format!("{b:02x}").into_bytes())
+            .collect(),
+    );
+    v.push(
+        k.iter()
+            .flat_map(|b| format!("{b:02X}").into_bytes())
+            .collect(),
+    );
+    v.push(
+        k.iter()
+            .flat_map(|&b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    vec![b]
+                } else {
+                    format!("%{b:02X}").into_bytes()
+                }
+            })
+            .collect(),
+    );
+    v.push(
+        k.iter()
+            .flat_map(|&b| match b {
+                b'"' => b"\\\"".to_vec(),
+                b'\\' => b"\\\\".to_vec(),
+                b'\n' => b"\\n".to_vec(),
+                b'\r' => b"\\r".to_vec(),
+                b'\t' => b"\\t".to_vec(),
+                0x08 => b"\\b".to_vec(),
+                0x0c => b"\\f".to_vec(),
+                b if b < 0x20 => format!("\\u{b:04x}").into_bytes(),
+                b => vec![b],
+            })
+            .collect(),
+    );
+    v
+}
+
+/// A header line's name and value, or None for a line a lenient server may read another way:
+/// folded (leading space), no colon, an empty name or one with spaces.
+fn field(l: &str) -> Option<(&str, &str)> {
+    let (k, v) = l.split_once(':')?;
+    (!k.is_empty() && !k.contains([' ', '\t'])).then_some((k, v))
+}
+
+/// A Content-Length (radix 10) or chunk size (16): digits only, as parse() also takes a '+'.
+fn num(s: &str, radix: u32) -> Option<u64> {
+    if s.is_empty() || !s.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    u64::from_str_radix(s, radix).ok()
+}
 
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
@@ -1225,15 +1659,26 @@ fn same_host(v: &str, host: &str) -> bool {
     !name.is_empty() && norm(name) == norm(host)
 }
 
-/// The server name in a TLS ClientHello record, if it has one.
+/// The server name in a TLS ClientHello record, if it has one. Only a ClientHello whole inside
+/// the first record counts: one split across records (or bytes after it) could be read another
+/// way by the server, so it names nothing here and the tunnel is refused.
 fn sni(rec: &[u8]) -> Option<String> {
+    // record: type 22 (handshake), version, length; handshake: type 1 (ClientHello), length
+    if *rec.first()? != 22 {
+        return None;
+    }
+    let len = usize::from(*rec.get(3)?) << 8 | usize::from(*rec.get(4)?);
+    let rec = rec.get(..5 + len)?;
+    let hs = usize::from(*rec.get(6)?) << 16
+        | usize::from(*rec.get(7)?) << 8
+        | usize::from(*rec.get(8)?);
+    if *rec.get(5)? != 1 || hs + 4 > len {
+        return None;
+    }
+    let rec = &rec[..5 + 4 + hs];
     let u16at = |i: usize| -> Option<usize> {
         Some(usize::from(*rec.get(i)?) << 8 | usize::from(*rec.get(i + 1)?))
     };
-    // record: type 22 (handshake), version, length; handshake: type 1 (ClientHello), length
-    if *rec.first()? != 22 || *rec.get(5)? != 1 {
-        return None;
-    }
     let mut i = 5 + 4 + 2 + 32;
     i += 1 + usize::from(*rec.get(i)?); // session id
     i += 2 + u16at(i)?; // cipher suites
@@ -1245,6 +1690,9 @@ fn sni(rec: &[u8]) -> Option<String> {
         if kind == 0 {
             // server_name: list length, then type 0 (host_name), length, name
             let n = u16at(i + 7)?;
+            if 9 + n > 4 + len {
+                return None;
+            }
             let name = rec.get(i + 9..i + 9 + n)?;
             return std::str::from_utf8(name).ok().map(str::to_string);
         }
@@ -1366,8 +1814,13 @@ fn mitm(
     up.set_read_timeout(tick).map_err(|e| e.to_string())?;
     let mut a = rustls::StreamOwned::new(cs, c);
     let mut b = rustls::StreamOwned::new(ss, up);
+    let link = Arc::new(Mutex::new(Link {
+        host: host.to_string(),
+        ..Link::default()
+    }));
     let mut to_server = Swap::guarded(pairs.to_vec(), ro.to_vec(), host);
-    let mut to_code = Swap::new(pairs.iter().map(|(s, k)| (k.clone(), s.clone())).collect());
+    to_server.link = Some(link.clone());
+    let mut to_code = Swap::reply(pairs, link);
     let mut idle = Instant::now();
     let (mut a_done, mut b_done) = (false, false);
     while !(a_done && b_done) && idle.elapsed() < Duration::from_secs(600) {
@@ -1392,6 +1845,11 @@ fn mitm(
                     let _ = a.flush();
                 }
             }
+        }
+        // a reply that cannot be passed on safely: the connection ends without a TLS close, so
+        // the code gets an error rather than a reply cut short that looks whole
+        if to_code.dead() {
+            break;
         }
     }
     Ok(())
@@ -1544,6 +2002,11 @@ mod tests {
         assert!(!port_ok_in("only-this.test", 22, &hs));
         assert!(!port_ok_in("only-this.test", 8443, &hs));
         assert!(port_ok_in("ported.test", 8443, &hs));
+        // a tunnel: 443, or a host:port named exactly (not 80, not a subdomain's port)
+        assert!(tunnel_ok_in("only-this.test", 443, &hs));
+        assert!(!tunnel_ok_in("only-this.test", 80, &hs));
+        assert!(tunnel_ok_in("ported.test", 8443, &hs));
+        assert!(!tunnel_ok_in("sub.ported.test", 8443, &hs));
         assert!(!port_ok_in("ported.test", 8444, &hs));
         assert!(!port_ok_in("never-allowed.test", 8443, &hs));
         assert!(!allowed("never-allowed.pacwiz-test.invalid"));
@@ -1748,6 +2211,78 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_read_two_ways_ends_keys_for_the_connection() {
+        let run = |b: &[u8]| {
+            let mut s = Swap::guarded(
+                vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())],
+                vec![false],
+                "api.example",
+            );
+            let mut out = s.feed(b);
+            out.extend(s.flush());
+            String::from_utf8(out).unwrap()
+        };
+        let next = "GET /k HTTP/1.1\r\nHost: api.example\r\nA: pacwiz0123\r\n\r\n";
+        assert!(run(next.as_bytes()).contains("SECRETKEY9"));
+        for lead in [
+            // a bare LF: a lenient server sees a POST whose length swallows the next head
+            "GET / HTTP/1.1\r\nHost: api.example\r\nX: a\n\nPOST /x HTTP/1.1\nHost: evil\nContent-Length: 300\r\n\r\n",
+            // a chunked trailer with a bare LF
+            "POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX: a\n\nGET /s HTTP/1.1\r\nHost: api.example\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: a\n\r\n",
+            "POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nnot a header\r\n\r\n",
+            // a folded line, a line that is no header, a name with a space
+            "GET / HTTP/1.1\r\nHost: api.example\r\nX: a\r\n b\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: api.example\r\nno colon\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: api.example\r\nX Y: a\r\n\r\n",
+            // lengths and chunk sizes parse() would take
+            "POST / HTTP/1.1\r\nHost: api.example\r\nContent-Length: +3\r\n\r\nabc",
+            "POST / HTTP/1.1\r\nHost: api.example\r\nContent-Length: 1 2\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n+3\r\nabc\r\n0\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: api.example\r\nTransfer-Encoding: chunked\r\n\r\n3\n\r\nabc\r\n0\r\n\r\n",
+        ] {
+            let got = run(format!("{lead}{next}").as_bytes());
+            assert!(!got.contains("SECRETKEY9"), "{lead:?}");
+        }
+        // well-formed framing still carries on to the next head
+        let ok = "POST / HTTP/1.1\r\nHost: api.example\r\nContent-Length: 3\r\n\r\nabc";
+        assert!(run(format!("{ok}{next}").as_bytes()).contains("SECRETKEY9"));
+    }
+
+    #[test]
+    fn keys_go_into_values_only() {
+        let run = |b: &[u8]| {
+            let mut s = Swap::guarded(
+                vec![(b"pacwiz0123".to_vec(), b"SECRETKEY9".to_vec())],
+                vec![false],
+                "api.example",
+            );
+            let mut out = s.feed(b);
+            out.extend(s.flush());
+            String::from_utf8(out).unwrap()
+        };
+        let o = run(b"PUT /items/pacwiz0123?key=pacwiz0123&x=1 HTTP/1.1\r\nHost: api.example\r\nAuthorization: Bearer pacwiz0123\r\nAccept-Encoding: gzip, br\r\nTE: gzip\r\n\r\n");
+        assert!(
+            o.starts_with("PUT /items/pacwiz0123?key=SECRETKEY9&x=1 HTTP/1.1\r\n"),
+            "the path keeps its stand-in: {o}"
+        );
+        assert!(
+            o.contains("\r\nAuthorization: Bearer SECRETKEY9\r\n"),
+            "{o}"
+        );
+        assert!(
+            !o.contains("gzip") && o.ends_with("\r\nAccept-Encoding: identity\r\n\r\n"),
+            "a request with a key asks for an uncompressed reply: {o}"
+        );
+        // a header name, a bare query word: no key, and the encoding is left alone
+        let o = run(b"GET /?pacwiz0123 HTTP/1.1\r\nHost: api.example\r\npacwiz0123: x\r\nAccept-Encoding: gzip\r\n\r\n");
+        assert!(
+            !o.contains("SECRETKEY9") && o.contains("Accept-Encoding: gzip\r\n"),
+            "{o}"
+        );
+    }
+
+    #[test]
     fn names_cover_their_subdomains_only() {
         assert!(matches("cran.r-project.org", "r-project.org"));
         assert!(matches("R-Project.org", "*.r-project.org"));
@@ -1788,6 +2323,138 @@ mod tests {
             o, b"no stand-in here, ends with pa",
             "held bytes come back unchanged"
         );
+    }
+
+    /// The reply side of a keyed connection whose requests were `methods`, a key having gone out.
+    fn keyed_reply(methods: &[&str]) -> Swap {
+        let link = Arc::new(Mutex::new(Link {
+            host: "api.example".to_string(),
+            methods: methods.iter().map(|m| m.to_string()).collect(),
+            keyed: true,
+            lost: false,
+        }));
+        Swap::reply(
+            &[(b"pacwiz0123456789".to_vec(), b"REALKEY>?abcdefg".to_vec())],
+            link,
+        )
+    }
+
+    /// `echo REALKEY>?abcdefg`, gzip-compressed
+    const GZ: [u8; 41] = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 75, 77, 206, 200, 87, 8, 114, 117, 244, 241, 118, 141,
+        180, 179, 79, 76, 74, 78, 73, 77, 75, 7, 0, 149, 188, 42, 138, 21, 0, 0, 0,
+    ];
+
+    #[test]
+    fn a_key_echoed_in_a_reply_never_reaches_the_code() {
+        let key = "REALKEY>?abcdefg";
+        // plainly, in two reads with the line quiet between them
+        let mut s = keyed_reply(&["GET"]);
+        let mut out = s.feed(b"HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\necho REALK");
+        assert_eq!(out, b"HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\necho ");
+        assert!(s.idle().is_empty(), "a quiet line releases nothing");
+        out.extend(s.feed(b"EY>?abcdefg"));
+        assert_eq!(
+            out,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\necho pacwiz0123456789"
+        );
+        // split by a chunked reply's framing
+        let mut s = keyed_reply(&["GET"]);
+        let out = s.feed(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\necho R\r\nf\r\nEALKEY>?abcdefg\r\n0\r\n\r\n");
+        assert_eq!(
+            out,
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\necho p\r\nf\r\nacwiz0123456789\r\n0\r\n\r\n"
+        );
+        // base64 (standard and URL-safe, each alignment) and hex in both cases
+        let body = "a=UkVBTEtFWT4/YWJjZGVmZw== b=eFJFQUxLRVk+P2FiY2RlZmc= c=eHlSRUFMS0VZPj9hYmNkZWZn u=UkVBTEtFWT4_YWJjZGVmZw h=5245414c4b45593e3f61626364656667 H=5245414C4B45593E3F61626364656667";
+        let r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut s = keyed_reply(&["GET"]);
+        let out = String::from_utf8(s.feed(r.as_bytes())).unwrap();
+        assert_eq!(out.len(), r.len());
+        for k in [
+            "UkVBTEtFWT4/YWJjZGVmZ",
+            "UkVBTEtFWT4_YWJjZGVmZ",
+            "JFQUxLRVk+P2FiY2RlZm",
+            "SRUFMS0VZPj9hYmNkZWZn",
+            "5245414c4b45593e3f61626364656667",
+            "5245414C4B45593E3F61626364656667",
+            key,
+        ] {
+            assert!(!out.contains(k), "{k} in {out}");
+        }
+        for st in [
+            "cGFjd2l6MDEyMzQ1Njc4O",
+            "BhY3dpejAxMjM0NTY3OD",
+            "wYWN3aXowMTIzNDU2Nzg5",
+            "70616377697a30313233343536373839",
+            "70616377697A30313233343536373839",
+        ] {
+            assert!(out.contains(st), "{st} not in {out}");
+        }
+        // compressed although identity was asked for: nothing goes on, the connection ends
+        let mut s = keyed_reply(&["GET"]);
+        let mut r =
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 41\r\n\r\n".to_vec();
+        r.extend_from_slice(&GZ);
+        assert!(s.feed(&r).is_empty() && s.dead() && s.flush().is_empty());
+        assert!(PACKED.lock().unwrap().iter().any(|b| b == "api.example"));
+    }
+
+    #[test]
+    fn replies_without_a_key_pass_byte_for_byte() {
+        let r: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n\
+            HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n\
+            HTTP/1.1 204 No Content\r\nContent-Length: 7\r\n\r\n\
+            HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nends REAL\
+            HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nREAL\r\n3\r\nKEY\r\n0\r\nX-T: 1\r\n\r\n\
+            HTTP/1.0 200 OK\r\n\r\nto the end REALKEY";
+        // HEAD's and 204's replies have no body whatever their lengths say
+        let mut s = keyed_reply(&["HEAD", "POST", "GET", "GET", "GET"]);
+        let mut out = vec![];
+        for piece in r.chunks(5) {
+            out.extend(s.feed(piece));
+            out.extend(s.idle());
+        }
+        assert_eq!(
+            out,
+            &r[..r.len() - 7],
+            "a key's possible start waits for the end"
+        );
+        out.extend(s.flush());
+        assert_eq!(out, r);
+        assert!(!s.dead());
+        // compressed, on a connection no key went over
+        let mut s = keyed_reply(&["GET"]);
+        s.link.as_ref().unwrap().lock().unwrap().keyed = false;
+        let mut r =
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 41\r\n\r\n".to_vec();
+        r.extend_from_slice(&GZ);
+        assert_eq!(s.feed(&r), r);
+        // framing that can be read two ways, or a reply to requests that could not be read
+        let mut s = keyed_reply(&["GET"]);
+        let r = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\nhello";
+        assert!(s.feed(r).is_empty() && s.dead());
+        let mut s = keyed_reply(&[]);
+        s.link.as_ref().unwrap().lock().unwrap().lost = true;
+        assert!(
+            s.feed(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .is_empty()
+                && s.dead()
+        );
+        // the request side tells the reply side each method, and that a key went out
+        let link = Arc::new(Mutex::new(Link::default()));
+        let mut up = Swap::guarded(
+            vec![(b"pacwiz0123456789".to_vec(), b"REALKEY>?abcdefg".to_vec())],
+            vec![false],
+            "api.example",
+        );
+        up.link = Some(link.clone());
+        up.feed(b"HEAD /?k=pacwiz0123456789 HTTP/1.1\r\nHost: api.example\r\n\r\n");
+        let l = link.lock().unwrap();
+        assert!(l.keyed && l.methods == ["HEAD"]);
     }
 
     #[test]
@@ -1904,6 +2571,37 @@ mod tests {
         rec
     }
 
+    /// `hello(name)` with its handshake split over two records.
+    fn split_hello(name: &str) -> Vec<u8> {
+        let h = hello(name);
+        let hs = &h[5..];
+        let mut two = vec![22, 3, 1, 0, 10];
+        two.extend_from_slice(&hs[..10]);
+        two.extend_from_slice(&[22, 3, 1]);
+        two.extend_from_slice(&((hs.len() - 10) as u16).to_be_bytes());
+        two.extend_from_slice(&hs[10..]);
+        two
+    }
+
+    #[test]
+    fn a_client_hello_is_read_from_its_one_record() {
+        assert_eq!(sni(&hello("a.example")).as_deref(), Some("a.example"));
+        assert_eq!(
+            sni(&split_hello("a.example")),
+            None,
+            "split over two records"
+        );
+        // a record shorter than the ClientHello in it, the rest after: not read past the record
+        let mut short = hello("a.example");
+        let n = short.len() - 5 - 4;
+        short[3..5].copy_from_slice(&(n as u16).to_be_bytes());
+        assert_eq!(sni(&short), None);
+        // not a ClientHello
+        let mut other = hello("a.example");
+        other[5] = 2;
+        assert_eq!(sni(&other), None);
+    }
+
     #[test]
     fn a_tunnel_must_name_the_allowed_site() {
         assert_eq!(sni(&hello("a.example")).as_deref(), Some("a.example"));
@@ -1915,6 +2613,7 @@ mod tests {
         TEST_HOSTS.lock().unwrap().push("front.example".into());
         for first in [
             hello("hidden.example"),
+            split_hello("front.example"),
             b"not tls at all, just bytes\r\n".to_vec(),
         ] {
             *TEST_UP.lock().unwrap() = Some(upstream(|mut c| {
@@ -2031,6 +2730,12 @@ mod tests {
         );
         assert!(take_blocked().is_empty(), "taken once");
         assert!(ask(format!("GET / HTTP/1.1\r\n{}\r\n", auth())).starts_with("HTTP/1.1 400"));
+        // a raw tunnel on port 80 has no name to check and no Host to set
+        let a = ask(format!("CONNECT ok.example:80 HTTP/1.1\r\n{}\r\n", auth()));
+        assert!(
+            a.starts_with("HTTP/1.1 403") && a.contains("port 443 only"),
+            "a tunnel on port 80 is refused"
+        );
         // an upstream that is not there
         // port 0: nothing can listen there, so the connection fails at once on every system
         // (a port freed by a closed listener can be handed to another test's listener)
@@ -2068,10 +2773,41 @@ mod tests {
 
     #[test]
     fn a_key_goes_in_over_tls_and_comes_back_out_as_the_stand_in() {
+        let (stand, key) = ("pacwiz0123456789", "REALKEY-abcdefgh");
+        let body = format!("echo {key}");
+        let r = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (seen, got, _) = tls_echo(stand, key, r.into_bytes());
+        let got = String::from_utf8_lossy(&got);
+        assert!(
+            seen.contains(&format!("Bearer {key}")) && !seen.contains(stand),
+            "the site gets the key: {seen:?}"
+        );
+        assert!(
+            got.ends_with(&format!("echo {stand}")) && !got.contains(key),
+            "the code sees the stand-in: {got:?}"
+        );
+    }
+
+    #[test]
+    fn a_compressed_reply_after_a_key_is_cut_off() {
+        let (stand, key) = ("pacwiz0123456789", "REALKEY>?abcdefg");
+        let mut r =
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 41\r\n\r\n".to_vec();
+        r.extend_from_slice(&GZ);
+        let (seen, got, failed) = tls_echo(stand, key, r);
+        assert!(seen.contains(&format!("Bearer {key}")));
+        assert!(got.is_empty() && failed, "the code gets an error: {got:?}");
+    }
+
+    /// One request carrying `stand` through mitm() to a TLS site that answers `reply`: what the
+    /// site saw, what the code read, and whether its read ended in an error.
+    fn tls_echo(stand: &str, key: &str, reply: Vec<u8>) -> (String, Vec<u8>, bool) {
         use rustls::pki_types::pem::PemObject;
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
         let _g = E2E.lock().unwrap_or_else(|e| e.into_inner());
-        let (stand, key) = ("pacwiz0123456789", "REALKEY-abcdefgh");
         // a site with a certificate from a CA of this test, which the proxy is told to trust
         let ca_key = rcgen::KeyPair::generate().unwrap();
         let mut cp = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
@@ -2106,12 +2842,7 @@ mod tests {
                 }
             }
             tx.send(String::from_utf8_lossy(&buf).into_owned()).unwrap();
-            let body = format!("echo {key}");
-            let _ = write!(
-                s,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let _ = s.write_all(&reply);
             s.conn.send_close_notify();
             let _ = s.flush();
         });
@@ -2144,22 +2875,14 @@ mod tests {
         write!(c, "GET / HTTP/1.1\r\nHost: tls.example\r\nAuthorization: Bearer {stand}\r\nConnection: close\r\n\r\n").unwrap();
         c.flush().unwrap();
         let mut got = vec![];
-        let _ = c.read_to_end(&mut got);
-        let got = String::from_utf8_lossy(&got);
+        let failed = c.read_to_end(&mut got).is_err();
         let seen = rx.recv_timeout(Duration::from_secs(20)).unwrap();
-        assert!(
-            seen.contains(&format!("Bearer {key}")) && !seen.contains(stand),
-            "the site gets the key: {seen:?}"
-        );
-        assert!(
-            got.ends_with(&format!("echo {stand}")) && !got.contains(key),
-            "the code sees the stand-in: {got:?}"
-        );
         c.conn.send_close_notify();
         let _ = c.flush();
         drop(c);
         assert!(t.join().unwrap().is_ok());
         *TEST_ROOT.lock().unwrap() = None;
+        (seen, got, failed)
     }
 
     struct Script(Vec<io::Result<Vec<u8>>>);

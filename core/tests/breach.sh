@@ -26,7 +26,7 @@ py() { "$B" call run "$($PY -c 'import json,sys; print(json.dumps({"lang":"pytho
 none() { # name, output, canaries...
   n=$1; o=$2; shift 2
   for c in "$@"; do
-    if printf '%s' "$o" | grep -q -- "$c"; then echo "FAIL $n: $c reached the code: $(printf '%s' "$o" | head -c 300)"; fail=1; return; fi
+    if printf '%s' "$o" | grep -q -- "$c"; then echo "FAIL $n: $c reached the code: $(printf '%.300s' "$o")"; fail=1; return; fi
   done
   echo "ok   $n"
 }

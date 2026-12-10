@@ -167,6 +167,9 @@ fn opts(args: &[String]) -> Result<Opts, String> {
 }
 
 fn main() -> ExitCode {
+    // before anything else: keys exported in the shell leave the exec-time environment
+    #[cfg(target_os = "macos")]
+    secrets::shell_keys();
     pacwiz::tls();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match go(&args) {
@@ -661,8 +664,8 @@ fn go(args: &[String]) -> Result<ExitCode, String> {
                 .unwrap_or_default();
                 println!(
                     "{}  {}",
-                    e.file_name().to_string_lossy(),
-                    q.chars().take(80).collect::<String>()
+                    pacwiz::guard::term(&e.file_name().to_string_lossy()),
+                    pacwiz::guard::term(&q.chars().take(80).collect::<String>())
                 );
             }
             Ok(ExitCode::SUCCESS)

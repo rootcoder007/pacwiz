@@ -347,6 +347,14 @@ pub fn doctor(home: &Path) -> String {
         home.display(),
         crate::sandbox::describe()
     );
+    // set by secrets::shell_keys when it had keys to move out of the starting environment
+    if cfg!(target_os = "macos") && std::env::var_os("PACWIZ_KEYS_MOVED").is_some() {
+        out.push_str(
+            "warning: API keys exported in your shell can be read by any program you run on \
+             macOS, model code included; keep them in pacwiz's keys.env instead (pacwiz setup), \
+             and remove the exports\n\n",
+        );
+    }
     let rows: &[(&str, &str, &str, &str)] = &[
         (
             "R",
