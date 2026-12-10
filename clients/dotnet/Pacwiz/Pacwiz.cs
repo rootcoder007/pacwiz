@@ -50,14 +50,12 @@ public sealed class Client : IDisposable
             // cmd.exe, which reads the arguments as commands of its own.
             var exts = win ? new[] { ".exe", ".com" } : new[] { "" };
             const UnixFileMode x = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                .Where(Path.IsPathFullyQualified);
+            // Path.Join, not Combine: Combine would drop the folder before a rooted name
+            foreach (var f in dirs.SelectMany(d => exts.Select(e => Path.Join(d, "pacwiz" + e))))
             {
-                if (!Path.IsPathFullyQualified(d)) continue;
-                foreach (var e in exts)
-                {
-                    var f = Path.Combine(d, "pacwiz" + e);
-                    if (File.Exists(f) && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(f) & x) != 0)) return f;
-                }
+                if (File.Exists(f) && (win || (File.GetUnixFileMode(f) & x) != 0)) return f;
             }
             throw new InvalidOperationException("pacwiz is not on PATH; install it or set PACWIZ_CORE");
         }

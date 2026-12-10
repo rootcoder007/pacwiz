@@ -5,8 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
-
-from unittest import mock
+import unittest.mock
 
 from pacwiz import Pacwiz, aye, bin_path
 
@@ -28,15 +27,15 @@ class Path(unittest.TestCase):
                 os.mkdir(d)
                 with open(os.path.join(d, name), "w") as f:
                     f.write("#!/bin/sh\n")
-                os.chmod(os.path.join(d, name), 0o755)
+                os.chmod(os.path.join(d, name), 0o700)
             cwd = os.getcwd()
             os.chdir(here)
             try:
                 path = os.pathsep.join(["", ".", "here", there])
-                with mock.patch.dict(os.environ, {"PATH": path, "PATHEXT": ".EXE"}):
+                with unittest.mock.patch.dict(os.environ, {"PATH": path, "PATHEXT": ".EXE"}):
                     os.environ.pop("PACWIZ_CORE", None)
                     self.assertEqual(bin_path(), os.path.join(there, name))
-                with mock.patch.dict(os.environ, {"PATH": "."}):
+                with unittest.mock.patch.dict(os.environ, {"PATH": "."}):
                     os.environ.pop("PACWIZ_CORE", None)
                     self.assertRaises(FileNotFoundError, bin_path)
             finally:
