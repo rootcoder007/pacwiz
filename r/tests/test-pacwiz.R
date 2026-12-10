@@ -143,20 +143,19 @@ stopifnot(identical(normalizePath(ns$core()),
 Sys.setenv(PATH = path)
 options(opc)
 
-# never one in the current folder or a relative PATH entry
-here <- file.path(tempdir(), "here")
-dir.create(here)
-file.create(file.path(here, ns$exe("pacwiz")))
-Sys.chmod(file.path(here, ns$exe("pacwiz")), "755")
-local({
-  wd <- setwd(here)
-  on.exit(setwd(wd))
-  Sys.setenv(PATH = paste("", ".", "here", sep = .Platform$path.sep))
-  stopifnot(identical(ns$on_path("pacwiz"), ""))
-  Sys.setenv(PATH = paste(".", fake, sep = .Platform$path.sep))
-  stopifnot(identical(normalizePath(ns$on_path("pacwiz")),
-                      normalizePath(file.path(fake, ns$exe("pacwiz")))))
-})
+# never one in the current folder or a relative PATH entry (relative to the
+# folder the tests run in, where one is put)
+rel <- "rel-bin"
+dir.create(rel)
+file.create(file.path(c(".", rel), ns$exe("pacwiz")))
+Sys.chmod(file.path(c(".", rel), ns$exe("pacwiz")), "755")
+Sys.setenv(PATH = paste("", ".", rel, sep = .Platform$path.sep))
+stopifnot(identical(ns$on_path("pacwiz"), ""))
+Sys.setenv(PATH = paste(".", rel, fake, sep = .Platform$path.sep))
+stopifnot(identical(normalizePath(ns$on_path("pacwiz")),
+                    normalizePath(file.path(fake, ns$exe("pacwiz")))))
+Sys.setenv(PATH = path)
+unlink(c(rel, ns$exe("pacwiz")), recursive = TRUE)
 # Windows rules: .exe only, a drive or a UNC (//) entry; a relative one never
 # (shown with a // entry, which is a plain folder on Unix)
 if (.Platform$OS.type == "unix") {

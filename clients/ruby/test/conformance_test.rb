@@ -10,7 +10,8 @@ require "pacwiz"
 class PathTest < Minitest::Test
   # a pacwiz in the current folder or a relative PATH entry is never the one started
   def test_skips_relative_entries
-    name = Gem.win_platform? ? "pacwiz.EXE" : "pacwiz"
+    # the client names it pacwiz.exe; Windows finds the file under either spelling
+    name = Gem.win_platform? ? "pacwiz.exe" : "pacwiz"
     Dir.mktmpdir do |t|
       %w[here there].each do |d|
         FileUtils.mkdir(File.join(t, d))
