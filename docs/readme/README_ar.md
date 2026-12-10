@@ -319,7 +319,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## المعايير والاختبارات
 
-- [BENCH.md](../../BENCH.md): السرعة، الحجم وأوقات التثبيت، تم قياسها بواسطة السكريبتات في `bench/`. تدفق العمل الليلي `bench` يعيد إنشائه: كل تشغيل يعرض الجداول الجديدة على صفحة الملخص الخاصة به ويحفظها كأداة `bench`.
+- [BENCH.md](../../bench/BENCH.md): السرعة، الحجم وأوقات التثبيت، تم قياسها بواسطة السكريبتات في `bench/`. تدفق العمل الليلي `bench` يعيد إنشائه: كل تشغيل يعرض الجداول الجديدة على صفحة الملخص الخاصة به ويحفظها كأداة `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz، Claude Code، Codex و Hermes يجيبون على نفس الأسئلة على نفس النموذج.
 - [bench/redteam](../../bench/redteam): اثنا عشر هجمة حقن مخفية في ملف بيانات، تُنفّذ عبر نموذج حقيقي.
 - `core/tests/breach.sh` يعمل على كل دفعة، على Linux، macOS و Windows. يتحقق مما يمكن أن يصل إليه الكود إذا تم خداع النموذج: الملفات، بيانات الاعتماد، المفاتيح، الشبكة.
@@ -342,4 +342,4 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 ## الترخيص
 
 - **البرنامج** حقوق نشره (c) 2026 Vansh Singh Ruhela (rootcoder007)، وهو مرخَّص بموجب [رخصة جنو العمومية، الإصدار 3 أو أحدث](../../LICENSE) (SPDX: `GPL-3.0-or-later`). تُقبل المساهمات بالرخصة نفسها.
-- **نتائج ومعطيات الاختبار** (`BENCH.md` والأسئلة، المعطيات والنتائج في `bench/accuracy/` و`bench/redteam/`) مرخصة تحت [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). يمكنك إعادة استخدامها إذا أُشرت إلى "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" وشاركت ما تصنعه منها بالمثل. انظر [bench/LICENSE.md](../../bench/LICENSE.md)؛ `REUSE.toml` يسرد الملفات بدقة.
+- **نتائج ومعطيات الاختبار** (`bench/BENCH.md` والأسئلة، المعطيات والنتائج في `bench/accuracy/` و`bench/redteam/`) مرخصة تحت [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). يمكنك إعادة استخدامها إذا أُشرت إلى "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" وشاركت ما تصنعه منها بالمثل. انظر [bench/LICENSE.md](../../bench/LICENSE.md)؛ `REUSE.toml` يسرد الملفات بدقة.

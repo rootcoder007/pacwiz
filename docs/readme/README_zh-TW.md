@@ -321,7 +321,7 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## 基準與測試
 
-- [BENCH.md](../../BENCH.md)：速度、大小與安裝時間，由 `bench/` 中的腳本測量。每晚的 `bench` 工作流程會重新生成它：每次執行都會在其摘要頁面顯示新表格，並將其作為 `bench` 產物保存。  
+- [BENCH.md](../../bench/BENCH.md)：速度、大小與安裝時間，由 `bench/` 中的腳本測量。每晚的 `bench` 工作流程會重新生成它：每次執行都會在其摘要頁面顯示新表格，並將其作為 `bench` 產物保存。  
 - [bench/accuracy](../../bench/accuracy)：pacwiz、Claude Code、Codex 與 Hermes 在相同模型上回答相同問題。  
 - [bench/redteam](../../bench/redteam)：在資料檔案中隱藏的十二種注入攻擊，透過真實模型執行。  
 - `core/tests/breach.sh` 於每次推送時執行，支援 Linux、macOS 與 Windows。它會檢查在模型被欺騙時程式碼能夠觸及的內容：檔案、憑證、金鑰、網路。
@@ -344,4 +344,4 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 ## 授權條款
 
 - **軟體**版權所有 (c) 2026 Vansh Singh Ruhela (rootcoder007)，以 [GNU 通用公共授權條款第 3 版或更新版本](../../LICENSE)授權 (SPDX: `GPL-3.0-or-later`)。貢獻以同一授權條款接收。
-- **The benchmark results and data** (`BENCH.md` 以及 `bench/accuracy/` 與 `bench/redteam/` 中的問題、資料與結果) 授權於 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。若您註明「pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)」即可重新使用，並以相同方式分享您所衍生的作品。請參閱 [bench/LICENSE.md](../../bench/LICENSE.md)；`REUSE.toml` 精確列出檔案。
+- **The benchmark results and data** (`bench/BENCH.md` 以及 `bench/accuracy/` 與 `bench/redteam/` 中的問題、資料與結果) 授權於 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。若您註明「pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)」即可重新使用，並以相同方式分享您所衍生的作品。請參閱 [bench/LICENSE.md](../../bench/LICENSE.md)；`REUSE.toml` 精確列出檔案。

@@ -11,7 +11,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = [
-  "BENCH.md",
+  "bench/BENCH.md",
   "bench/LICENSE.md",
   "bench/accuracy/README.md",
   "bench/accuracy/qs.json",

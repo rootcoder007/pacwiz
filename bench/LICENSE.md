@@ -5,7 +5,7 @@ The benchmark results and data in this repository are licensed under the
 (CC BY-SA 4.0). The full legal text is in [LICENSES/CC-BY-SA-4.0.txt](../LICENSES/CC-BY-SA-4.0.txt).
 
 **What it covers.** `REUSE.toml` lists the files exactly. In short:
-- `BENCH.md`;
+- `bench/BENCH.md`;
 - the questions, data files and results in `bench/accuracy/`;
 - the results in `bench/redteam/`;
 - the READMEs that describe them, and this file.

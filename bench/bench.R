@@ -1,5 +1,5 @@
 # Benchmarks that need no model: size, dependencies, start-up and per-call overhead.
-# Writes bench/out/static.json and BENCH.md. Numbers here come only from this script.
+# Writes bench/out/static.json and bench/BENCH.md. Numbers here come only from this script.
 #   Rscript bench/bench.R path/to/pacwiz
 a <- commandArgs(TRUE)
 jz <- normalizePath(a[1])
@@ -119,5 +119,5 @@ md <- c(
   "- NuGet peers (no .NET client yet); Maven and RubyGems rows appear where the machine has mvn and gem (the CI runner does)",
   "- other operating systems (needs CI)"
 )
-writeLines(md, "BENCH.md")
+writeLines(md, "bench/BENCH.md")
 cat(md, sep = "\n")

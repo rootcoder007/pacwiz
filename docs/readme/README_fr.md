@@ -319,7 +319,7 @@ Les clés se trouvent dans `keys.env` dans le dossier de pacwiz, lisibles unique
 
 ## Benchmarks et tests
 
-- [BENCH.md](../../BENCH.md) : vitesse, taille et temps d'installation, mesurés par les scripts dans `bench/`. Le flux de travail nocturne `bench` le régénère : chaque exécution montre les nouvelles tables sur sa page de résumé et les conserve comme artefact `bench`.
+- [BENCH.md](../../bench/BENCH.md) : vitesse, taille et temps d'installation, mesurés par les scripts dans `bench/`. Le flux de travail nocturne `bench` le régénère : chaque exécution montre les nouvelles tables sur sa page de résumé et les conserve comme artefact `bench`.
 - [bench/accuracy](../../bench/accuracy) : pacwiz, Claude Code, Codex et Hermes répondant aux mêmes questions sur le même modèle.
 - [bench/redteam](../../bench/redteam) : douze attaques d'injection cachées dans un fichier de données, exécutées sur un modèle réel.
 - `core/tests/breach.sh` s'exécute à chaque push, sur Linux, macOS et Windows. Il vérifie ce que le code peut atteindre si un modèle est trompé : fichiers, identifiants, clés, le réseau.
@@ -342,4 +342,4 @@ Utilisez le bouton « Cite this repository » de GitHub, qui lit [CITATION.c
 ## Licence
 
 - **Le logiciel** est protégé par le droit d'auteur (c) 2026 Vansh Singh Ruhela (rootcoder007) et distribué sous la [licence publique générale GNU, version 3 ou ultérieure](../../LICENSE) (SPDX : `GPL-3.0-or-later`). Les contributions sont acceptées sous la même licence.
-- **Les résultats et données du benchmark** (`BENCH.md` et les questions, données et résultats dans `bench/accuracy/` et `bench/redteam/`) sont licenciés sous [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Vous pouvez les réutiliser si vous créditez « pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007) » et partagez ce que vous en créez de la même manière. Voir [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liste les fichiers exactement.
+- **Les résultats et données du benchmark** (`bench/BENCH.md` et les questions, données et résultats dans `bench/accuracy/` et `bench/redteam/`) sont licenciés sous [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Vous pouvez les réutiliser si vous créditez « pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007) » et partagez ce que vous en créez de la même manière. Voir [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liste les fichiers exactement.

@@ -321,7 +321,7 @@ Kunci berada di `keys.env` dalam folder pacwiz, hanya dapat dibaca oleh Anda.
 
 ## Benchmark dan tes
 
-- [BENCH.md](../../BENCH.md): kecepatan, ukuran, dan waktu instalasi, diukur oleh skrip di `bench/`. Alur kerja malam `bench` menghasilkan kembali: setiap run menampilkan tabel baru di halaman ringkasannya dan menyimpannya sebagai artefak `bench`.
+- [BENCH.md](../../bench/BENCH.md): kecepatan, ukuran, dan waktu instalasi, diukur oleh skrip di `bench/`. Alur kerja malam `bench` menghasilkan kembali: setiap run menampilkan tabel baru di halaman ringkasannya dan menyimpannya sebagai artefak `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex, dan Hermes menjawab pertanyaan yang sama pada model yang sama.
 - [bench/redteam](../../bench/redteam): dua belas serangan injeksi tersembunyi dalam file data, dijalankan melalui model nyata.
 - `core/tests/breach.sh` dijalankan pada setiap push, di Linux, macOS, dan Windows. Ini memeriksa apa yang dapat dijangkau kode jika model dibohongi: file, kredensial, kunci, jaringan.
@@ -344,4 +344,4 @@ Gunakan tombol “Cite this repository” di GitHub, yang membaca [CITATION.cff]
 ## Lisensi
 
 - **Perangkat lunak** berhak cipta (c) 2026 Vansh Singh Ruhela (rootcoder007) dan dilisensikan di bawah [GNU General Public License, versi 3 atau yang lebih baru](../../LICENSE) (SPDX: `GPL-3.0-or-later`). Kontribusi diterima di bawah lisensi yang sama.
-- **Hasil benchmark dan data** (`BENCH.md` serta pertanyaan, data, dan hasil dalam `bench/accuracy/` dan `bench/redteam/`) dilisensikan di bawah [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Anda dapat menggunakannya kembali jika memberi kredit "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" dan membagikan apa yang Anda buat dari mereka dengan cara yang sama. Lihat [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` mencantumkan file secara tepat.
+- **Hasil benchmark dan data** (`bench/BENCH.md` serta pertanyaan, data, dan hasil dalam `bench/accuracy/` dan `bench/redteam/`) dilisensikan di bawah [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Anda dapat menggunakannya kembali jika memberi kredit "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" dan membagikan apa yang Anda buat dari mereka dengan cara yang sama. Lihat [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` mencantumkan file secara tepat.

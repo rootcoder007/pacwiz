@@ -1,5 +1,5 @@
 name: bench
-# Nightly and by hand: runs every benchmark and acceptance test. The regenerated BENCH.md is the
+# Nightly and by hand: runs every benchmark and acceptance test. The regenerated bench/BENCH.md is the
 # run's result: shown on the run's summary page and kept with bench/out/ as the "bench" artifact.
 # Nothing is committed: main takes only signed commits that passed the required checks.
 # Numbers come only from these scripts; the machine they ran on is written at the top of each table.
@@ -66,22 +66,22 @@ jobs:
       - name: crimlab acceptance (rebuild its reference values)
         run: |
           git clone -q --depth 1 https://github.com/rootcoder007/crimlab "$RUNNER_TEMP/crimlab"
-          python3 -I bench/crimlab_ref.py core/target/release/pacwiz "$RUNNER_TEMP/crimlab" bench/out/crimlab_ref.json || echo "acceptance did not pass; BENCH.md records it"
+          python3 -I bench/crimlab_ref.py core/target/release/pacwiz "$RUNNER_TEMP/crimlab" bench/out/crimlab_ref.json || echo "acceptance did not pass; bench/BENCH.md records it"
       - name: bubblewrap (with user namespaces), socat and ripgrep (sandbox-runtime needs both) for the sandbox comparison
         run: |
           sudo apt-get install -y -qq bubblewrap socat ripgrep
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: against other tools (sandboxes, installers, update checks)
-        run: python3 -I bench/tools.py core/target/release/pacwiz || echo "tools.py did not finish; BENCH.md says so"
-      - name: BENCH.md, without the accuracy section (the report job adds it)
+        run: python3 -I bench/tools.py core/target/release/pacwiz || echo "tools.py did not finish; bench/BENCH.md says so"
+      - name: bench/BENCH.md, without the accuracy section (the report job adds it)
         run: |
           Rscript bench/bench.R core/target/release/pacwiz
-          if [ -f bench/out/tools.md ]; then printf '\n' >> BENCH.md; cat bench/out/tools.md >> BENCH.md; fi
+          if [ -f bench/out/tools.md ]; then printf '\n' >> bench/BENCH.md; cat bench/out/tools.md >> bench/BENCH.md; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-part
           path: |
-            BENCH.md
+            bench/BENCH.md
             bench/out/
 
   accuracy:
@@ -119,7 +119,7 @@ jobs:
           if-no-files-found: ignore
 
   report:
-    # BENCH.md whole: the bench job's part, then the accuracy results with their uncertainty
+    # bench/BENCH.md whole: the bench job's part, then the accuracy results with their uncertainty
     # (summary.py reads the recorded results; no model is called). Runs when accuracy failed too.
     needs: [bench, accuracy]
     if: ${{ !cancelled() && needs.bench.result == 'success' }}
@@ -131,7 +131,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bench-part
-          path: .
+          path: bench
       - name: the accuracy results of this run, when there are any
         if: ${{ needs.accuracy.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -139,13 +139,13 @@ jobs:
           name: accuracy
           path: bench/accuracy
         continue-on-error: true
-      - name: BENCH.md
+      - name: bench/BENCH.md
         run: |
-          python3 -I bench/accuracy/summary.py > bench/out/accuracy.md && { printf '\n'; cat bench/out/accuracy.md; } >> BENCH.md
-          cat BENCH.md >> "$GITHUB_STEP_SUMMARY"
+          python3 -I bench/accuracy/summary.py > bench/out/accuracy.md && { printf '\n'; cat bench/out/accuracy.md; } >> bench/BENCH.md
+          cat bench/BENCH.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench
           path: |
-            BENCH.md
+            bench/BENCH.md
             bench/out/

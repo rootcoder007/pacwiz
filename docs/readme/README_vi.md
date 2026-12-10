@@ -331,7 +331,7 @@ Các khóa nằm trong `keys.env` trong thư mục của pacwiz, chỉ bạn có
 
 ## Tiêu chuẩn và kiểm thử
 
-- [BENCH.md](../../BENCH.md): tốc độ, kích thước và thời gian cài đặt, được đo bằng các script trong `bench/`. Quy trình làm việc hàng đêm `bench` tái tạo nó: mỗi lần chạy hiển thị các bảng mới trên trang tóm tắt và giữ chúng như artifact `bench`.
+- [BENCH.md](../../bench/BENCH.md): tốc độ, kích thước và thời gian cài đặt, được đo bằng các script trong `bench/`. Quy trình làm việc hàng đêm `bench` tái tạo nó: mỗi lần chạy hiển thị các bảng mới trên trang tóm tắt và giữ chúng như artifact `bench`.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex và Hermes trả lời cùng các câu hỏi trên cùng mô hình.
 - [bench/redteam](../../bench/redteam): mười hai cuộc tấn công tiêm chèn ẩn trong một tệp dữ liệu, chạy qua một mô hình thực.
 - `core/tests/breach.sh` chạy trên mỗi lần push, trên Linux, macOS và Windows. Nó kiểm tra những gì mã có thể tiếp cận nếu mô hình bị lừa: tệp, thông tin xác thực, khóa, mạng.
@@ -354,4 +354,4 @@ Sử dụng nút “Cite this repository” của GitHub, nút này đọc [CITA
 ## Giấy phép
 
 - **Phần mềm** thuộc bản quyền (c) 2026 Vansh Singh Ruhela (rootcoder007) và được cấp phép theo [GNU General Public License, phiên bản 3 hoặc mới hơn](../../LICENSE) (SPDX: `GPL-3.0-or-later`). Đóng góp được nhận theo cùng giấy phép.
-- **Kết quả và dữ liệu benchmark** (`BENCH.md` và các câu hỏi, dữ liệu và kết quả trong `bench/accuracy/` và `bench/redteam/`) được cấp phép theo [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Bạn có thể tái sử dụng chúng nếu bạn ghi công “pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)” và chia sẻ những gì bạn tạo ra từ chúng tương tự. Xem [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liệt kê chính xác các tệp.
+- **Kết quả và dữ liệu benchmark** (`bench/BENCH.md` và các câu hỏi, dữ liệu và kết quả trong `bench/accuracy/` và `bench/redteam/`) được cấp phép theo [CC BY‑SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Bạn có thể tái sử dụng chúng nếu bạn ghi công “pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)” và chia sẻ những gì bạn tạo ra từ chúng tương tự. Xem [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liệt kê chính xác các tệp.

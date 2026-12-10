@@ -321,7 +321,7 @@ Keys `keys.env` mein pacwiz ke folder mein rehte hain, sirf aap ke liye readable
 
 ## Benchmarks aur tests
 
-- [BENCH.md](../../BENCH.md): raftaar, size aur install times, jo scripts mein `bench/` se maap liye gaye hain. Nightly `bench` workflow isay dobara banata hai: har run nayi tables ko apne summary page par dikhata hai aur unhein apne `bench` artifact ke tor par rakhta hai.
+- [BENCH.md](../../bench/BENCH.md): raftaar, size aur install times, jo scripts mein `bench/` se maap liye gaye hain. Nightly `bench` workflow isay dobara banata hai: har run nayi tables ko apne summary page par dikhata hai aur unhein apne `bench` artifact ke tor par rakhta hai.
 - [bench/accuracy](../../bench/accuracy): pacwiz, Claude Code, Codex aur Hermes ek hi model par ek hi sawalat ke jawab de rahe hain.
 - [bench/redteam](../../bench/redteam): barah injection attacks jo ek data file mein chhupe hue hain, real model ke zariye chalaye gaye.
 - `core/tests/breach.sh` har push par, Linux, macOS aur Windows par chalti hai. Yeh check karti hai ke code kya haasil kar sakta hai agar model ko dhoka diya jaye: files, credentials, keys, network.
@@ -344,4 +344,4 @@ GitHub ka "Cite this repository" button istemal karein, jo ke [CITATION.cff](../
 ## Licence
 
 - **Software** ka copyright (c) 2026 Vansh Singh Ruhela (rootcoder007) ke paas hai aur yeh [GNU General Public License, version 3 ya baad ka](../../LICENSE) ke tehat license hai (SPDX: `GPL-3.0-or-later`). Contributions isi license ke tehat qubool ki jati hain.
-- **The benchmark results and data** (`BENCH.md` aur sawalat, data aur natayij jo `bench/accuracy/` aur `bench/redteam/` mein hain) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ke tehat licensed hain. Aap inhen dubara istemal kar sakte hain agar aap credit dein "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" aur jo aap in se banate hain usko bhi waisa hi share karein. Dekhein [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` files ko bilkul waise hi list karta hai.
+- **The benchmark results and data** (`bench/BENCH.md` aur sawalat, data aur natayij jo `bench/accuracy/` aur `bench/redteam/` mein hain) [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ke tehat licensed hain. Aap inhen dubara istemal kar sakte hain agar aap credit dein "pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)" aur jo aap in se banate hain usko bhi waisa hi share karein. Dekhein [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` files ko bilkul waise hi list karta hai.
