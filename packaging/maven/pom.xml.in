@@ -12,16 +12,8 @@
   <url>https://pacwiz.crimlab.dev</url>
   <licenses>
     <license>
-      <name>MIT</name>
-      <url>https://opensource.org/license/mit</url>
-    </license>
-    <license>
-      <name>BSD-3-Clause</name>
-      <url>https://opensource.org/license/bsd-3-clause</url>
-    </license>
-    <license>
-      <name>Apache-2.0</name>
-      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+      <name>GPL-3.0-or-later</name>
+      <url>https://www.gnu.org/licenses/gpl-3.0.html</url>
     </license>
   </licenses>
   <developers>

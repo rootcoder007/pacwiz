@@ -6,7 +6,7 @@
 </div>
 <!-- /languages -->
 
-> 繁體中文: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source 0c50c7e5736aa0c9 -->
+> 繁體中文: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source cd957ad015fa959f -->
 
 <p align="center">
   <img src="../../.github/assets/pacwiz.png" height="180" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
@@ -25,7 +25,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-b7410e)](../../core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
-[![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](../../README.md#licence)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-brightgreen)](../../README.md#licence)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](../../bench/LICENSE.md)
 
@@ -343,5 +343,5 @@ install.packages(file.path(d, list.files(d), "r"), repos = NULL, type = "source"
 
 ## 授權條款
 
-- **The software** 是版權 (c) 2026 Vansh Singh Ruhela (rootcoder007) 並依您選擇的以下任一授權條款授權：[Apache License 2.0](../../LICENSE-APACHE)、[BSD 3-Clause License](../../LICENSE-BSD) 或 [MIT License](../../LICENSE-MIT)，於您的選擇下 (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`)。貢獻皆接受上述三種授權。
+- **軟體**版權所有 (c) 2026 Vansh Singh Ruhela (rootcoder007)，以 [GNU 通用公共授權條款第 3 版或更新版本](../../LICENSE)授權 (SPDX: `GPL-3.0-or-later`)。貢獻以同一授權條款接收。
 - **The benchmark results and data** (`BENCH.md` 以及 `bench/accuracy/` 與 `bench/redteam/` 中的問題、資料與結果) 授權於 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。若您註明「pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007)」即可重新使用，並以相同方式分享您所衍生的作品。請參閱 [bench/LICENSE.md](../../bench/LICENSE.md)；`REUSE.toml` 精確列出檔案。

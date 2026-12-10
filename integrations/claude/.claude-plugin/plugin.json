@@ -8,7 +8,7 @@
   },
   "homepage": "https://pacwiz.crimlab.dev",
   "repository": "https://github.com/rootcoder007/pacwiz",
-  "license": "Apache-2.0 OR BSD-3-Clause OR MIT",
+  "license": "GPL-3.0-or-later",
   "keywords": [
     "package-manager",
     "mcp",

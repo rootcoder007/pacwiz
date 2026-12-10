@@ -2,7 +2,7 @@
   "name": "pacwiz",
   "version": "0.1.0",
   "description": "TypeScript client for the pacwiz program",
-  "license": "(Apache-2.0 OR BSD-3-Clause OR MIT)",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "main": "./dist/pacwiz.js",
   "engines": {
@@ -34,9 +34,7 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE-APACHE",
-    "LICENSE-BSD",
-    "LICENSE-MIT"
+    "LICENSE"
   ],
   "repository": {
     "type": "git",

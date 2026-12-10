@@ -153,7 +153,7 @@ jobs:
         run: |
           grep -qx "version = \"${TAG#v}\"" core/Cargo.toml
           grep -qx "version = \"${TAG#v}\"" clients/rust/Cargo.toml
-          cp README.md LICENSE-APACHE LICENSE-BSD LICENSE-MIT core/
+          cp README.md LICENSE core/
       - name: a crates.io token for this run
         id: crates
         if: env.DRY != 'true'
@@ -236,7 +236,7 @@ jobs:
         working-directory: clients/ts
         run: |
           grep -q "\"version\": \"${TAG#v}\"" package.json
-          cp ../../LICENSE-APACHE ../../LICENSE-BSD ../../LICENSE-MIT .
+          cp ../../LICENSE .
           npm ci --no-audit --no-fund
           npm --version # trusted publishing needs 11.5 or later: Node 24 ships it
           if [ "$DRY" = true ]; then
@@ -274,7 +274,7 @@ jobs:
         working-directory: clients/ruby
         run: |
           grep -q "VERSION = \"${TAG#v}\"" lib/pacwiz.rb
-          cp ../../LICENSE-APACHE ../../LICENSE-BSD ../../LICENSE-MIT .
+          cp ../../LICENSE .
           gem build pacwiz.gemspec
           if [ "$DRY" = true ]; then
             echo "dry run: built pacwiz-${TAG#v}.gem, not pushed"
@@ -363,8 +363,8 @@ jobs:
           v=${TAG#v}; d=m/io/github/rootcoder007/pacwiz/$v
           mkdir -p c jd "$d"
           javac -Xlint:all -Werror --release 11 -d c src/io/github/rootcoder007/pacwiz/*.java
-          jar --create --file "$d/pacwiz-$v.jar" -C c . -C ../.. LICENSE-APACHE -C ../.. LICENSE-BSD -C ../.. LICENSE-MIT
-          jar --create --file "$d/pacwiz-$v-sources.jar" -C src . -C ../.. LICENSE-APACHE -C ../.. LICENSE-BSD -C ../.. LICENSE-MIT
+          jar --create --file "$d/pacwiz-$v.jar" -C c . -C ../.. LICENSE
+          jar --create --file "$d/pacwiz-$v-sources.jar" -C src . -C ../.. LICENSE
           javadoc -quiet -Xdoclint:all -Werror --release 11 -d jd -sourcepath src -subpackages io.github.rootcoder007.pacwiz
           jar --create --file "$d/pacwiz-$v-javadoc.jar" -C jd .
           sed "s/@VERSION@/$v/" ../../packaging/maven/pom.xml.in > "$d/pacwiz-$v.pom"
@@ -507,7 +507,7 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$v" \
-            --label "org.opencontainers.image.licenses=Apache-2.0 OR BSD-3-Clause OR MIT" \
+            --label "org.opencontainers.image.licenses=GPL-3.0-or-later" \
             -t "$i:$v" -t "$i:latest" packaging/docker
 
   brew:

@@ -6,7 +6,7 @@
 </div>
 <!-- /languages -->
 
-> Français: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source 0c50c7e5736aa0c9 -->
+> Français: translated from [README.md](../../README.md) by a model (gpt-oss:120b-cloud) and checked by [translate.py](translate.py); README.md is the reference. <!-- source cd957ad015fa959f -->
 
 <p align="center">
   <img src="../../.github/assets/pacwiz.png" height="180" alt="The pacwiz mark: Hermes Trismegistus, engraved, raising a neural network" />
@@ -25,7 +25,7 @@
 [![CodeQL](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rootcoder007/pacwiz/actions/workflows/codeql.yml)
 [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-b7410e)](../../core/Cargo.toml)
 [![Docs](https://img.shields.io/badge/docs-pacwiz.crimlab.dev-d7261e)](https://pacwiz.crimlab.dev)
-[![Licence: Apache-2.0 OR BSD-3-Clause OR MIT](https://img.shields.io/badge/licence-Apache--2.0%20OR%20BSD--3--Clause%20OR%20MIT-brightgreen)](../../README.md#licence)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-brightgreen)](../../README.md#licence)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17879/badge)](https://www.bestpractices.dev/projects/17879)
 [![Benchmarks: CC BY-SA 4.0](https://img.shields.io/badge/benchmarks-CC%20BY--SA%204.0-555)](../../bench/LICENSE.md)
 
@@ -341,5 +341,5 @@ Utilisez le bouton « Cite this repository » de GitHub, qui lit [CITATION.c
 
 ## Licence
 
-- **Le logiciel** est protégé par le droit d'auteur (c) 2026 Vansh Singh Ruhela (rootcoder007) et est licencié sous l'une des [Apache License 2.0](../../LICENSE-APACHE), la [BSD 3-Clause License](../../LICENSE-BSD) ou la [MIT License](../../LICENSE-MIT), à votre choix (SPDX: `Apache-2.0 OR BSD-3-Clause OR MIT`). Les contributions sont acceptées sous les trois licences.  
+- **Le logiciel** est protégé par le droit d'auteur (c) 2026 Vansh Singh Ruhela (rootcoder007) et distribué sous la [licence publique générale GNU, version 3 ou ultérieure](../../LICENSE) (SPDX : `GPL-3.0-or-later`). Les contributions sont acceptées sous la même licence.
 - **Les résultats et données du benchmark** (`BENCH.md` et les questions, données et résultats dans `bench/accuracy/` et `bench/redteam/`) sont licenciés sous [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Vous pouvez les réutiliser si vous créditez « pacwiz benchmarks, © 2026 Vansh Singh Ruhela (rootcoder007) » et partagez ce que vous en créez de la même manière. Voir [bench/LICENSE.md](../../bench/LICENSE.md); `REUSE.toml` liste les fichiers exactement.

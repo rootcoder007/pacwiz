@@ -1,6 +1,6 @@
 # pacwiz (working name): design v2, 2026-12-08
 
-Licence: Apache-2.0 OR BSD-3-Clause OR MIT (VSR, 2026-12-09; MPL-2.0, MIT, BSD-3-Clause OR Apache-2.0, GPL-2.0-or-later and MIT OR Apache-2.0 earlier that day); the benchmark results and data are CC BY-SA 4.0.
+Licence: GPL-3.0-or-later (VSR, 2026-12-10; Apache-2.0 OR BSD-3-Clause OR MIT on 2026-12-09, and MPL-2.0, MIT, BSD-3-Clause OR Apache-2.0, GPL-2.0-or-later and MIT OR Apache-2.0 earlier that day); the benchmark results and data are CC BY-SA 4.0.
 Earlier drafts: v1 (this file, R-only) and the "peira" artifact. Both critiqued in section 9.
 
 ## 1. Problem (must be real, or we stop)

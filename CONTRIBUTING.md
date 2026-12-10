@@ -21,7 +21,7 @@ Thank you for helping. pacwiz is maintained by Vansh Singh Ruhela (rootcoder007)
 
 ## Licence of contributions
 
-pacwiz is offered under Apache-2.0 OR BSD-3-Clause OR MIT. By contributing you agree that your contribution is offered under the same three licences, and that you have the right to offer it (the [Developer Certificate of Origin](https://developercertificate.org/): add `Signed-off-by: Your Name <email>` with `git commit -s`). The benchmark results and data in `bench/` are CC BY-SA 4.0.
+pacwiz is offered under GPL-3.0-or-later. By contributing you agree that your contribution is offered under the same licence, and that you have the right to offer it (the [Developer Certificate of Origin](https://developercertificate.org/): add `Signed-off-by: Your Name <email>` with `git commit -s`). The benchmark results and data in `bench/` are CC BY-SA 4.0.
 
 ## Style
 

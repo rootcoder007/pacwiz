@@ -14,5 +14,4 @@ pacwiz::install_core()
 pacwiz::aye("Do lm() and glm() give the same coefficient for wt in mpg ~ wt?")
 ```
 
-Manual: <https://pacwiz.crimlab.dev/manual/r/>. Licence: Apache-2.0 OR
-BSD-3-Clause OR MIT.
+Manual: <https://pacwiz.crimlab.dev/manual/r/>. Licence: GPL-3.0-or-later.

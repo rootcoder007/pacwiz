@@ -9,7 +9,7 @@
     <Version>0.1.0</Version>
     <Authors>Vansh Singh Ruhela</Authors>
     <Description>.NET client for pacwiz, an AI package manager and research agent: run R code in a sandboxed lab, find and install packages, ask a model a research question.</Description>
-    <PackageLicenseExpression>Apache-2.0 OR BSD-3-Clause OR MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     <PackageProjectUrl>https://pacwiz.crimlab.dev</PackageProjectUrl>
     <RepositoryUrl>https://github.com/rootcoder007/pacwiz</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
