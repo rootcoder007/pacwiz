@@ -1170,7 +1170,8 @@ mod tests {
     fn r_timeout_and_replay() {
         // replay runs steps sandboxed; on Windows the sandbox's launcher is pacwiz itself, which in
         // a unit test is the test binary (tests/sandbox.rs runs the real one end to end)
-        if cfg!(windows) {
+        // and with no sandbox here (as on some CI runners) it rightly refuses to run them
+        if cfg!(windows) || crate::sandbox::kind().is_none() {
             return;
         }
         if !have_r() {
@@ -1481,7 +1482,8 @@ mod tests {
     fn replay_says_which_steps_changed() {
         // replay runs steps sandboxed; on Windows the sandbox's launcher is pacwiz itself, which in
         // a unit test is the test binary (tests/sandbox.rs runs the real one end to end)
-        if cfg!(windows) {
+        // and with no sandbox here (as on some CI runners) it rightly refuses to run them
+        if cfg!(windows) || crate::sandbox::kind().is_none() {
             return;
         }
         if !have_r() {
