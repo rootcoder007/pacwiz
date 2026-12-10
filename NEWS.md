@@ -2,7 +2,7 @@
 
 The first release.
 
-- **Ollama:** pacwiz offers to start it when it is not running, and a `models` setting points it at a models folder, on an external drive too.
+- **Ollama:** pacwiz offers to start it when it is not running, setup finds model folders (on external drives too) and lets you pick the folder and the model.
 - **Screen:** pacwiz opens on a clean screen; the input line is framed with a status bar under it; the opening panel names your MCP servers and skills; an expired Claude Code sign-in offers to sign in again.
 - **First run:** the installer goes straight into `pacwiz setup`, which first offers to bring over what Claude Code, Codex, Hermes and others already know; choices are made with the arrow keys.
 - pacwiz is licensed GPL-3.0-or-later; the benchmark results and data stay CC BY-SA 4.0.

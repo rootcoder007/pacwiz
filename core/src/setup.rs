@@ -186,23 +186,83 @@ fn install_ollama() -> bool {
     true
 }
 
+/// One of `rows`: with the arrow keys where they work, by number elsewhere.
+fn menu(rows: &[String], start: usize) -> Option<usize> {
+    if cfg!(unix) {
+        eprintln!("  ↑ ↓ to move, Enter to choose");
+        return crate::chat::pick(rows, start);
+    }
+    for (i, r) in rows.iter().enumerate() {
+        eprintln!("  {:>2}  {r}", i + 1);
+    }
+    line("  which one", &(start + 1).to_string())
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+        .filter(|i| *i < rows.len())
+}
+
+/// Which folder Ollama reads its models from: one of those found, or one typed. Saved, so
+/// pacwiz starts Ollama on it from then on.
+fn pick_store(home: &Path) {
+    let found = ollama::stores();
+    let dir = if found.is_empty() {
+        None
+    } else {
+        eprintln!("\n  Where are your models?");
+        let mut rows: Vec<String> = found
+            .iter()
+            .map(|(p, n)| {
+                format!(
+                    "{}  ({n} model(s))",
+                    crate::guard::term(&p.display().to_string())
+                )
+            })
+            .collect();
+        rows.push("Somewhere else (type the folder)".into());
+        let cur = std::env::var("OLLAMA_MODELS").unwrap_or_default();
+        let start = found
+            .iter()
+            .position(|f| f.0.as_os_str() == cur.as_str())
+            .unwrap_or(0);
+        match menu(&rows, start) {
+            Some(i) if i < found.len() => Some(found[i].0.clone()),
+            Some(_) => None,
+            // Esc: leave the setting alone
+            None => return,
+        }
+    };
+    let dir = match dir {
+        Some(d) => d,
+        None => {
+            let typed = line(
+                "  the folder your models are in (Enter for Ollama's own)",
+                "",
+            );
+            if typed.is_empty() {
+                return;
+            }
+            let typed = match (typed.strip_prefix("~/"), std::env::var("HOME")) {
+                (Some(rest), Ok(h)) => Path::new(&h).join(rest),
+                _ => typed.into(),
+            };
+            // a drive or a home folder will do: the models folder inside it is taken
+            ollama::store_in(&typed).unwrap_or(typed)
+        }
+    };
+    let dir = dir.display().to_string();
+    match save(home, "models", &dir) {
+        Ok(()) => std::env::set_var("OLLAMA_MODELS", &dir),
+        Err(e) => eprintln!("  {e}"),
+    }
+}
+
 /// Ask where the models are (they may be on another drive), then start Ollama's server.
 fn start_ollama(home: &Path) -> Option<Vec<ollama::Model>> {
     if !sys::confirm("\n  Ollama is not running. Start it now?") {
         return None;
     }
-    let cur = std::env::var("OLLAMA_MODELS").unwrap_or_default();
-    let shown = if cur.is_empty() { "Ollama's own" } else { &cur };
-    let dir = line(
-        "  folder your models are in (an external drive works)",
-        shown,
-    );
-    if dir != shown {
-        match save(home, "models", &dir) {
-            Ok(()) => std::env::set_var("OLLAMA_MODELS", &dir),
-            Err(e) => eprintln!("  {e}"),
-        }
-    }
+    pick_store(home);
     if let Err(e) = ollama::start() {
         eprintln!("  {e}");
     }
@@ -219,7 +279,9 @@ fn ollama_local(home: &Path) -> Result<(), String> {
         );
         return Ok(());
     };
-    let tools: Vec<&ollama::Model> = ms.iter().filter(|m| m.tools()).collect();
+    let mut tools: Vec<&ollama::Model> = ms.iter().filter(|m| m.tools()).collect();
+    // the ones on this machine first, so Enter does not pick a cloud model
+    tools.sort_by_key(|m| ollama::is_cloud(&m.name));
     let name = if tools.is_empty() {
         const PICK: &str = "qwen3.5:4b";
         eprintln!("\n  None of your Ollama models can call tools, which pacwiz needs.");
@@ -234,17 +296,37 @@ fn ollama_local(home: &Path) -> Result<(), String> {
         }
         PICK.to_string()
     } else {
-        eprintln!("\n  Models that can call tools:");
-        for (i, m) in tools.iter().enumerate() {
-            eprintln!("    {:>2}  {:<32} {:>5.1} GB", i + 1, m.name, m.gb);
+        eprintln!("\n  Which model? (these can call tools, which pacwiz needs)");
+        let mut rows: Vec<String> = tools
+            .iter()
+            .map(|m| {
+                let size = if ollama::is_cloud(&m.name) {
+                    "cloud".to_string()
+                } else {
+                    format!("{:.1} GB", m.gb)
+                };
+                format!("{:<32} {size:>8}", crate::guard::term(&m.name))
+            })
+            .collect();
+        rows.push("Another one (type its name)".into());
+        match menu(&rows, 0) {
+            Some(i) if i < tools.len() => tools[i].name.clone(),
+            Some(_) => {
+                let name = line("  model name, e.g. qwen3.5:4b", "");
+                if name.is_empty() {
+                    return Ok(());
+                }
+                let ready = ms.iter().any(|m| m.name == name)
+                    || ollama::is_cloud(&name)
+                    || (sys::yes(&format!("  You do not have {name}. Download it now?"))
+                        && sys::run_attached(&["ollama".into(), "pull".into(), name.clone()]));
+                if !ready {
+                    return Ok(());
+                }
+                name
+            }
+            None => return Ok(()),
         }
-        let a = line("  which one", "1");
-        let i = a
-            .parse::<usize>()
-            .ok()
-            .filter(|n| (1..=tools.len()).contains(n))
-            .unwrap_or(1);
-        tools[i - 1].name.clone()
     };
     save(home, "model", &format!("ollama:{name}"))?;
     eprintln!("  model: ollama:{name}");

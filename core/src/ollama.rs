@@ -2,6 +2,7 @@
 //! and the ollama.com API directly (ollama-cloud, with OLLAMA_API_KEY).
 
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -139,12 +140,97 @@ pub fn pick(ms: &[Model]) -> Option<String> {
         .map(|m| m.name.clone())
 }
 
+/// `dir` itself, or the models folder inside it: Ollama keeps `manifests` and `blobs` in one.
+pub fn store_in(dir: &Path) -> Option<PathBuf> {
+    ["", "models", ".ollama/models", "ollama/models"]
+        .iter()
+        .map(|s| {
+            if s.is_empty() {
+                dir.to_path_buf()
+            } else {
+                dir.join(s)
+            }
+        })
+        .find(|p| p.join("manifests").is_dir() && p.join("blobs").is_dir())
+}
+
+/// Files under a manifests folder: one for each model tag.
+fn count(dir: &Path, depth: usize) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .take(500)
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() && depth < 4 => count(&e.path(), depth + 1),
+            Ok(t) if t.is_file() => 1,
+            _ => 0,
+        })
+        .sum()
+}
+
+fn look(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, usize)>) {
+    if let Some(s) = store_in(dir) {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let n = count(&s.join("manifests"), 0);
+        if n > 0 && !out.iter().any(|o| real(&o.0) == real(&s)) {
+            out.push((s, n));
+        }
+    }
+    if depth == 0 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    // links are not followed, and a crowded folder is only looked at in part
+    for e in rd.flatten().take(200) {
+        if e.file_type().is_ok_and(|t| t.is_dir())
+            && !e.file_name().to_string_lossy().starts_with('.')
+        {
+            look(&e.path(), depth - 1, out);
+        }
+    }
+}
+
+/// Model folders on this machine, other drives included, each with how many models it holds.
+pub fn stores() -> Vec<(PathBuf, usize)> {
+    let mut out = vec![];
+    let user = std::env::var("USER").unwrap_or_default();
+    let here = [
+        std::env::var("OLLAMA_MODELS").ok(),
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        Some("/usr/share/ollama".into()),
+        Some("/var/lib/ollama".into()),
+    ];
+    for d in here.into_iter().flatten().filter(|d| !d.is_empty()) {
+        look(Path::new(&d), 0, &mut out);
+    }
+    if cfg!(windows) {
+        for l in 'D'..='Z' {
+            look(Path::new(&format!("{l}:\\")), 1, &mut out);
+        }
+    } else {
+        // where Linux and macOS mount drives; two folders down is enough for a copied home
+        for d in [
+            format!("/run/media/{user}"),
+            format!("/media/{user}"),
+            "/mnt".into(),
+            "/Volumes".into(),
+        ] {
+            look(Path::new(&d), 2, &mut out);
+        }
+    }
+    out
+}
+
 /// Start the server on this machine and wait up to twenty seconds for it. It keeps running after
 /// pacwiz leaves, and reads its models from OLLAMA_MODELS (the `models` setting) when that is set.
 pub fn start() -> Result<(), String> {
     use std::process::Stdio;
     if let Ok(d) = std::env::var("OLLAMA_MODELS") {
-        if !d.is_empty() && !std::path::Path::new(&d).is_dir() {
+        if !d.is_empty() && !Path::new(&d).is_dir() {
             return Err(format!(
                 "no models folder at {d}: is the drive plugged in? `pacwiz config set models FOLDER` changes it"
             ));
@@ -299,5 +385,25 @@ mod tests {
         assert_eq!(num_ctx(&m), 32_768);
         m.ctx = 8192;
         assert_eq!(num_ctx(&m), 8192);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_models_folder_two_folders_down_a_drive() {
+        let t = std::env::temp_dir().join(format!("pacwiz-stores-{}", std::process::id()));
+        let m = t.join("drive/oldhome/.ollama/models");
+        std::fs::create_dir_all(m.join("manifests/registry/library/llama")).unwrap();
+        std::fs::create_dir_all(m.join("blobs")).unwrap();
+        std::fs::write(m.join("manifests/registry/library/llama/3b"), "{}").unwrap();
+        let mut out = vec![];
+        look(&t, 2, &mut out);
+        assert_eq!(out, vec![(m.clone(), 1)]);
+        assert_eq!(store_in(&t.join("drive/oldhome")), Some(m.clone()));
+        assert_eq!(store_in(&t), None);
+        std::fs::remove_dir_all(&t).unwrap();
     }
 }
