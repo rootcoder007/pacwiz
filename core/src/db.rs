@@ -771,4 +771,15 @@ print("ok")
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "ok");
     }
+
+    /// The fuzz target (fuzz/fuzz_targets/parsers.rs) checks this first line: keep them in step.
+    #[test]
+    fn the_arguments_open_the_code_as_one_line_of_literals() {
+        let c = code("t.sqlite", "query", "x\"; import os", &Via::Driver, "").unwrap();
+        let first = c.lines().next().unwrap();
+        assert!(
+            first.starts_with("T, A, X, KIND, EXT = \"t.sqlite\", \"query\", \""),
+            "{first}"
+        );
+    }
 }
