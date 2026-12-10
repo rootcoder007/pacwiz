@@ -117,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/community/aur). CI builds it, installs it and runs it on every change.
 
-**What the installers do.** Each one downloads the build for your system and checks its SHA-256 before installing it:
+**What the installers do.** Each one downloads the build for your system and checks its SHA-256 before installing it, and its Sigstore signature too when [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed (`PACWIZ_REQUIRE_SIGNATURE=1` makes the signature required):
 - macOS and Linux: into `~/.local/bin`;
 - Windows: into `%LOCALAPPDATA%\pacwiz\bin`, which it adds to your PATH.
 

@@ -231,6 +231,38 @@ fi
 tmp=$(mktemp -d)
 trap 'printf "\033[?25h" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM
 mkdir -p "$BIN_DIR"
+# The signature, when cosign is here (or required with PACWIZ_REQUIRE_SIGNATURE=1): Sigstore's
+# record that the file was built by this repository's own workflow. The checksum alone comes from
+# the same place as the file, so it shows the download is whole, not who made it.
+signed() {
+  if ! have cosign; then
+    [ -n "${PACWIZ_REQUIRE_SIGNATURE:-}" ] && die "cosign is needed to check the signature (PACWIZ_REQUIRE_SIGNATURE is set): https://docs.sigstore.dev/cosign/system_config/installation/"
+    check="sha256 ok"
+    return 0
+  fi
+  issuer=https://token.actions.githubusercontent.com
+  wf="^https://github.com/${REPO}/\.github/workflows"
+  case $url in
+    */releases/download/dev/*)
+      get "${tmp}/bundle" "${url}.sigstore.json" || die "no signature for ${asset}"
+      cosign verify-blob --bundle "${tmp}/bundle" --certificate-oidc-issuer "$issuer" \
+        --certificate-identity-regexp "${wf}/dev\.yml@refs/heads/main\$" "${tmp}/pacwiz" > "${tmp}/cosign.log" 2>&1 ||
+        die "the signature does not match: refusing to install"
+      ;;
+    *)
+      # a release signs its SHA256SUMS; the file must be in it
+      get "${tmp}/SUMS" "${url%/*}/SHA256SUMS" && get "${tmp}/SUMS.bundle" "${url%/*}/SHA256SUMS.sigstore.json" ||
+        die "no signed SHA256SUMS for this release"
+      cosign verify-blob --bundle "${tmp}/SUMS.bundle" --certificate-oidc-issuer "$issuer" \
+        --certificate-identity-regexp "${wf}/release\.yml@refs/tags/v" "${tmp}/SUMS" > "${tmp}/cosign.log" 2>&1 ||
+        die "the signature of SHA256SUMS does not match: refusing to install"
+      grep -q "^$(sha "${tmp}/pacwiz")  *\*\{0,1\}${asset}\$" "${tmp}/SUMS" ||
+        die "${asset} is not in the signed SHA256SUMS: refusing to install"
+      ;;
+  esac
+  check="sha256 + signature ok"
+}
+
 sha() { if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 say ""
@@ -268,9 +300,10 @@ if [ -z "${PACWIZ_FROM_SOURCE:-}" ] && found "${url}"; then
     get "${tmp}/pacwiz" "${url}" && get "${tmp}/sum" "${url}.sha256" || die "download failed"
     [ "$(cut -d' ' -f1 < "${tmp}/sum")" = "$(sha "${tmp}/pacwiz")" ] || die "checksum mismatch: refusing to install"
   fi
+  signed
   say ""
   printf '  %s%-28s %-10s %s%s\n' "${I}" "File" "Size" "Check" "${O}"
-  printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/pacwiz" | tr -d ' ')")" "${A}" "sha256 ok" "${O}"
+  printf '  %-28s %-10s %s%s%s\n' "${asset}" "$(mb "$(wc -c < "${tmp}/pacwiz" | tr -d ' ')")" "${A}" "${check}" "${O}"
   say ""
   install -m 0755 "${tmp}/pacwiz" "${BIN_DIR}/pacwiz"
 elif have cargo; then

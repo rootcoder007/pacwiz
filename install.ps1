@@ -46,6 +46,35 @@ if ($got.ToLower() -ne $want.ToLower()) {
   $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash
   if ($got.ToLower() -ne $want.ToLower()) { Remove-Item $tmp; throw 'checksum mismatch: refusing to install' }
 }
+# The signature, when cosign is here (or required with PACWIZ_REQUIRE_SIGNATURE=1): Sigstore's
+# record that the file was built by this repository's own workflow. The checksum alone comes from
+# the same place as the file, so it shows the download is whole, not who made it.
+$check = 'sha256 ok'
+if (Get-Command cosign -ErrorAction SilentlyContinue) {
+  $issuer = 'https://token.actions.githubusercontent.com'
+  $wf = "^https://github.com/$repo/\.github/workflows"
+  if ($url -like '*/releases/download/dev/*') {
+    Invoke-WebRequest -UseBasicParsing -Uri "$url.sigstore.json" -OutFile "$tmp.bundle"
+    & cosign verify-blob --bundle "$tmp.bundle" --certificate-oidc-issuer $issuer --certificate-identity-regexp "$wf/dev\.yml@refs/heads/main$" $tmp *> $null
+    $ok = $LASTEXITCODE -eq 0
+    Remove-Item "$tmp.bundle"
+  } else {
+    # a release signs its SHA256SUMS; the file must be in it
+    $base = $url.Substring(0, $url.LastIndexOf('/'))
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile "$tmp.sums"
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.sigstore.json" -OutFile "$tmp.bundle"
+    & cosign verify-blob --bundle "$tmp.bundle" --certificate-oidc-issuer $issuer --certificate-identity-regexp "$wf/release\.yml@refs/tags/v" "$tmp.sums" *> $null
+    $listed = Get-Content "$tmp.sums" | Where-Object { ($_ -split '\s+')[0] -eq $got.ToLower() -and ($_ -split '\s+')[-1].TrimStart('*') -eq $asset }
+    $ok = ($LASTEXITCODE -eq 0) -and $listed
+    Remove-Item "$tmp.sums", "$tmp.bundle"
+  }
+  if (-not $ok) { Remove-Item $tmp; throw 'the signature does not match: refusing to install' }
+  $check = 'sha256 + signature ok'
+} elseif ($env:PACWIZ_REQUIRE_SIGNATURE) {
+  Remove-Item $tmp
+  throw 'cosign is needed to check the signature (PACWIZ_REQUIRE_SIGNATURE is set): https://docs.sigstore.dev/cosign/system_config/installation/'
+}
+Write-Host "$asset`: $check"
 Move-Item -Force $tmp (Join-Path $dir 'pacwiz.exe')
 Write-Host "Installed $dir\pacwiz.exe"
 $user = [Environment]::GetEnvironmentVariable('Path', 'User')
