@@ -11,3 +11,6 @@ core/fuzz/coverage/
 tools/flowr/node_modules/
 integrations/vscode/node_modules/
 /DESIGN.md
+
+# build output of the Awesome-OS recipe in contrib/awesome-os
+/prebuilt/
