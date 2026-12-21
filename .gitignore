@@ -12,5 +12,5 @@ tools/flowr/node_modules/
 integrations/vscode/node_modules/
 /DESIGN.md
 
-# build output of the Awesome-OS recipe in contrib/awesome-os
+# build output of the Awesome-OS recipe in packaging/community/awesome-os
 /prebuilt/

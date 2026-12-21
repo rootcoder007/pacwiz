@@ -1,7 +1,6 @@
 # Awesome-OS capability recipe for pacwiz (upstream-provided)
 
-I maintain pacwiz, and I wrote this so `cap-pacwiz` builds the binary instead of
-naming it.
+This recipe comes from rootcoder007, the maintainer of PACWIZ, so `cap-pacwiz` can build the binary.
 
 ## What to copy where
 
@@ -10,7 +9,7 @@ naming it.
 | `scripts/build-native.mts` | `scripts/build-native.mts` |
 | `tests/capability.test.mts` | `tests/capability.test.mts` |
 | `NOTICE.txt` | `NOTICE`, appended to the existing one |
-| this `README.md` | keep it under `contrib/awesome-os/`, or fold it into your own |
+| this `README.md` | keep it under `packaging/community/awesome-os/`, or fold it into your own |
 
 ## Running it
 
