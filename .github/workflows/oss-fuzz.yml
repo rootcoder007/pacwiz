@@ -10,6 +10,8 @@ on:
       - "packaging/oss-fuzz/**"
       - "core/fuzz/**"
       - ".github/workflows/oss-fuzz.yml"
+  pull_request:
+    branches: [main]
   schedule:
     - cron: "41 4 * * 3"
   workflow_dispatch:
