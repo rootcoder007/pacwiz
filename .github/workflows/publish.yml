@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "release tag, e.g. v0.1.0"
+        description: "release tag, e.g. v0.0.1"
         required: true
       write:
         description: "publish for real (to redo a failed job), not a dry run"

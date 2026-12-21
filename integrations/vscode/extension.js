@@ -46,7 +46,7 @@ function activate(context) {
       onDidChangeMcpServerDefinitions: changed.event,
       provideMcpServerDefinitions: async () => {
         const c = command();
-        return c ? [new vscode.McpStdioServerDefinition("pacwiz", c, ["serve"], {}, "0.1.0")] : [];
+        return c ? [new vscode.McpStdioServerDefinition("pacwiz", c, ["serve"], {}, "0.0.1")] : [];
       },
     }),
   );

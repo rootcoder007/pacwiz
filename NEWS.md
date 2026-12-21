@@ -1,4 +1,4 @@
-# pacwiz 0.1.0
+# pacwiz 0.0.1
 
 The first release.
 

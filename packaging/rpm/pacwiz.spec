@@ -1,7 +1,7 @@
 # Built offline from the release's vendored source (the crates it needs inside), as COPR and
 # the openSUSE Build Service build without network.
 Name:           pacwiz
-Version:        0.1.0
+Version:        0.0.1
 Release:        1%{?dist}
 Summary:        AI package manager and research agent
 License:        GPL-3.0-or-later
@@ -36,5 +36,5 @@ install -Dm755 core/target/release/pacwiz %{buildroot}%{_bindir}/pacwiz
 %{_bindir}/pacwiz
 
 %changelog
-* Wed Dec 09 2026 Vansh Singh Ruhela <vsruhela@proton.me> - 0.1.0-1
+* Wed Dec 09 2026 Vansh Singh Ruhela <vsruhela@proton.me> - 0.0.1-1
 - First release

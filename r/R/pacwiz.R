@@ -288,7 +288,7 @@ check_sha256 <- function(f, sums, got = sha256_of(f)) {
 #'
 #' @param version `"latest"` (the newest release; while there is none, the
 #'   newest build of the main branch), `"dev"` (that build), or a version such
-#'   as `"0.1.0"`.
+#'   as `"0.0.1"`.
 #' @param ask Ask before downloading. Without asking, a download happens only
 #'   when `options(pacwiz.allow_download = TRUE)` is set.
 #' @return Invisibly, the path of the installed program, or `FALSE` when
@@ -296,7 +296,7 @@ check_sha256 <- function(f, sums, got = sha256_of(f)) {
 #' @examples
 #' \dontrun{
 #' install_core()
-#' install_core("0.1.0")
+#' install_core("0.0.1")
 #' }
 #' @export
 install_core <- function(version = "latest", ask = interactive()) {

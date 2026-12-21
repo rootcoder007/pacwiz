@@ -21,7 +21,7 @@ Run 2026-12-09 17:34 UTC on Linux x86_64 R version 4.6.2 (2026-10-29).
 
 | package | version | hard deps | compiled code |
 |---|---|---|---|
-| pacwiz (R client) | 0.1.0 | 1 | no |
+| pacwiz (R client) | 0.0.1 | 1 | no |
 | ellmer | 0.5.2 | 25 | no |
 | btw | 1.5.0 | 70 | no |
 | mcptools | 1.0.3 | 31 | no |

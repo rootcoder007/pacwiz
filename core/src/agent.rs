@@ -88,7 +88,13 @@ fn webhook(rec: &Value) {
         eprintln!("  note: the webhook must be an https address (or http on localhost); not sent");
         return;
     }
-    let r = ureq::post(&url)
+    post_webhook(&url, rec);
+}
+
+/// POST to one address, so a test can name the address instead of setting the
+/// setting every other thread of the process also reads.
+fn post_webhook(url: &str, rec: &Value) {
+    let r = ureq::post(url)
         .config()
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
@@ -648,8 +654,10 @@ mod tests {
             let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
             String::from_utf8_lossy(&got).into_owned()
         });
-        std::env::set_var("PACWIZ_WEBHOOK", format!("http://127.0.0.1:{port}/hook"));
-        webhook(&json!({"answer": 42}));
+        post_webhook(
+            &format!("http://127.0.0.1:{port}/hook"),
+            &json!({"answer": 42}),
+        );
         let got = t.join().unwrap();
         assert!(got.starts_with("POST /hook"), "{got}");
         let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap()).unwrap();
@@ -657,10 +665,9 @@ mod tests {
             body,
             json!({"event": "question.done", "record": {"answer": 42}})
         );
-        // not https and not this machine: not sent (nothing listens there anyway)
-        std::env::set_var("PACWIZ_WEBHOOK", "http://example.invalid/hook");
-        webhook(&json!({}));
+        // no setting: nothing is sent, and nothing panics
         std::env::remove_var("PACWIZ_WEBHOOK");
+        webhook(&json!({"answer": 42}));
     }
 
     #[test]

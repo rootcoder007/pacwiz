@@ -1,6 +1,6 @@
 Package: pacwiz
 Title: AI Package Manager and Research Agent for R
-Version: 0.1.0
+Version: 0.0.1
 Authors@R: person("Vansh Singh", "Ruhela", role = c("aut", "cre", "cph"),
     email = "rootcoder007@users.noreply.github.com",
     comment = c(GitHub = "rootcoder007"))

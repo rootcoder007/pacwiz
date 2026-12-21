@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pacwiz"
-version = "0.1.0"
+version = "0.0.1"
 description = "Python client for the pacwiz program: an AI package manager and research agent"
 readme = "README.md"
 license = "GPL-3.0-or-later"

@@ -1,6 +1,6 @@
 # Maintainer: Vansh Singh Ruhela <vsruhela@proton.me>
 pkgname=pacwiz
-pkgver=0.1.0
+pkgver=0.0.1
 pkgrel=1
 pkgdesc="AI package manager and research agent: packages for seven languages, and questions answered by running code in a sandbox"
 arch=('x86_64' 'aarch64')

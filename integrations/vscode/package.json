@@ -2,7 +2,7 @@
   "name": "pacwiz",
   "displayName": "pacwiz",
   "description": "pacwiz's tools for Copilot and other agents in VS Code: packages in seven languages, a sandboxed lab to run code, licences and known vulnerabilities.",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "publisher": "rootcoder007",
   "license": "GPL-3.0-or-later",
   "repository": {
