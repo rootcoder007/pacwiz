@@ -1,15 +1,15 @@
 {
-    "version": "0.1.0",
+    "version": "0.0.1",
     "description": "AI package manager and research agent",
     "homepage": "https://pacwiz.crimlab.dev",
     "license": "GPL-3.0-or-later",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/rootcoder007/pacwiz/releases/download/v0.1.0/pacwiz-windows-x86_64.exe#/pacwiz.exe",
+            "url": "https://github.com/rootcoder007/pacwiz/releases/download/v0.0.1/pacwiz-windows-x86_64.exe#/pacwiz.exe",
             "hash": "0000000000000000000000000000000000000000000000000000000000000000"
         },
         "arm64": {
-            "url": "https://github.com/rootcoder007/pacwiz/releases/download/v0.1.0/pacwiz-windows-aarch64.exe#/pacwiz.exe",
+            "url": "https://github.com/rootcoder007/pacwiz/releases/download/v0.0.1/pacwiz-windows-aarch64.exe#/pacwiz.exe",
             "hash": "0000000000000000000000000000000000000000000000000000000000000000"
         }
     },

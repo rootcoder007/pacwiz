@@ -22,7 +22,11 @@ for pair in \
   "integrations/vscode/package.json|s/^  \"version\": \"\(.*\)\",/\1/p" \
   "integrations/vscode/extension.js|s/.*\[\"serve\"], {}, \"\([^\"]*\)\").*/\1/p" \
   "packaging/community/t2/package/develop/pacwiz/pacwiz.desc|s/^\[V\] //p" \
-  "packaging/community/aur/PKGBUILD|s/^pkgver=//p"
+  "packaging/community/aur/PKGBUILD|s/^pkgver=//p" \
+  "packaging/brew/pacwiz.rb|s#^  url \"https://github.com/rootcoder007/pacwiz/releases/download/v\([0-9.]*\)/.*#\1#p" \
+  "packaging/debian/changelog|s#^pacwiz (\([0-9.]*\)-[0-9]*) .*#\1#p" \
+  "packaging/rpm/pacwiz.spec|s/^Version: *//p" \
+  "packaging/scoop/pacwiz.json|s/^    \"version\": \"\(.*\)\",/\1/p"
 do
   f=${pair%%|*}
   v=$(get "$f" "${pair#*|}")

@@ -18,7 +18,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-__version__ = "0.1.0"
+__version__ = "0.0.1"
 __all__ = ["Pacwiz", "Result", "Answer", "aye", "bin_path"]
 
 

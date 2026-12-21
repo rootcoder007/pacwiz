@@ -9,7 +9,7 @@ install_core(version = "latest", ask = interactive())
 \arguments{
 \item{version}{\code{"latest"} (the newest release; while there is none, the
 newest build of the main branch), \code{"dev"} (that build), or a version such
-as \code{"0.1.0"}.}
+as \code{"0.0.1"}.}
 
 \item{ask}{Ask before downloading. Without asking, a download happens only
 when \code{options(pacwiz.allow_download = TRUE)} is set.}
@@ -35,6 +35,6 @@ environment variable \code{PACWIZ_CORE}, the \code{PATH}, and that \code{bin} fo
 \examples{
 \dontrun{
 install_core()
-install_core("0.1.0")
+install_core("0.0.1")
 }
 }

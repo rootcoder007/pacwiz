@@ -26,7 +26,7 @@ accompany it.
 Citation:
 
   Ruhela, Vansh Singh. pacwiz: AI Package Manager and Research Agent.
-  Version 0.1.0, 2026. https://github.com/rootcoder007/pacwiz
+  Version 0.0.1, 2026. https://github.com/rootcoder007/pacwiz
   ORCID 0009-0004-1750-3592. https://pacwiz.crimlab.dev
 
 The machine-readable form is CITATION.cff in the pacwiz source tree.
