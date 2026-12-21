@@ -36,7 +36,7 @@ jobs:
       # setup-r installs qpdf with Homebrew, which hangs or fails on the Intel runner (2026-12-09,
       # 2026-12-10). These tests need R only, so when setup-r fails, R comes straight from CRAN's
       # installer package, with no Homebrew involved.
-      - uses: ./.github/actions/setup-r-retry
+      - uses: $/.github/actions/setup-r-retry
         id: r1
         if: runner.os == 'macOS'
         timeout-minutes: 15
