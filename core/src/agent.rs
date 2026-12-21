@@ -654,7 +654,10 @@ mod tests {
             let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
             String::from_utf8_lossy(&got).into_owned()
         });
-        post_webhook(&format!("http://127.0.0.1:{port}/hook"), &json!({"answer": 42}));
+        post_webhook(
+            &format!("http://127.0.0.1:{port}/hook"),
+            &json!({"answer": 42}),
+        );
         let got = t.join().unwrap();
         assert!(got.starts_with("POST /hook"), "{got}");
         let body: Value = serde_json::from_str(got.split("\r\n\r\n").nth(1).unwrap()).unwrap();
