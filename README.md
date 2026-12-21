@@ -122,7 +122,8 @@ Arch Linux and Omarchy: a PKGBUILD is in [packaging/community/aur](packaging/com
 - macOS and Linux: into `~/.local/bin`;
 - Windows: into `%LOCALAPPDATA%\pacwiz\bin`, which it adds to your PATH.
 
-There is no release yet, so they take the newest build of the main branch.
+They take the newest published build for your platform: a release when there is one,
+and the build of `main` before the first release.
 
 **The sandbox needs nothing installed** on macOS, Windows or Linux 6.2 and later, where pacwiz uses the kernel's own Landlock and seccomp. Install bubblewrap too (`apt install bubblewrap`, `dnf install bubblewrap` or `pacman -S bubblewrap`): pacwiz prefers it on Linux, it lets model code reach the sites in your `hosts` setting, and it is needed on an older kernel. Without a working sandbox, model code does not run.
 
@@ -133,9 +134,11 @@ There is no release yet, so they take the newest build of the main branch.
 - Linux: `~/.local/share/pacwiz`
 - Windows: `%APPDATA%\pacwiz`
 
-## After the first release
+## Where a release goes
 
-Nothing is published yet. Each release will go to these, from the release workflows in this repository (`release.yml`, `publish.yml`, which dry-run every channel before then):
+Each release goes to these, from the release workflows in this repository: `release.yml`
+drafts it, and `publish.yml` sends it to every channel once it is published. Both dry-run
+every channel first.
 
 | where | what | how you will install |
 |---|---|---|
