@@ -1,0 +1,32 @@
+pacwiz (cap-pacwiz)
+===================
+
+Copyright 2026 Vansh Singh Ruhela (rootcoder007)
+  https://github.com/rootcoder007/pacwiz
+  https://pacwiz.crimlab.dev
+  ORCID 0009-0004-1750-3592
+
+This capability integrates pacwiz, which is distributed under the GNU General
+Public License, version 3 or later (SPDX: GPL-3.0-or-later). The full licence
+text and the copyright notices are part of the pacwiz source tree: LICENSE, and
+the header of each source file.
+
+The repository also carries material under other licences: the benchmark data is
+CC-BY-SA-4.0 and some vendored components are Apache-2.0. Their texts are in
+LICENSES/ and must travel with anything that redistributes them.
+
+The Apache-2.0 licence of this repository applies to the files in this
+repository. It does not alter the licence of pacwiz, which remains
+GPL-3.0-or-later wherever it is distributed.
+
+When a built image, package or layered artifact includes the pacwiz binary,
+Section 6 of the GPL requires that the corresponding source code and this notice
+accompany it.
+
+Citation:
+
+  Ruhela, Vansh Singh. pacwiz: AI Package Manager and Research Agent.
+  Version 0.1.0, 2026. https://github.com/rootcoder007/pacwiz
+  ORCID 0009-0004-1750-3592. https://pacwiz.crimlab.dev
+
+The machine-readable form is CITATION.cff in the pacwiz source tree.
