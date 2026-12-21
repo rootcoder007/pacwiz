@@ -18,7 +18,9 @@ permissions: {}
 
 concurrency:
   group: mutants-${{ github.ref }}
-  cancel-in-progress: true
+  # a weekly run takes hours and must never be replaced by a later one: a
+  # cancelled shard writes no report, which is what happened to shards 0 and 4
+  cancel-in-progress: false
 
 jobs:
   mutants:
