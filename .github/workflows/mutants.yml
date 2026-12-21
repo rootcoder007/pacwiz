@@ -56,7 +56,12 @@ jobs:
           # in place: a copy in /tmp would sit in a folder the sandbox tests rightly treat as writable
           # stopped before the job limit, so the report below is always written and uploaded
           # shellcheck disable=SC2086 # $only is one option and a checked path, or nothing
-          timeout 19800 cargo mutants --in-place --shard "$SHARD/16" --timeout 120 --no-shuffle $only -- --lib || true
+          # 45 s: the suite takes 20 s, so a mutant that hangs costs 45 s of a four-core
+          # runner instead of 120; several of those pegged the cores long enough for the
+          # runner to stop answering and the job to die with "lost communication".
+          # 2 GB: the suite peaks at 724 MB, so a runaway allocation kills the test, not
+          # the runner (shards 0 and 4 both died that way, uploading no report).
+          ( ulimit -v 2097152; timeout 19800 cargo mutants --in-place --shard "$SHARD/16" --timeout 45 --no-shuffle $only -- --lib ) || true
           cat mutants.out/missed.txt 2>/dev/null | head -100
           echo "missed: $(wc -l < mutants.out/missed.txt 2>/dev/null || echo 0), caught: $(wc -l < mutants.out/caught.txt 2>/dev/null || echo 0)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
