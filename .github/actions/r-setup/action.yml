@@ -1,0 +1,23 @@
+name: R, without the runner's unusable apt sources
+description: >-
+  r-lib/actions/setup-r, after dropping apt sources the runner image carries that
+  answer 403. The ubuntu images ship packages.microsoft.com/ubuntu/24.04/prod,
+  and while it is refused apt update fails with "repository is no longer signed",
+  which makes setup-r's sudo exit 100 with "Failed to get R release" - a red job
+  that has nothing to do with this repository.
+
+runs:
+  using: composite
+  steps:
+    - name: drop the apt sources that answer 403
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        for f in /etc/apt/sources.list.d/microsoft-prod.list \
+                 /etc/apt/sources.list.d/azure-cli.list \
+                 /etc/apt/sources.list.d/microsoft-prod.sources; do
+          [ -e "$f" ] && sudo rm -f "$f" && echo "removed $f"
+        done
+        exit 0
+
+    - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
