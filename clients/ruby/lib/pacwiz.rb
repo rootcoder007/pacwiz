@@ -11,7 +11,7 @@ require "json"
 require "open3"
 
 module Pacwiz
-  VERSION = "0.1.0"
+  VERSION = "0.0.1"
 
   # The pacwiz program this client starts: PACWIZ_CORE when set, else pacwiz in an absolute PATH
   # entry (never the current folder). Raises Errno::ENOENT when neither is there.

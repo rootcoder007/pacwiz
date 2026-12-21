@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pacwiz",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "pacwiz's tools in Codex: find, install and update packages in seven languages, run code in a sandboxed lab, check licences and known vulnerabilities. Needs the pacwiz program on PATH.",
   "author": {
     "name": "Vansh Singh Ruhela (rootcoder007)",

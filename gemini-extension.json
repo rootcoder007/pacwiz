@@ -1,6 +1,6 @@
 {
   "name": "pacwiz",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "pacwiz in Gemini CLI: packages in seven languages, a sandboxed lab to run code, licences and known vulnerabilities. Needs the pacwiz program on PATH.",
   "mcpServers": {
     "pacwiz": {
