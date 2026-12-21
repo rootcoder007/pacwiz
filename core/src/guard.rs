@@ -253,6 +253,8 @@ fn unb64(w: &str) -> Option<String> {
     let mut out = vec![];
     for b in w.bytes().filter(|&b| b != b'=') {
         let v = A.iter().position(|&a| a == b)? as u32;
+        // `|` here is equivalent to `^`: the low six bits of `bits << 6` are zero,
+        // so a mutation-testing run reports it as missed and no test can kill it.
         bits = (bits << 6 | v) & 0x3fff; // only the bits not yet written
         n += 6;
         if n >= 8 {
@@ -372,6 +374,12 @@ mod tests {
         assert_eq!(
             unb64("aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ=").as_deref(),
             Some("hello world hello world")
+        );
+        // half the bytes are control characters: the gate is 90% text, so a
+        // weakened one (`count * 9` read as `count / 9`) would take this
+        assert!(
+            unb64("aGVsbG8gd29ybGQBAgMEBQYHCAkL").is_none(),
+            "a decode that is half binary is not text"
         );
         assert!(unb64("////////////////////////").is_none(), "not text");
         assert!(unb64("not base64!").is_none());
