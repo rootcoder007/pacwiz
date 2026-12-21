@@ -15,8 +15,11 @@ on:
       - "REUSE.toml"
       - "CITATION.cff"
 
-  pull_request:
-    branches: [main]
+  # not on a pull request: this job publishes the rolling dev pre-release, and a
+  # pull request's keyless signature names refs/pull/N/merge as its identity, so
+  # the binaries it uploaded fail install.sh's check on main
+  workflow_dispatch:
+
 permissions:
   contents: read
 
